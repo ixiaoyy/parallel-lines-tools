@@ -127,6 +127,19 @@
 
 合并后第三方目录为 68 项（31 个在线工具、26 个桌面应用、11 个浏览器扩展），按稳定 ID 去重，不把兼属分类计为新条目。首页按用途展示当前筛选的分类和每类数量；桌面应用和浏览器扩展可从精选或收藏切到该形式的全部匹配条目，再返回原视图。展开不修改网址筛选或收藏，图标继续从站内加载。
 
+### 2026-11-29 免登录网页工具
+
+| 稳定 ID | 用途和作者 | 官方入口与许可 |
+| --- | --- | --- |
+| `network/pairdrop` | 网页互传 · schlagmichdoch。两台设备分别打开网页；跨网连接可能使用第三方中继。 | [网页](https://pairdrop.net/) · [GPL-3.0 项目](https://github.com/schlagmichdoch/PairDrop) |
+| `design/svg-path-editor` | SVG 路径编辑 · Yqnn。粘贴路径的 `d` 属性，编辑锚点与曲线；英文界面。 | [编辑器](https://yqnn.github.io/svg-path-editor/) · [AGPL-3.0 项目](https://github.com/Yqnn/svg-path-editor) |
+| `learning/geogebra-geometry` | 动态几何 · GeoGebra。可直接作图，在线保存或分享需登录。 | [简体中文画板](https://www.geogebra.org/geometry?lang=zh-CN) · [官方许可](https://www.geogebra.org/license) |
+
+卡片用本站已有图标，打开第三方顶层页面。本批范围是官方页面链接，不含嵌入许可、截图或应用分发。GeoGebra 对完整产品规定非商业免费使用，源码和界面素材另有许可。桌面 Chrome 与手机模拟视口均已打开三项入口，完成 SVG 路径编辑和 GeoGebra 描点；PairDrop 只核验中文入口和互传界面，未发送文件。
+
+Squoosh 已收录，OmniTools 是本站上游。Stirling PDF 的官方主入口面向部署和注册，未确认适合本批的免登录直用入口。
+
+
 ## 本站下载与许可
 
 当前仅 SingleFile 进入 `src/tools/extensionDownloads.json` 的本站分发清单：

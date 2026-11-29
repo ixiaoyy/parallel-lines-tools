@@ -1731,5 +1731,65 @@ export const externalApps: DefinedTool[] = [
       '专注背景音'
     ],
     userTypes: ['generalUsers']
+  },
+  {
+    type: 'network',
+    path: 'network/pairdrop',
+    externalUrl: 'https://pairdrop.net/',
+    officialWebsite: 'https://github.com/schlagmichdoch/PairDrop',
+    formats: ['online'],
+    pricing: 'free',
+    publisher: 'schlagmichdoch',
+    entryAction: 'online',
+    name: 'translation:externalApps.pairdrop.title',
+    description: 'translation:externalApps.pairdrop.description',
+    shortDescription: 'translation:externalApps.pairdrop.shortDescription',
+    notice: 'translation:externalApps.pairdrop.notice',
+    icon: 'mdi:network',
+    keywords: [
+      'PairDrop',
+      'file transfer',
+      'WebRTC',
+      '文件互传',
+      '局域网',
+      '手机传电脑'
+    ],
+    userTypes: ['generalUsers']
+  },
+  {
+    type: 'design',
+    path: 'design/svg-path-editor',
+    externalUrl: 'https://yqnn.github.io/svg-path-editor/',
+    officialWebsite: 'https://github.com/Yqnn/svg-path-editor',
+    formats: ['online'],
+    pricing: 'free',
+    publisher: 'Yqnn',
+    entryAction: 'online',
+    name: 'translation:externalApps.svg-path-editor.title',
+    description: 'translation:externalApps.svg-path-editor.description',
+    shortDescription:
+      'translation:externalApps.svg-path-editor.shortDescription',
+    notice: 'translation:externalApps.svg-path-editor.notice',
+    icon: 'ph:compass-tool-thin',
+    keywords: ['SVG', 'path', 'Bézier', '矢量', '贝塞尔', '路径编辑'],
+    userTypes: ['generalUsers', 'developers']
+  },
+  {
+    type: 'learning',
+    path: 'learning/geogebra-geometry',
+    externalUrl: 'https://www.geogebra.org/geometry?lang=zh-CN',
+    officialWebsite: 'https://www.geogebra.org/',
+    formats: ['online'],
+    pricing: 'free',
+    publisher: 'GeoGebra',
+    entryAction: 'online',
+    name: 'translation:externalApps.geogebra-geometry.title',
+    description: 'translation:externalApps.geogebra-geometry.description',
+    shortDescription:
+      'translation:externalApps.geogebra-geometry.shortDescription',
+    notice: 'translation:externalApps.geogebra-geometry.notice',
+    icon: 'ph:compass-tool-thin',
+    keywords: ['GeoGebra', 'geometry', '几何', '尺规作图', '数学'],
+    userTypes: ['generalUsers']
   }
 ];

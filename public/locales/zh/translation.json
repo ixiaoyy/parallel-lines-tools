@@ -910,6 +910,24 @@
       "title": "A Soft Murmur",
       "description": "在线环境白噪音混音器，可自由调节雨声、雷声、海浪、风声和咖啡馆背景音的音量组合。",
       "shortDescription": "自由混音雨声、海浪和咖啡馆白噪音助专注或助眠。"
+    },
+    "pairdrop": {
+      "title": "PairDrop 网页互传",
+      "description": "在两台设备的浏览器打开 PairDrop，选择接收设备即可发送图片、文件或文字。",
+      "shortDescription": "免安装，把文件从手机发到电脑。",
+      "notice": "请确认接收设备名称。跨网互传可能使用 PairDrop 的中继服务。"
+    },
+    "svg-path-editor": {
+      "title": "SVG 路径编辑器",
+      "description": "粘贴 SVG 的路径数据，拖动锚点与曲线控制点，或缩放、旋转整条路径。",
+      "shortDescription": "拖动锚点，修改 SVG 路径和曲线。",
+      "notice": "编辑器为英文界面，粘贴路径的 d 属性即可开始。"
+    },
+    "geogebra-geometry": {
+      "title": "GeoGebra 几何画板",
+      "description": "画点、线、圆和多边形，再拖动构造点观察长度、角度和图形如何变化。",
+      "shortDescription": "用中文交互画板做几何构造。",
+      "notice": "基本作图可直接使用，在线保存或分享需要账号。官方免费用途限非商业使用。"
     }
   },
   "toolInfo": {

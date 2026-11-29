@@ -909,6 +909,24 @@
       "title": "A Soft Murmur",
       "description": "Online ambient noise mixer for blending rain, thunder, waves, wind and coffee shop sounds for focus or sleep.",
       "shortDescription": "Mix rain, waves and coffee shop ambient sounds for focus or sleep."
+    },
+    "pairdrop": {
+      "title": "PairDrop File Transfer",
+      "description": "Open PairDrop in two browsers and select the receiving device to send files, photos or text.",
+      "shortDescription": "Send a file from your phone to a computer without installing an app.",
+      "notice": "Confirm the recipient’s device name. Cross-network transfers may use PairDrop’s relay service."
+    },
+    "svg-path-editor": {
+      "title": "SVG Path Editor",
+      "description": "Paste SVG path data, drag anchors and curve handles, or scale and rotate the path.",
+      "shortDescription": "Drag anchors to edit SVG paths and curves.",
+      "notice": "Paste the path’s d attribute to get started."
+    },
+    "geogebra-geometry": {
+      "title": "GeoGebra Geometry",
+      "description": "Construct points, lines, circles and polygons. Drag construction points to see how lengths, angles and shapes change.",
+      "shortDescription": "Explore geometric constructions on an interactive canvas.",
+      "notice": "Basic construction works without an account. Saving or sharing online requires an account. Free use is limited to non-commercial purposes."
     }
   },
   "toolInfo": {
