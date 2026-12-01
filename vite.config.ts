@@ -8,6 +8,7 @@ import upstream from './upstream-base.json';
 import path from 'node:path';
 import fs from 'node:fs';
 import { readMediaCoreInfo } from './scripts/media-core-info';
+import { toolboxSearchIndex } from './scripts/search-index';
 
 // 源码包不依赖 .git 也可独立构建；本地候选不冒充新的已提交版本。
 const commitHash = `${upstream.commit.slice(0, 7)}-${upstream.candidate}`;
@@ -60,6 +61,7 @@ export default defineConfig({
   plugins: [
     react(),
     tsconfigPaths(),
+    toolboxSearchIndex(),
     releasePolicy(releaseModules, true, mediaCore)
   ],
   // 离线版图标组件没有任何网络加载实现，缺图标不会触发公共 API 请求。

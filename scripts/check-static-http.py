@@ -129,6 +129,19 @@ def run_check(dist, base_url):
         assert_cache(headers, False)
     checks.append("spa-deep-links")
 
+    # 实际静态容器须将同批产物作为可跨域匿名读取的 JSON 返回，不能被 SPA 入口替代。
+    status, headers, body = client.request(
+        "/search-index.json", headers={"Origin": "https://pingxingxian.space"}
+    )
+    require(status == 200 and media_type(headers) == "application/json", "Tool search index did not return JSON 200")
+    require(headers.get("Access-Control-Allow-Origin") == "*", "Desk cannot anonymously read the public toolbox index")
+    require("no-cache" in headers.get("Cache-Control", "") and "immutable" not in headers.get("Cache-Control", ""), "Tool index must revalidate when a toolbox release changes")
+    require(body == (dist / "search-index.json").read_bytes(), "Served search index differs from the built dist")
+    search_index = json.loads(body)
+    require(search_index.get("version") == 1 and isinstance(search_index.get("tools"), list), "Tool index schema is invalid")
+    require(any(item.get("url") == "/image-generic/compress" for item in search_index["tools"]), "Tool index is missing the image compression route")
+    checks.append("public-search-index-cors-revalidate")
+
     assets = [(entry_path(parser.scripts[0]), "application/javascript"), (entry_path(parser.styles[0]), "text/css")]
     mjs = sorted((dist / "assets").glob("*.mjs"))
     if mjs:

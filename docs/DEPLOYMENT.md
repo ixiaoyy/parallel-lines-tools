@@ -56,7 +56,7 @@ node scripts/package-deployment.mjs --application-revision <40位小写Git提交
 构建使用公开仓库的明确提交与当前修改版锁文件；前端源码由该仓库交付，不再增加应用源码 ZIP 的生成或解包重建步骤。原生第三方源码及许可检查仍保留。
 
 1. 使用回执固定的基础 digest 和同一份 dist/config 封装临时测试镜像，运行 `nginx -t`，以实际目标架构启动容器并等待健康。
-2. 首页及 `/converters/markdown-to-docx`、`/image-generic/compress` 深链接为 200，标题正确且入口 HTML 的 CSP 保留；入口 Cache-Control 为 no-store。
+2. 首页及 `/converters/markdown-to-docx`、`/image-generic/compress` 深链接为 200，标题正确且入口 HTML 的 CSP 保留；入口 Cache-Control 为 no-store。实际 HTTP 返回的 `/search-index.json` 须与本批构建相同，能够跨域匿名读取且不能被长缓存。
 3. 从该 index 实际引用中选取 JS/MJS、CSS 和 WASM，检查 200、正确 MIME；指纹资源为 immutable。WASM 另以 Range 请求验证 206 与正确内容类型。
 4. 检查第三方许可、vendor 源材料和核心回执身份；核心回执的外部 GitHub 对应源码 URL 独立检查公开可下载，不能要求 GitHub 的响应缓存服从本站 Nginx 配置。新候选不提供额外应用源码 ZIP。不存在的 assets 必须 404 且不能长缓存，不能用 HTML 回退伪装资源。
 5. 静态服务 POST 返回 405，不提供上传或转换 API。真实 Markdown、图片与媒体的产物/隐私检查按各自已有验收入口执行。
@@ -81,10 +81,12 @@ node scripts/package-deployment.mjs --application-revision <40位小写Git提交
 - SPA 路由刷新返回 index.html；HTML 和非指纹下载资源为 no-store。新候选不额外分发应用源码 ZIP；保留 ZIP/tar 等文件类型的通用 MIME 与缓存规则不代表仍在生成应用源码包。
 - 只有 `/assets/` 下带至少 8 位内容指纹的成功资源长缓存一年并 immutable；404 和缺失代码不长缓存，也不回退为 HTML。
 - JS/MJS、WASM、ZIP、tar、tar.gz/tgz 的 MIME 分别为 application/javascript、application/wasm、application/zip、application/x-tar、application/gzip；gzip 下载包不是 HTTP Content-Encoding。
-- 保留 HTML 现有 CSP，不给主站或 Chat 增加全局 COOP/COEP；没有跨站请求放行或 CDN 兜底。
+- 保留 HTML 现有 CSP，不给主站或 Chat 增加全局 COOP/COEP。仅 `/search-index.json` 放行匿名跨域读取；其中只有当前公开收录入口的名称、关键词与目标链接。它由正式工具目录随构建生成，不读取访问者的输入或账号，也不靠 CDN 兜底。
 - 只接受 GET/HEAD；关闭工具容器访问日志，不修改共享网关本身的日志策略。
 
 ## 回退
+
+用于工作台全量搜索时，先验收工具箱索引 URL，再启用消费它的工作台版本。若工具箱回退至尚未提供索引的产物，工作台会提示该来源不可用，已有工具快捷项、项目和站点仍可搜索；恢复索引后可点击重试或重新打开工作台。
 
 发布前保留上个有效 release 回执、静态包、配置、基础 digest、应用镜像及实际 image ID，不执行 image prune。回退时仅恢复本 Compose 的旧不可变应用镜像与配套配置，检查健康和静态/浏览器结果后恢复 tools 网关入口。
 
