@@ -1,45 +1,58 @@
-// node --experimental-vm-modules test-tool-entry.mjs <已应用补丁的上游目录>
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { stripTypeScriptTypes } from "node:module";
+import { resolve } from "node:path";
 import vm from "node:vm";
 
 const root = process.argv[2];
-if (!root) throw new Error("Pass the patched upstream directory");
-const read = file => readFile(join(root, "apps/web/src", file), "utf8");
-const [entry, paths] = await Promise.all([read("routes/_home/index.tsx"), read("libs/resume-base.ts")]);
+if (!root) throw Error("Pass the patched upstream directory");
+const source = stripTypeScriptTypes(await readFile(resolve(root, "apps/server/src/index.ts"), "utf8"));
 
-// 直接执行本版路由的 beforeLoad 和实际 OAuth 路径函数；路由跳转对象由轻量替身捕获，不冒充浏览器回调。
-async function load(base) {
-	const context = vm.createContext({});
-	const module = (src) => new vm.SourceTextModule(stripTypeScriptTypes(src), {
-		context, initializeImportMeta(meta) { meta.env = { BASE_URL: base }; },
-	});
-	const mock = values => new vm.SyntheticModule(Object.keys(values), function() {
-		for (const [key, value] of Object.entries(values)) this.setExport(key, value);
-	}, { context });
-	const mocks = {
-		"@tanstack/react-router": mock({ createFileRoute: () => options => options, redirect: options => options }),
-		"@/features/homepage/page": mock({ Homepage() {} }),
-		"@/libs/seo": mock({ getHomepageMeta() {} }),
-	};
-	const route = module(entry), baseModule = module(paths);
-	await route.link(specifier => mocks[specifier]);
-	await baseModule.link(() => { throw new Error("Unexpected dependency"); });
-	await Promise.all([route.evaluate(), baseModule.evaluate()]);
-	return { beforeLoad: route.namespace.Route.beforeLoad, resumePath: baseModule.namespace.resumePath };
+// 运行真实 main() 传给 HTTP 服务的 fetch，捕获启动边界；不启动数据库、定时器或监听端口。
+async function boot(prefix) {
+  let handler;
+  const proc = { env:{}, argv:[], on(){}, once(){} };
+  const cx = vm.createContext({ process:proc, Request, Response, URL, console });
+  const values = {
+    "node:url": { pathToFileURL(){} },
+    "@hono/node-server": { serve(options){ handler=options.fetch; return {}; } },
+    "@reactive-resume/env/server": { env:{ PINGX_RESUME_BASE_PATH:prefix, APP_URL:"https://pingxingxian.space", SERVER_PORT:3000 } },
+    "./startup/checks": { runStartupChecks(){} },
+    "./http/app": { createApp(){ return { fetch(req){return new Response("upstream:"+new URL(req.url).pathname);} }; } },
+    "@reactive-resume/auth/config": { initializeAuth(){} },
+    "./startup/career-scheduler": { startCareerScheduler(){} },
+    "./startup/storage-cleanup": { startStorageCleanupScheduler(){} },
+  };
+  const mods=Object.fromEntries(Object.entries(values).map(([key,v])=>[key,new vm.SyntheticModule(Object.keys(v),function(){
+    for(const [k,x] of Object.entries(v))this.setExport(k,x);
+  },{context:cx})]));
+  for(const mod of Object.values(mods)){await mod.link(()=>{throw Error("Unexpected dependency");});await mod.evaluate();}
+  const entry=new vm.SourceTextModule(source,{context:cx,importModuleDynamically:async id=>mods[id]});
+  await entry.link(id=>mods[id]); await entry.evaluate(); await entry.namespace.main();
+  return (path,method="GET")=>handler(new Request("https://tools.example.test"+path,{method}));
 }
-const native = await load("/");
-assert.equal(native.beforeLoad(), undefined);
-const toolbox = await load("/resume/");
-assert.throws(() => toolbox.beforeLoad(), redirect => {
-	assert.equal(redirect.to, "/dashboard/documents/import");
-	assert.equal(redirect.replace, true);
-	// dashboard 原样传 location.href：两种表示均只能产生一个 /resume 前缀。
-	for (const href of [redirect.to, "/resume" + redirect.to]) {
-		assert.equal(toolbox.resumePath(href), "/resume/dashboard/documents/import");
-	}
-	return true;
+const toolbox=await boot("/resume");
+for(const method of ["GET","HEAD"]){
+  const res=await toolbox("/resume/?locale=zh-CN",method);
+  assert.equal(res.status,302);
+  assert.equal(res.headers.get("location"),"/resume/dashboard/documents/import?locale=zh-CN");
+  assert.equal(res.headers.get("cache-control"),"no-store");
+}
+const canonical=await toolbox("/resume?locale=zh-CN");
+assert.equal(canonical.status,308);
+assert.equal(new URL(canonical.headers.get("location")).pathname,"/resume/");
+for(const [path,target] of [["/resume/dashboard/documents/import","/dashboard/documents/import"],["/resume/api/auth/callback/custom","/api/auth/callback/custom"],["/resume/assets/editor.js","/assets/editor.js"],["/api/health","/api/health"]]){
+  assert.equal(await (await toolbox(path)).text(),"upstream:"+target);
+}
+assert.equal(await (await toolbox("/resume/","POST")).text(),"upstream:/");
+assert.equal((await toolbox("/other")).status,404);
+const native=await boot("");
+assert.equal(await (await native("/")).text(),"upstream:/");
+// 登录页既可能收到路由相对地址，也可能收到已经带子路径的地址；回跳只加一次前缀。
+const clientBase = new vm.SourceTextModule(stripTypeScriptTypes(await readFile(resolve(root,"apps/web/src/libs/resume-base.ts"),"utf8")), {
+  initializeImportMeta(meta){ meta.env={ BASE_URL:"/resume/" }; }
 });
-console.log("PASS: toolbox entry sends a base-free router target; custom OAuth preserves one prefix; native homepage stays unchanged");
+await clientBase.link(()=>{ throw Error("Unexpected dependency"); }); await clientBase.evaluate();
+for (const href of ["/dashboard/documents/import","/resume/dashboard/documents/import"])
+  assert.equal(clientBase.namespace.resumePath(href),"/resume/dashboard/documents/import");
+console.log("PASS: actual HTTP adapter redirects before prerender on GET/HEAD; native root, callback, assets and private prefix unchanged.");

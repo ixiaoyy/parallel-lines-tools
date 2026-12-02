@@ -1,0 +1,57 @@
+name: pingx-resume-main
+
+# 主站同域候选；不接手旧 QA 容器、端口、网关别名或数据卷。
+services:
+  postgres:
+    image: ${RESUME_POSTGRES_IMAGE:?Set the approved PostgreSQL 17 image digest}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: resume
+      POSTGRES_USER: resume
+      POSTGRES_PASSWORD: ${RESUME_DB_PASSWORD:?Inject a distinct URL-safe database password}
+    volumes:
+      - database:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-U", "resume", "-d", "resume"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  resume:
+    image: ${RESUME_IMAGE:?Set the verified same-origin CI image}
+    platform: linux/amd64
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    user: node
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      APP_URL: https://pingxingxian.space
+      PINGX_RESUME_BASE_PATH: /resume
+      DATABASE_URL: postgresql://resume:${RESUME_DB_PASSWORD:?Missing database password}@postgres:5432/resume
+      STORAGE_BACKEND: local
+      LOCAL_STORAGE_PATH: /app/data
+      AUTH_SECRET: ${RESUME_RUNTIME_SECRET:?Inject the app signing secret}
+      ENCRYPTION_SECRET: ${RESUME_ENCRYPTION_SECRET:?Inject a distinct app encryption secret}
+      FLAG_DISABLE_EMAIL_AUTH: "true"
+      FLAG_ENABLE_GUEST_LOGIN: "false"
+      FLAG_ALLOW_UNSAFE_AI_BASE_URL: "false"
+    volumes:
+      - uploads:/app/data
+    networks:
+      data: {}
+      gateway:
+        aliases: [parallellines-resume-main]
+
+volumes:
+  database: {}
+  uploads: {}
+networks:
+  data:
+    internal: true
+  gateway:
+    external: true
+    name: ${RESUME_PROXY_NETWORK:?Set the confirmed main-site gateway network}

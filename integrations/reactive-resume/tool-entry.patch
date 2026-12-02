@@ -1,19 +1,15 @@
-diff --git a/apps/web/src/routes/_home/index.tsx b/apps/web/src/routes/_home/index.tsx
---- a/apps/web/src/routes/_home/index.tsx
-+++ b/apps/web/src/routes/_home/index.tsx
-@@ -1,9 +1,14 @@
--import { createFileRoute } from "@tanstack/react-router";
-+import { createFileRoute, redirect } from "@tanstack/react-router";
- import { Homepage } from "@/features/homepage/page";
- import { getHomepageMeta } from "@/libs/seo";
- 
- // An instance's root resume (`ROOT_RESUME_ID`) is served by the server as a web page; the app only shows the home.
- export const Route = createFileRoute("/_home/")({
-+	beforeLoad: () => {
-+		// 工具箱入口直达导入；路由器补子路径，登录及回跳沿用 dashboard 的会话检查。
-+		if (import.meta.env.BASE_URL === "/resume/")
-+			throw redirect({ to: "/dashboard/documents/import", replace: true });
-+	},
- 	component: Homepage,
- 	head: () => {
- 		const { title, description } = getHomepageMeta();
+--- a/apps/server/src/index.ts
++++ b/apps/server/src/index.ts
+@@ -37,6 +37,12 @@
+ 						if (url.pathname === base) {
+ 							url.pathname += "/";
+ 							return Response.redirect(url, 308);
++						}
++						// 预渲染首页没有应用脚本；工具箱须在交付 HTML 前跳到实际导入页。
++						if (url.pathname === base + "/" && (request.method === "GET" || request.method === "HEAD")) {
++							return new Response(null, { status: 302, headers: {
++								Location: base + "/dashboard/documents/import" + url.search, "Cache-Control": "no-store",
++							} });
+ 						}
+ 						if (!url.pathname.startsWith(base + "/")) return new Response("Not Found", { status: 404 });
+ 						url.pathname = url.pathname.slice(base.length);

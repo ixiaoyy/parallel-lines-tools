@@ -1,0 +1,266 @@
+--- /dev/null
++++ b/packages/api/src/features/ai/wallet-review.ts
+@@ -0,0 +1,58 @@
++import { ORPCError } from "@orpc/client";
++import { mainOrigin, resumeMainCookie } from "../../main-resume-session";
++
++/** 只向主站工作台网关发一次请求，由主站根据同一会话签发一次性钱包票据。 */
++export async function walletReview(headers: Headers, epoch: string, prompt: string, signal?: AbortSignal) {
++	const cookie = resumeMainCookie(headers);
++	if (!cookie) throw new ORPCError("UNAUTHORIZED");
++	if (Buffer.byteLength(prompt) > 8192)
++		throw new ORPCError("PAYLOAD_TOO_LARGE", { message: "本次审阅内容超过 8 KiB，未发给模型、未扣费。请精简过长的经历描述后再试。" });
++	const timeout = AbortSignal.timeout(95_000);
++	const res = await fetch(mainOrigin + "/api/v1/workspace/ai/resume-review", {
++		method: "POST", redirect: "error", cache: "no-store",
++		signal: signal ? AbortSignal.any([signal,timeout]) : timeout,
++		headers: { cookie, origin: mainOrigin, "content-type": "application/json" },
++		body: JSON.stringify({ prompt, auth_epoch: epoch }),
++	}).catch(() => { throw new ORPCError("BAD_GATEWAY", { message: "润色连接中断，未自动重试。" }); });
++	const fail = (code: string) => {
++		if (code === "workspace_ai_insufficient_quota") throw new ORPCError("PAYMENT_REQUIRED", { message: "你的 New API 钱包额度不足，请联系管理员。" });
++		if (code === "workspace_ai_account_unbound") throw new ORPCError("FORBIDDEN", { message: "请先绑定自己的 New API 钱包。" });
++		if (code === "workspace_ai_session_invalid") throw new ORPCError("UNAUTHORIZED", { message: "登录已退出或换号，请重新打开简历。" });
++		if (code === "workspace_ai_rate_limited") throw new ORPCError("TOO_MANY_REQUESTS", { message: "已有润色请求运行或请求过多，请稍后再试。" });
++		throw new ORPCError("BAD_GATEWAY", { message: "润色未完成，未自动重试。" });
++	};
++	if (!res.ok) {
++		const body = await res.json().catch(() => null);
++		fail(body?.error?.code ?? "");
++	}
++	if (!res.headers.get("content-type")?.startsWith("text/event-stream") || !res.body) return fail("");
++	const reader = res.body.getReader(), decoder = new TextDecoder();
++	let pending = "", result = "", done = false, bytes = 0;
++	try {
++		for (;;) {
++			const value = await reader.read();
++			if (value.done) break;
++			bytes += value.value.byteLength;
++			if (bytes > 256 * 1024) return fail("");
++			pending += decoder.decode(value.value,{stream:true});
++			let split: number;
++			while ((split = pending.indexOf("\n\n")) >= 0) {
++				const lines = pending.slice(0,split).split("\n");
++				pending = pending.slice(split+2);
++				const event = lines[0], data = lines[1];
++				if (!data?.startsWith("data: ")) return fail("");
++				const body = JSON.parse(data.slice(6));
++				if (event === "event: error") return fail(body.code);
++				if (done) return fail("");
++				if (event === "event: delta" && typeof body.text === "string") result += body.text;
++				else if (event === "event: done") done = true;
++				else if (event !== "event: model") return fail("");
++			}
++		}
++	} catch (error) {
++		if (error instanceof ORPCError) throw error;
++		return fail("");
++	} finally { await reader.cancel().catch(() => undefined); }
++	if (!done || pending.trim() || !result.trim()) return fail("");
++	return result;
++}
+--- a/packages/api/src/main-resume-session.ts
++++ b/packages/api/src/main-resume-session.ts
+@@ -7,6 +7,12 @@
+ export const mainOrigin = "https://pingxingxian.space";
+ const cookieName = "__Host-pl-unified";
+ 
++export function resumeMainCookie(headers: Headers) {
++	const cookies = (headers.get("cookie") ?? "").split(";").map(v => v.trim()).filter(v => v.startsWith(cookieName + "="));
++	if (cookies.length !== 1 || !/^__Host-pl-unified=[A-Za-z0-9_.-]{32,512}$/.test(cookies[0] ?? "")) return null;
++	return cookies[0] ?? null;
++}
++
+ /** 仅把中央 Cookie 交还它的签发站；不接受前端声明的用户 ID、其他 Cookie 或简历令牌。 */
+ export async function readResumeMainState(headers: Headers, request = fetch) {
+ 	const origin = headers.get("origin");
+@@ -14,12 +20,11 @@
+ 	if ((origin && origin !== mainOrigin) || (site && site !== "same-origin" && site !== "none") ||
+ 		headers.has("authorization") || headers.has("x-api-key"))
+ 		throw new ORPCError("FORBIDDEN");
+-	const cookies = (headers.get("cookie") ?? "").split(";").map(v => v.trim()).filter(v => v.startsWith(cookieName + "="));
+-	if (cookies.length === 0) return null;
+-	if (cookies.length !== 1 || !/^__Host-pl-unified=[A-Za-z0-9_.-]{32,512}$/.test(cookies[0] ?? "")) return null;
++	const cookie = resumeMainCookie(headers);
++	if (!cookie) return null;
+ 	try {
+ 		const response = await request(mainOrigin + "/api/v1/auth/unified/state", {
+-			headers: { cookie: cookies[0]! }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3500),
++			headers: { cookie }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3500),
+ 		});
+ 		if (!response.ok) throw new Error();
+ 		const { data } = await response.json();
+--- a/packages/api/src/context.ts
++++ b/packages/api/src/context.ts
+@@ -15,6 +15,7 @@
+ 	user: User;
+ 	method: "apiKey" | "bearer" | "session";
+ 	permissions: readonly RequestPermission[];
++	mainSessionEpoch?: string;
+ };
+ 
+ interface ORPCContext {
+@@ -83,7 +84,7 @@
+ 	// 同域模式只认主站当前会话，不尝试简历本地 Cookie、API Key 或 OAuth token。
+ 	if (env.PINGX_RESUME_BASE_PATH) {
+ 		const live = await resolveMainResumeSession(headers);
+-		return live ? { user: live.user, method: "session", permissions: fullPermissions } : null;
++		return live ? { user: live.user, method: "session", permissions: fullPermissions, mainSessionEpoch: live.session.id } : null;
+ 	}
+ 	const apiKey = headers.get("x-api-key");
+ 	if (apiKey) {
+--- a/packages/api/src/features/ai/generate-json.ts
++++ b/packages/api/src/features/ai/generate-json.ts
+@@ -46,6 +46,10 @@
+ 		messages: [{ role: "user", content: prompt }],
+ 	});
+ 
++	return parseGeneratedJson(text, schema);
++}
++
++export function parseGeneratedJson<T>(text: string, schema: z.ZodType<T>): T {
+ 	const fenceStart = text.indexOf("```");
+ 	const fenceEnd = fenceStart === -1 ? -1 : text.indexOf("```", fenceStart + 3);
+ 	const candidate = fenceEnd === -1 ? text : text.slice(fenceStart + 3, fenceEnd);
+--- a/packages/api/src/features/ai/ats-review.ts
++++ b/packages/api/src/features/ai/ats-review.ts
+@@ -1,7 +1,7 @@
+ import { z } from "zod";
+-import { atsReviewSystemPrompt, atsReviewUserPromptTemplate } from "@reactive-resume/ai/prompts";
++import { atsReviewSystemPrompt, atsReviewUserPromptTemplate, safetySystemPrompt } from "@reactive-resume/ai/prompts";
+ import { dataBlock, inertMarkers } from "./data-block";
+-import { generateJson } from "./generate-json";
++import { generateJson, parseGeneratedJson } from "./generate-json";
+ import { getModel } from "./service";
+ 
+ /** Roughly a very long resume. The client truncates the extracted text to this before sending. */
+@@ -125,7 +125,7 @@
+ 	].join("\n");
+ }
+ 
+-function buildUserPrompt(input: AtsReviewServiceInput): string {
++function buildUserPrompt(input: AtsReviewInput): string {
+ 	// One pass over the template, so text inside the resume that happens to look like a placeholder stays as it is.
+ 	const sections: Record<string, string> = {
+ 		EXTRACTED_TEXT: inertMarkers(input.extractedText),
+@@ -152,3 +152,13 @@
+ 		0,
+ 	);
+ }
++
++/** 钱包网关接收一条纯文本消息；段落已含原文，不重复传整份简历。 */
++export function walletReviewPrompt(input: AtsReviewInput) {
++	return safetySystemPrompt + "\n\n" + atsReviewSystemPrompt + "\n\n" +
++		buildUserPrompt({ ...input, extractedText: "" });
++}
++
++export function parseWalletReview(text: string) {
++	return parseGeneratedJson(text, atsReviewOutputSchema);
++}
+--- a/packages/api/src/features/ai/router.ts
++++ b/packages/api/src/features/ai/router.ts
+@@ -1,3 +1,4 @@
++import { env } from "@reactive-resume/env/server";
+ import { ORPCError } from "@orpc/client";
+ import { AISDKError } from "ai";
+ import { flattenError, ZodError, z } from "zod";
+@@ -9,11 +10,12 @@
+ import { aiProvidersService } from "../ai-providers/service";
+ import { applicationService, assertApplicationVersion } from "../applications/service";
+ import { assertDocumentVersion } from "../documents/ownership";
+-import { atsReviewInputSchema, atsReviewOutputSchema, reviewResumeText } from "./ats-review";
++import { atsReviewInputSchema, atsReviewOutputSchema, parseWalletReview, reviewResumeText, walletReviewPrompt } from "./ats-review";
+ import { improveInputSchema, improveLine, improveOutputSchema } from "./improve";
+ import { reportAiContent } from "./reports";
+ import { aiService, fileInputSchema } from "./service";
+ import { createAiUsage, readAiUsage, readWeeklyAiUsage } from "./usage";
++import { walletReview } from "./wallet-review";
+ import { beginWritingReview, readWritingReview, saveWritingReview } from "./writing-review";
+ 
+ /**
+@@ -201,6 +203,18 @@
+ 			try {
+ 				const requestedAt = new Date();
+ 				const resume = input.resumeId ? await beginWritingReview(context.user.id, input.resumeId) : null;
++				if (env.PINGX_RESUME_BASE_PATH) {
++					const epoch = context.authentication?.mainSessionEpoch;
++					if (!epoch || !input.resumeId || !resume) throw new ORPCError("UNAUTHORIZED");
++					if (input.aiProviderId || input.jobDescription || !input.passages?.length)
++						throw new ORPCError("BAD_REQUEST");
++					const review = parseWalletReview(await walletReview(context.reqHeaders, epoch, walletReviewPrompt(input), signal));
++					await saveWritingReview({
++						requestGeneration: resume.generation, resumeId: input.resumeId, userId: context.user.id,
++						inputText: input.extractedText, passages: input.passages, review, requestedAt, reviewedAt: new Date(),
++					});
++					return review;
++				}
+ 				const provider = await getRunnableProvider(context.user.id, input.aiProviderId);
+ 				await aiProvidersService.authorize({ userId: context.user.id, id: provider.id }, async (tx) => {
+ 					if (resume) await assertDocumentVersion(tx, context.user.id, { kind: "resume", ...resume });
+--- a/apps/web/src/features/resume/editor/check/writing-tab.tsx
++++ b/apps/web/src/features/resume/editor/check/writing-tab.tsx
+@@ -56,7 +56,9 @@
+ 	const [reviewedAt, setReviewedAt] = useState<Date | null>(null);
+ 	const [reviewUsage, setReviewUsage] = useState<AiUsageSummary | null>(null);
+ 	const providerState = useHasUsableAiProvider();
+-	const { usableProviders, hasUsableProvider } = providerState;
++	const wallet = import.meta.env.BASE_URL === "/resume/";
++	const { usableProviders } = providerState;
++	const hasUsableProvider = wallet || providerState.hasUsableProvider;
+ 	const [providerOverride, setProviderOverride] = useState<string | null>(null);
+ 	const [choosing, setChoosing] = useState(false);
+ 	const review = useEditorStore((state) => state.writingReview);
+@@ -117,11 +119,11 @@
+ 	});
+ 
+ 	const run = () => {
+-		if (!provider || isPending || !resumeId) return;
++		if ((!wallet && !provider) || isPending || !resumeId) return;
+ 		reset();
+ 		mutate({
+ 			resumeId,
+-			...(provider ? { aiProviderId: provider.id } : {}),
++			...(!wallet && provider ? { aiProviderId: provider.id } : {}),
+ 			extractedText: inputText,
+ 			passages: passages.map((passage) => ({
+ 				id: passage.id,
+@@ -142,7 +144,7 @@
+ 				</Button>
+ 			</div>
+ 		);
+-	if (providerState.isUnavailable && !review) return <AiProviderLoadState state={providerState} />;
++	if (!wallet && providerState.isUnavailable && !review) return <AiProviderLoadState state={providerState} />;
+ 
+ 	if (!hasUsableProvider && !review)
+ 		return (
+@@ -201,7 +203,8 @@
+ 					<Icon name="warning-circle" />
+ 					<span>
+ 						{getOrpcErrorMessage(error, {
+-							byCode: {
++							allowServerMessage: wallet,
++							byCode: wallet ? {} : {
+ 								BAD_GATEWAY: t`Couldn't reach your AI provider. Its key may have expired.`,
+ 								BAD_REQUEST: t`The provider returned a review that couldn't be read. Try again.`,
+ 								PRECONDITION_FAILED: t`AI providers are unavailable until ENCRYPTION_SECRET is configured.`,
+@@ -241,9 +244,10 @@
+ 						<div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-ink-3">
+ 							<Icon name="lock" size={16} />
+ 							<span>
+-								{provider?.label} · {provider?.model}
++								{wallet ? "扣当前账号的 New API 钱包额度" : `${provider?.label} · ${provider?.model}`}
+ 							</span>
+-							<button
++							{!wallet && (
++								<button
+ 								type="button"
+ 								aria-expanded={choosing}
+ 								className="font-medium text-ink-2 underline underline-offset-2"
+@@ -251,6 +255,7 @@
+ 							>
+ 								<Trans>Change</Trans>
+ 							</button>
++							)}
+ 						</div>
+ 					</>
+ 				)}

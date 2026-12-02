@@ -1,0 +1,183 @@
+--- /dev/null
++++ b/packages/api/src/main-resume-session.ts
+@@ -0,0 +1,60 @@
++import { createHash } from "node:crypto";
++import { ORPCError } from "@orpc/server";
++import { and, eq } from "drizzle-orm";
++import { db } from "@reactive-resume/db/client";
++import { account, user } from "@reactive-resume/db/schema";
++
++export const mainOrigin = "https://pingxingxian.space";
++const cookieName = "__Host-pl-unified";
++
++/** 仅把中央 Cookie 交还它的签发站；不接受前端声明的用户 ID、其他 Cookie 或简历令牌。 */
++export async function readResumeMainState(headers: Headers, request = fetch) {
++	const origin = headers.get("origin");
++	const site = headers.get("sec-fetch-site");
++	if ((origin && origin !== mainOrigin) || (site && site !== "same-origin" && site !== "none") ||
++		headers.has("authorization") || headers.has("x-api-key"))
++		throw new ORPCError("FORBIDDEN");
++	const cookies = (headers.get("cookie") ?? "").split(";").map(v => v.trim()).filter(v => v.startsWith(cookieName + "="));
++	if (cookies.length === 0) return null;
++	if (cookies.length !== 1 || !/^__Host-pl-unified=[A-Za-z0-9_.-]{32,512}$/.test(cookies[0] ?? "")) return null;
++	try {
++		const response = await request(mainOrigin + "/api/v1/auth/unified/state", {
++			headers: { cookie: cookies[0]! }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(3500),
++		});
++		if (!response.ok) throw new Error();
++		const { data } = await response.json();
++		if (data?.authenticated === false && data.subject === null && data.auth_epoch === null) return null;
++		if (data?.authenticated !== true || typeof data.subject !== "string" ||
++			!/^[A-Za-z0-9_-]{1,128}$/.test(data.subject) || typeof data.auth_epoch !== "string" ||
++			!/^[A-Za-z0-9_-]{32,128}$/.test(data.auth_epoch)) throw new Error();
++		return { subject: data.subject as string, epoch: data.auth_epoch as string };
++	} catch {
++		throw new ORPCError("SERVICE_UNAVAILABLE", { message: "Main session verification unavailable" });
++	}
++}
++
++/** 用历史同一主站 sub 的映射继续读原稿；新用户只创作文档所有者，不创建登录凭据。 */
++export async function resolveMainResumeSession(headers: Headers) {
++	const state = await readResumeMainState(headers);
++	if (!state) return null;
++	const key = createHash("sha256").update("main-resume:" + state.subject).digest("hex");
++	const id = "main-" + key;
++	const historical = async (tx: Pick<typeof db,"select">) => {
++		const [linked] = await tx.select({ user }).from(account).innerJoin(user,eq(account.userId,user.id))
++			.where(and(eq(account.providerId,"custom"),eq(account.accountId,state.subject))).limit(1);
++		return linked?.user;
++	};
++	const existing = async (tx: Pick<typeof db,"select">) =>
++		(await historical(tx)) ?? (await tx.select().from(user).where(eq(user.id,id)).limit(1))[0];
++	const owner = await existing(db) ?? await db.transaction(async tx => {
++		// 确定 ID 与唯一索引使并发首访复用同一所有者；不以邮箱匹配或覆盖任何已有用户。
++		const username = "pl-" + key.slice(0,40);
++		await tx.insert(user).values({ id, username, displayUsername: username, name: "平行线用户",
++			email: key + "@resume.invalid", emailVerified: false }).onConflictDoNothing({ target: user.id });
++		const row = await existing(tx);
++		if (!row) throw new ORPCError("SERVICE_UNAVAILABLE");
++		return row;
++	});
++	if (owner.isAnonymous || (owner.banned && (!owner.banExpires || owner.banExpires > new Date()))) return null;
++	return { user: owner, session: { id: state.epoch, userId: owner.id } };
++}
+--- a/packages/api/src/context.ts
++++ b/packages/api/src/context.ts
+@@ -7,6 +7,7 @@
+ import { db } from "@reactive-resume/db/client";
+ import { user } from "@reactive-resume/db/schema";
+ import { env } from "@reactive-resume/env/server";
++import { resolveMainResumeSession } from "./main-resume-session";
+ import { withAiDestination, withWebDestination } from "./features/ai/destination";
+ 
+ export type RequestPermission = "read" | "write" | "delete";
+@@ -79,6 +80,11 @@
+ 
+ /** API key, then OAuth bearer token, then same-origin session cookies. */
+ export async function resolveAuthenticationFromRequestHeaders(headers: Headers): Promise<RequestAuthentication | null> {
++	// 同域模式只认主站当前会话，不尝试简历本地 Cookie、API Key 或 OAuth token。
++	if (env.PINGX_RESUME_BASE_PATH) {
++		const live = await resolveMainResumeSession(headers);
++		return live ? { user: live.user, method: "session", permissions: fullPermissions } : null;
++	}
+ 	const apiKey = headers.get("x-api-key");
+ 	if (apiKey) {
+ 		const authentication = await getAuthenticationFromApiKey(apiKey);
+--- a/packages/api/package.json
++++ b/packages/api/package.json
+@@ -5,6 +5,7 @@
+ 	"private": true,
+ 	"exports": {
+ 		"./context": "./src/context.ts",
++		"./main-resume-session": "./src/main-resume-session.ts",
+ 		"./features/agent/runs": "./src/features/agent/runs.ts",
+ 		"./features/agent/streams": "./src/features/agent/streams.ts",
+ 		"./features/custom-domain": "./src/features/custom-domain/service.ts",
+--- a/apps/server/src/http/app.ts
++++ b/apps/server/src/http/app.ts
+@@ -7,6 +7,8 @@
+ import { bodyLimit } from "hono/body-limit";
+ import { compress } from "hono/compress";
+ import { prepareStagedBody, withStagedBody } from "@reactive-resume/api/features/storage/transport";
++import { mainOrigin, resolveMainResumeSession } from "@reactive-resume/api/main-resume-session";
++import { ORPCError } from "@orpc/server";
+ import { env } from "@reactive-resume/env/server";
+ import { prepareMcpDiscovery } from "@reactive-resume/mcp";
+ import { SITE_PATH_ALIASES } from "@reactive-resume/utils/app-paths";
+@@ -121,6 +123,23 @@
+ 	// Hono's `/x/*` also matches `/x`, so each wildcard below covers its base path too.
+ 	app.use("/api/rpc/*", limitBody(160 * 1024 * 1024));
+ 	app.use("/api/auth/*", limitBody(1024 * 1024));
++	// 工具箱路径不公开 Better Auth 登录、回调、发令牌及本地会话写入端点。
++	if (env.PINGX_RESUME_BASE_PATH) app.use("/api/auth/*", async (c) => {
++		c.header("Cache-Control", "private, no-store");
++		if (c.req.method !== "GET" || c.req.path !== "/api/auth/get-session") return c.notFound();
++		try {
++			return c.json(await resolveMainResumeSession(c.req.raw.headers));
++		} catch (error) {
++			if (error instanceof ORPCError && error.code === "FORBIDDEN")
++				return c.json({ message: "Use the main site to access Resume." }, 403);
++			return c.json({ message: "Main session verification unavailable" }, 503);
++		}
++	});
++	// 只让已知入口回到主站用户流程；不采信调用方提供的跳转 URL。
++	if (env.PINGX_RESUME_BASE_PATH) app.get("/auth/login", () => new Response(null, {
++		status: 303, headers: { Location: mainOrigin + "/auth?redirect=%2Fresume%2Fdashboard%2Fdocuments%2Fimport",
++			"Cache-Control": "no-store" },
++	}));
+ 	app.use("/api/storage/stage", limitBody(64 * 1024));
+ 
+ 	app.post("/api/storage/stage", (c) => prepareStagedBody(c.req.raw));
+--- a/apps/server/src/index.ts
++++ b/apps/server/src/index.ts
+@@ -4,6 +4,10 @@
+ import { runStartupChecks } from "./startup/checks";
+ 
+ export async function main() {
++	// 防止旧子域或独立登录配置误用新镜像。
++	if (env.PINGX_RESUME_BASE_PATH && (env.APP_URL !== "https://pingxingxian.space" ||
++		env.OAUTH_CLIENT_ID || env.OAUTH_CLIENT_SECRET || env.OAUTH_DISCOVERY_URL || env.APP_ALIAS_URL))
++		throw new Error("Resume requires the main site origin and no independent login.");
+ 	await runStartupChecks();
+ 
+ 	// Load and initialize auth only after migrations have created the provider tables.
+--- a/apps/web/src/routes/dashboard/route.tsx
++++ b/apps/web/src/routes/dashboard/route.tsx
+@@ -5,7 +5,12 @@
+ export const Route = createFileRoute("/dashboard")({
+ 	component: RouteComponent,
+ 	beforeLoad: ({ context, location }) => {
+-		if (!context.session) throw redirect({ to: "/auth/login", search: { callbackURL: location.href }, replace: true });
++		if (!context.session) {
++			// 同域简历只走主站的登录页面，不能让客户端路由重现原版登录页。
++			if (import.meta.env.BASE_URL === "/resume/")
++				throw redirect({ href: "/auth?redirect=%2Fresume%2Fdashboard%2Fdocuments%2Fimport", reloadDocument: true, replace: true });
++			throw redirect({ to: "/auth/login", search: { callbackURL: location.href }, replace: true });
++		}
+ 		return { session: context.session };
+ 	},
+ 	head: () => ({
+--- a/apps/web/src/features/user/sign-out.ts
++++ b/apps/web/src/features/user/sign-out.ts
+@@ -11,6 +11,21 @@
+ 	const queryClient = useQueryClient();
+ 
+ 	return async () => {
++		// 主站负责撤销当前设备会话，简历工具不维护另一个退出状态。
++		if (import.meta.env.BASE_URL === "/resume/") {
++			try {
++				const response = await fetch("/api/v1/auth/unified/logout", {
++					method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
++					body: "{}", redirect: "error", signal: AbortSignal.timeout(8000),
++				});
++				if (!response.ok || (await response.json())?.data?.authenticated !== false) throw new Error();
++				clearAccountData(queryClient);
++				window.location.replace("/auth");
++			} catch {
++				toast.add({ type: "error", description: t`Couldn't sign out. Try again.` });
++			}
++			return;
++		}
+ 		const toastId = toast.add({ type: "loading", description: t`Signing out…` });
+ 
+ 		await authClient.signOut({

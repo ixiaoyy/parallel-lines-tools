@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$UPSTREAM_REVISION"
-          for patch in private-tool word-photo import-privacy model-context-privacy toolbox-base main-identity-client main-session-binding main-session-browser tool-entry reviewed-copy image-build; do
+          for patch in private-tool word-photo import-privacy model-context-privacy toolbox-base main-session-browser tool-entry reviewed-copy managed-model main-cookie-session wallet-review image-build; do
             echo "Applying $patch"
             git apply "$WORK/$patch.patch"
           done
@@ -50,7 +50,8 @@ jobs:
           set -euo pipefail
           node --experimental-vm-modules "$WORK/test-private-tool.mjs" "$PWD"
           node "$WORK/test-word-photo-loader.mjs" "$PWD/apps/web/src/features/resume/export/use-resume-export.ts"
-          node --experimental-vm-modules --experimental-strip-types "$WORK/test-main-session.mjs" "$PWD"
+          node --experimental-vm-modules "$WORK/test-main-cookie-session.mjs" "$PWD"
+          node --experimental-vm-modules "$WORK/test-wallet-review.mjs" "$PWD"
           node --experimental-vm-modules "$WORK/test-main-session-browser.mjs" "$PWD"
           node --experimental-vm-modules "$WORK/test-tool-entry.mjs" "$PWD"
           node "$WORK/test-reviewed-copy.mjs" "$PWD"
