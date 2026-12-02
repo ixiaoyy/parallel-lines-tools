@@ -11,19 +11,25 @@ import {
 } from '../utils/string';
 import { IconifyIcon } from '@iconify/react';
 import { useTranslation } from 'react-i18next';
-import { ToolCategory, getToolHref } from '@tools/defineTool';
+import {
+  ToolCategory,
+  getToolHref,
+  type ToolPageActions
+} from '@tools/defineTool';
 import { FullI18nKey } from '../i18n';
 
 export default function ToolLayout({
   children,
   icon,
   i18n,
+  pageActions,
   type,
   fullPath
 }: {
   icon?: IconifyIcon | string;
   type: ToolCategory;
   fullPath: string;
+  pageActions?: ToolPageActions;
   children: ReactNode;
   i18n?: {
     name: FullI18nKey;
@@ -103,6 +109,7 @@ export default function ToolLayout({
           icon={icon}
           type={type}
           path={fullPath}
+          pageActions={pageActions}
         />
         {children}
         <Separator backgroundColor="#5581b5" margin="50px" />

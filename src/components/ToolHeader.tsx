@@ -5,6 +5,7 @@ import Grid from '@mui/material/Grid';
 import { Icon, IconifyIcon } from '@iconify/react';
 import { categoriesColors } from '../config/uiConfig';
 import { getToolsByCategory } from '@tools/index';
+import type { ToolPageActions } from '@tools/defineTool';
 import { useEffect, useState } from 'react';
 import { isBookmarked, toggleBookmarked } from '@utils/bookmark';
 import IconButton from '@mui/material/IconButton';
@@ -25,6 +26,7 @@ interface ToolHeaderProps {
   icon?: IconifyIcon | string;
   type: string;
   path: string;
+  pageActions?: ToolPageActions;
 }
 
 function ToolLinks() {
@@ -90,7 +92,8 @@ export default function ToolHeader({
   title,
   description,
   type,
-  path
+  path,
+  pageActions
 }: ToolHeaderProps) {
   const theme = useTheme();
   const { t } = useTranslation();
@@ -135,28 +138,73 @@ export default function ToolHeader({
                 icon={bookmarked ? 'mdi:bookmark' : 'mdi:bookmark-plus-outline'}
               />
             </IconButton>
-            <IconButton
-              component="a"
-              href={`https://pingxingxian.space/desk/?${new URLSearchParams({
-                pin_title: title.slice(0, 24),
-                pin_url: `${window.location.origin}${path.startsWith('/') ? path : `/${path}`}`,
-                pin_icon: title.slice(0, 1) || '工',
-                pin_color: '#d97706'
-              }).toString()}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="固定到平行线工作台"
-              aria-label="固定到平行线工作台"
-            >
-              <Icon
-                fontSize={26}
-                color={theme.palette.grey[600]}
-                icon="mdi:pin-outline"
-              />
-            </IconButton>
+            {!pageActions && (
+              <IconButton
+                component="a"
+                href={`https://pingxingxian.space/desk/?${new URLSearchParams({
+                  pin_title: title.slice(0, 24),
+                  pin_url: `${window.location.origin}${
+                    path.startsWith('/') ? path : `/${path}`
+                  }`,
+                  pin_icon: title.slice(0, 1) || '工',
+                  pin_color: '#d97706'
+                }).toString()}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="固定到平行线工作台"
+                aria-label="固定到平行线工作台"
+              >
+                <Icon
+                  fontSize={26}
+                  color={theme.palette.grey[600]}
+                  icon="mdi:pin-outline"
+                />
+              </IconButton>
+            )}
           </Stack>
           <Typography fontSize={20}>{description}</Typography>
-          <ToolLinks />
+          {pageActions ? (
+            <>
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                spacing={1}
+                sx={{ mt: 2 }}
+              >
+                <Button
+                  variant="contained"
+                  onClick={() => {
+                    const target = document.getElementById(
+                      pageActions.useTargetId
+                    );
+                    if (!target) return;
+                    target.scrollIntoView({ block: 'start' });
+                    target.focus({ preventScroll: true });
+                  }}
+                >
+                  {t('toolHeader.useNow')}
+                </Button>
+                <Button
+                  variant="outlined"
+                  href={pageActions.pinHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-describedby="tool-pin-confirmation"
+                >
+                  {t('toolHeader.pinToDesk')}
+                </Button>
+              </Stack>
+              <Typography
+                id="tool-pin-confirmation"
+                variant="body2"
+                color="text.secondary"
+                sx={{ mt: 1 }}
+              >
+                {t('toolHeader.pinConfirmation')}
+              </Typography>
+            </>
+          ) : (
+            <ToolLinks />
+          )}
         </Grid>
 
         {/* 手机优先展示操作区，装饰图标不占据首屏；桌面保持原有标题布局。 */}

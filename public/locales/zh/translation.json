@@ -315,6 +315,9 @@
     "preview": "结果预览"
   },
   "toolHeader": {
+    "useNow": "立即使用",
+    "pinToDesk": "固定到工作台",
+    "pinConfirmation": "将在新标签页打开工作台，确认后才会固定。",
     "seeExamples": "查看示例",
     "useTool": "使用工具",
     "allTools": "全部工具",

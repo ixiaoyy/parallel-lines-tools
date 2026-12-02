@@ -322,6 +322,9 @@
     "preview": "Result preview"
   },
   "toolHeader": {
+    "useNow": "Use now",
+    "pinToDesk": "Pin to Workbench",
+    "pinConfirmation": "The Workbench opens in a new tab. Confirm there to pin this tool.",
     "seeExamples": "See Examples",
     "useTool": "Use this tool",
     "allTools": "All tools",

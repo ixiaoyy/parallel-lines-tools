@@ -82,9 +82,16 @@ export default function ExcelMerge() {
       spacing={3}
       sx={{ maxWidth: 980, mx: 'auto', px: { xs: 2, sm: 3 }, py: 3 }}
     >
-      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+      <Paper
+        id="excel-merge-upload"
+        tabIndex={-1}
+        role="region"
+        aria-labelledby="excel-merge-upload-title"
+        variant="outlined"
+        sx={{ p: { xs: 2, sm: 3 }, scrollMarginTop: 96 }}
+      >
         <Stack spacing={2} alignItems="flex-start">
-          <Typography variant="h6" component="h2">
+          <Typography id="excel-merge-upload-title" variant="h6" component="h2">
             {t('excelMerge.addTitle')}
           </Typography>
           <Typography variant="body2" color="text.secondary">

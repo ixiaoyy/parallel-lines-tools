@@ -9,6 +9,10 @@ export const excelMergeTool = defineTool('office', {
     userTypes: ['generalUsers']
   },
   path: 'excel-merge',
+  pageActions: {
+    useTargetId: 'excel-merge-upload',
+    pinHref: 'https://pingxingxian.space/?pin-tool=excel-merge'
+  },
   icon: 'fluent:document-landscape-data-24-filled',
   keywords: [
     'Excel',

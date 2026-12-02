@@ -17,6 +17,11 @@ export type ToolPlatform =
   | 'safari';
 export type ToolEntryAction = 'online' | 'download' | 'extension-store';
 
+export interface ToolPageActions {
+  useTargetId: string;
+  pinHref: string;
+}
+
 export interface ToolMeta {
   path: string;
   /** 仅合并普通目录入口；旧 path、路由和收藏仍使用完整库存。 */
@@ -25,6 +30,7 @@ export interface ToolMeta {
   keywords: string[];
   icon: IconifyIcon | string;
   alternativeCategories?: ToolCategory[];
+  pageActions?: ToolPageActions;
   i18n: {
     name: FullI18nKey;
     description: FullI18nKey;
@@ -128,7 +134,8 @@ export const defineTool = (
     component,
     i18n,
     alternativeCategories,
-    catalogParent
+    catalogParent,
+    pageActions
   } = options;
   const Component = component;
   // 仅在匹配本工具时等待其元信息实际引用的命名空间；公共 UI 始终来自 translation。
@@ -162,6 +169,7 @@ export const defineTool = (
       return (
         <ToolLayout
           icon={icon}
+          pageActions={pageActions}
           type={basePath}
           i18n={i18n}
           fullPath={`${basePath}/${path}`}
