@@ -11,6 +11,7 @@ import { isBookmarked, toggleBookmarked } from '@utils/bookmark';
 import IconButton from '@mui/material/IconButton';
 import { useTranslation } from 'react-i18next';
 import useMediaQuery from '@mui/material/useMediaQuery';
+import { ToolPilotShare, toolPilotGuide } from './ToolPilotGuide';
 
 const StyledButton = styled(Button)(({ theme }) => ({
   backgroundColor: 'white',
@@ -205,6 +206,7 @@ export default function ToolHeader({
           ) : (
             <ToolLinks />
           )}
+          {toolPilotGuide(path) && <ToolPilotShare key={path} path={path} />}
         </Grid>
 
         {/* 手机优先展示操作区，装饰图标不占据首屏；桌面保持原有标题布局。 */}

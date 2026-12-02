@@ -1,4 +1,25 @@
 {
+  "toolPilot": {
+    "copyLink": "复制工具链接",
+    "copied": "已复制工具链接",
+    "manualCopy": "复制未获许可，请手动复制",
+    "example": "使用示例",
+    "related": "相关工具",
+    "excel": {
+      "seoTitle": "在线合并多个 Excel 表格，按表头自动对齐",
+      "exampleTitle": "把一月、二月销售表合成一份",
+      "exampleText": "添加两份 .xlsx：一月是「姓名、金额」，二月是「金额、姓名、部门」。点击「按表头合并」，列顺序不同也能对齐；一月缺少的「部门」会留空。核对预览后下载合并结果。",
+      "formulas": "Excel 公式工具",
+      "csv": "CSV 转 JSON"
+    },
+    "compress": {
+      "seoTitle": "在线图片压缩 JPG、PNG、WebP",
+      "exampleTitle": "把手机照片压小一点再发邮件",
+      "exampleText": "选中 JPG 照片，最长边先设 1600 像素、质量设 80%，再点「开始压缩」。看看预览和实际大小，合适再下载。目标大小不是保证，图片不必上传。",
+      "resize": "调整图片尺寸",
+      "crop": "裁剪图片"
+    }
+  },
   "audio": {
     "changeSpeed": {
       "description": "更改音频文件的播放速度。在保持音调不变的情况下加快或减慢音频速度。",

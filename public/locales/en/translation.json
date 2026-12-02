@@ -1,4 +1,25 @@
 {
+  "toolPilot": {
+    "copyLink": "Copy tool link",
+    "copied": "Tool link copied",
+    "manualCopy": "Select and copy the link",
+    "example": "Example",
+    "related": "Related tools",
+    "excel": {
+      "seoTitle": "Merge Excel files online by column header",
+      "exampleTitle": "Combine monthly sales workbooks",
+      "exampleText": "Add two .xlsx files: January has Name and Amount; February has Amount, Name and Team. Merge by header to align columns and leave January’s Team cells blank. Check the preview and download.",
+      "formulas": "Excel formula tools",
+      "csv": "CSV to JSON"
+    },
+    "compress": {
+      "seoTitle": "Compress JPG, PNG and WebP images online",
+      "exampleTitle": "Make phone photos smaller before attaching them to email",
+      "exampleText": "Select JPG photos, start at a 1600 px maximum edge and 80% quality, and compress. Compare the previews and actual file sizes before downloading. The target size is not guaranteed; photos stay in your browser.",
+      "resize": "Resize images",
+      "crop": "Crop images"
+    }
+  },
   "audio": {
     "changeSpeed": {
       "description": "Change the playback speed of audio files. Speed up or slow down audio while maintaining pitch.",
