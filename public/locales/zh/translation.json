@@ -932,5 +932,42 @@
   },
   "toolInfo": {
     "aboutTitle": "关于{{title}}"
+  },
+  "excelMerge": {
+    "title": "Excel 按表头合并",
+    "shortDescription": "合并多个 .xlsx，自动按列名对齐并标注来源。",
+    "description": "把多个 Excel 文件合成一张表。列顺序不同也能对齐，每行都标注来源文件。文件只在当前浏览器处理，不会上传。",
+    "addTitle": "选择 Excel 文件",
+    "fileRules": "支持 2–20 个 .xlsx 文件，合计不超过 20 MB。只读取每个文件的第一张工作表。",
+    "choose": "选择文件",
+    "addMore": "继续添加",
+    "remove": "移除",
+    "removeLabel": "移除 {{file}}",
+    "working": "正在合并…",
+    "merge": "按表头合并",
+    "done": "合并完成，共 {{count}} 行",
+    "download": "下载合并后的 Excel",
+    "preview": "结果预览（最多 10 行）",
+    "rulesTitle": "如何对齐",
+    "rules": "每张表第一行非空内容作为表头（不接受合并单元格）。列名只忽略首尾空格，区分大小写；同名对齐，缺列留空，新列追加。参与合并的每列都必须有表头，单张表内不能重名。保留数据值和日期格式，不保留公式或原表样式。上限为 25,000 行、100 个数据列，并受 50 万格总量限制。",
+    "missingFormulaResults": "有 {{count}} 个公式没有已保存的计算结果，已保留为空白。",
+    "sheetName": "合并结果",
+    "filename": "合并结果.xlsx",
+    "sourceColumn": "来源文件",
+    "errors": {
+      "fileCount": "请选择 2–20 个 Excel 文件；可先移除多选的文件。",
+      "fileType": "「{{file}}」不是 .xlsx 文件。请用 Excel 另存为 .xlsx 后再选。",
+      "fileSize": "所选文件合计超过 20 MB，请分批合并。",
+      "sameName": "有多个文件名为「{{file}}」。请先重命名其中一个，以区分来源。",
+      "invalidWorkbook": "无法读取「{{file}}」。请确认它能正常打开、未加密，且格式为 .xlsx。",
+      "noSheet": "「{{file}}」的第一张工作表为空，或不是普通工作表。",
+      "tooLarge": "表格超过处理上限（25,000 行、100 个数据列或 50 万格）。请减少范围或拆成小批次。",
+      "mergedCells": "「{{file}}」的第一张工作表含合并单元格。请先取消合并并填好对应数据。",
+      "blankHeader": "「{{file}}」的 {{column}} 列没有表头，请补上列名。",
+      "duplicateHeader": "「{{file}}」的 {{column}} 列表头「{{header}}」重复，请修改列名。",
+      "noRows": "所有文件都只有表头，没有可合并的数据行。",
+      "unexpected": "未能合并文件，请重新选择或尝试用 Excel 另存为 .xlsx。",
+      "export": "未能生成 Excel 文件，请减少文件数量后重试。"
+    }
   }
 }

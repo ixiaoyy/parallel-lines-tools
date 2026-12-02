@@ -23,6 +23,7 @@ import { convertersTools } from '../pages/tools/converters';
 import { TFunction } from 'i18next';
 import { FullI18nKey, I18nNamespaces } from '../i18n';
 import { mainSiteTools } from './mainSiteTools';
+import { excelMergeTool } from '../pages/tools/office/excel-merge/meta';
 import { externalApps } from './externalApps';
 
 const toolCategoriesOrder: ToolCategory[] = [
@@ -63,6 +64,7 @@ export const tools: DefinedTool[] = [
   ...audioTools,
   ...xmlTools,
   ...convertersTools,
+  excelMergeTool,
   ...mainSiteTools,
   ...externalApps
 ];

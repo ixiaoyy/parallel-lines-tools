@@ -931,5 +931,42 @@
   },
   "toolInfo": {
     "aboutTitle": "About {{title}}"
+  },
+  "excelMerge": {
+    "title": "Merge Excel by column name",
+    "shortDescription": "Combine .xlsx files by column name and label each row with its source file.",
+    "description": "Combine multiple Excel files into one sheet. Columns line up even if their order differs, and each row shows its source file. Files stay in your browser and are not uploaded.",
+    "addTitle": "Choose Excel files",
+    "fileRules": "Select 2–20 .xlsx files, up to 20 MB total. Only the first sheet of each file is read.",
+    "choose": "Choose files",
+    "addMore": "Add more files",
+    "remove": "Remove",
+    "removeLabel": "Remove {{file}}",
+    "working": "Merging…",
+    "merge": "Merge by column name",
+    "done": "Merged {{count}} rows",
+    "download": "Download merged Excel file",
+    "preview": "Result preview (up to 10 rows)",
+    "rulesTitle": "How columns are matched",
+    "rules": "The first nonempty row in each sheet is the header; merged cells are not supported. Column names are case-sensitive and trimmed at both ends. Identical names align, missing cells stay blank, and new columns are added. Each used column needs a name, and names cannot repeat in a file. Values and date formats are kept; formulas and other styling are not. Limits: 25,000 rows, 100 data columns, and 500,000 cells.",
+    "missingFormulaResults": "{{count}} formulas had no saved value and were left blank.",
+    "sheetName": "Merged results",
+    "filename": "merged-results.xlsx",
+    "sourceColumn": "Source file",
+    "errors": {
+      "fileCount": "Choose 2–20 Excel files. You can remove extra files first.",
+      "fileType": "“{{file}}” is not an .xlsx file. Save it as .xlsx in Excel and try again.",
+      "fileSize": "Files exceed 20 MB in total. Try smaller batches.",
+      "sameName": "More than one file is named “{{file}}”. Rename one so you can tell the sources apart.",
+      "invalidWorkbook": "Could not read “{{file}}”. Make sure it opens correctly, is not encrypted, and is an .xlsx file.",
+      "noSheet": "The first sheet of “{{file}}” is empty or is not a regular worksheet.",
+      "tooLarge": "The data exceeds 25,000 rows, 100 data columns, or 500,000 cells. Use a smaller range or smaller batches.",
+      "mergedCells": "The first sheet of “{{file}}” contains merged cells. Unmerge and fill in the data first.",
+      "blankHeader": "Column {{column}} in “{{file}}” is missing a header. Add a name and try again.",
+      "duplicateHeader": "Column {{column}} in “{{file}}” repeats the header “{{header}}”. Give it a unique name.",
+      "noRows": "The files only contain headers. There are no data rows to merge.",
+      "unexpected": "Could not merge the files. Select them again or save them as .xlsx in Excel.",
+      "export": "Could not export the workbook. Try merging fewer files at a time."
+    }
   }
 }

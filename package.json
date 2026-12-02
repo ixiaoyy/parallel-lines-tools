@@ -98,6 +98,7 @@
     "to-words": "^5.6.1",
     "type-fest": "^4.35.0",
     "use-deep-compare-effect": "^1.8.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "yup": "^1.4.0"
   },
   "devDependencies": {
