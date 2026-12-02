@@ -1,0 +1,437 @@
+diff --git a/apps/web/src/features/documents/import/import-page.test.tsx b/apps/web/src/features/documents/import/import-page.test.tsx
+index 480eeff..5bb8eb1 100644
+--- a/apps/web/src/features/documents/import/import-page.test.tsx
++++ b/apps/web/src/features/documents/import/import-page.test.tsx
+@@ -198,13 +198,11 @@ it.each([
+ 	expect(api.parsePdf).toHaveBeenCalledTimes(1);
+ });
+ 
+-it("explains Word prerequisites before any upload and retains the file for in-place setup", async () => {
++it("rejects a broken Word file locally without uploading or calling AI", async () => {
+ 	api.providers.mockResolvedValue([]);
+ 	mount(new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], "resume.docx"));
+-	await screen.findByRole("heading", { name: "Ways in without AI" });
+-	expect(screen.getByText("Word files and scanned PDFs are read with AI.")).toBeVisible();
+-	expect(screen.getByText(/not read, and not sent anywhere/)).toBeVisible();
+-	expect(screen.getByRole("button", { name: "Set up AI" })).toBeEnabled();
++	await screen.findByRole("alert");
++	expect(screen.getByText("Only scanned PDFs need AI for file reading.")).toBeVisible();
+ 	expect(screen.queryByRole("button", { name: "Read with AI" })).toBeNull();
+ 	expect(api.importResume).not.toHaveBeenCalled();
+ 	expect(api.parseDocx).not.toHaveBeenCalled();
+diff --git a/apps/web/src/features/documents/import/import-page.tsx b/apps/web/src/features/documents/import/import-page.tsx
+index ce542f4..e50c14f 100644
+--- a/apps/web/src/features/documents/import/import-page.tsx
++++ b/apps/web/src/features/documents/import/import-page.tsx
+@@ -104,10 +104,10 @@ export function ImportPage({ applicationId }: ImportPageProps) {
+ 				{noAi && (
+ 					<SetUpAiLine
+ 						className="mt-3.5"
+-						lead={<Trans>Word files and scanned PDFs are read with AI.</Trans>}
++						lead={<Trans>Only scanned PDFs need AI for file reading.</Trans>}
+ 						onSetUp={() => setSettingUpAi(true)}
+ 					>
+-						<Trans>PDF, JSON and LinkedIn files import on this device without it.</Trans>
++						<Trans>Word, text PDFs, JSON and LinkedIn files import on this device without it.</Trans>
+ 					</SetUpAiLine>
+ 				)}
+ 				<AiProviderLoadState state={providerState} />
+@@ -146,10 +146,8 @@ export function ImportPage({ applicationId }: ImportPageProps) {
+ 						<Choice
+ 							step={step}
+ 							canUseAi={providerState.hasUsableProvider}
+-							creating={creating}
+ 							onRead={(mode) => void importFile(step.file, mode)}
+ 							onChooseFile={chooseFile}
+-							onStartBlank={() => void startBlank()}
+ 							onCancel={cancel}
+ 						/>
+ 					) : step.name === "review" ? (
+@@ -340,64 +338,19 @@ function LanguageField({ value, onChange, defaultLabel, defaultLocale }: Languag
+ type ChoiceProps = {
+ 	step: Extract<ImportStep, { name: "choice" }>;
+ 	canUseAi: boolean;
+-	creating: boolean;
+ 	onRead: (mode: "local" | "ai") => void;
+ 	onChooseFile: () => void;
+-	onStartBlank: () => void;
+ 	onCancel: () => void;
+ };
+ 
+-/** A PDF or Word file asks first how to read it; a Word file with no AI connection shows the ways in that work now. */
+-function Choice({ step, canUseAi, creating, onRead, onChooseFile, onStartBlank, onCancel }: ChoiceProps) {
++/** PDF 保留原来显式选择读取方式；DOCX 直接在设备上读取。 */
++function Choice({ step, canUseAi, onRead, onChooseFile, onCancel }: ChoiceProps) {
+ 	const chooseAnother = (
+ 		<button type="button" className={textActionClassName} onClick={onChooseFile}>
+ 			<Trans>Choose another file</Trans>
+ 		</button>
+ 	);
+ 
+-	if (step.kind === "docx" && !canUseAi)
+-		return (
+-			<div className={cn(ENTER_CLASS, "flex flex-col")}>
+-				<List cap>
+-					<FileRow
+-						file={step.file}
+-						note={<Trans>not read, and not sent anywhere</Trans>}
+-						trailing={
+-							<Button onClick={onChooseFile}>
+-								<Trans>Choose another file</Trans>
+-							</Button>
+-						}
+-						last
+-					/>
+-				</List>
+-				<SectionHeading className="pt-6">
+-					<Trans>Ways in without AI</Trans>
+-				</SectionHeading>
+-				<List>
+-					<WayIn
+-						icon="file-pdf"
+-						title={<Trans>Save it as a PDF, then choose the PDF</Trans>}
+-						subtitle={<Trans>In Word: File › Save as › PDF. A PDF with real text is read on this device, free.</Trans>}
+-					/>
+-					<WayIn
+-						icon="file-zip"
+-						title={<Trans>Use your LinkedIn export</Trans>}
+-						subtitle={<Trans>The data archive LinkedIn sends you is read on this device.</Trans>}
+-					/>
+-					<ListRow
+-						render={<button type="button" disabled={creating} onClick={onStartBlank} />}
+-						leading={
+-							<IconTile>
+-								<Icon name="file-plus" size={20} />
+-							</IconTile>
+-						}
+-						title={<Trans>Start blank</Trans>}
+-						subtitle={<Trans>An empty resume to type or paste into, section by section.</Trans>}
+-						caret
+-					/>
+-				</List>
+-			</div>
+-		);
+ 
+ 	return (
+ 		<div className={cn(ENTER_CLASS, "flex flex-col")}>
+@@ -408,8 +361,7 @@ function Choice({ step, canUseAi, creating, onRead, onChooseFile, onStartBlank,
+ 				<Trans>How to read this file</Trans>
+ 			</SectionHeading>
+ 			<List>
+-				{step.kind === "pdf" && (
+-					<ListRow
++				<ListRow
+ 						leading={
+ 							<IconTile>
+ 								<Icon name="desktop" size={20} />
+@@ -423,7 +375,6 @@ function Choice({ step, canUseAi, creating, onRead, onChooseFile, onStartBlank,
+ 							</Button>
+ 						}
+ 					/>
+-				)}
+ 				{canUseAi && (
+ 					<ListRow
+ 						leading={
+@@ -432,13 +383,7 @@ function Choice({ step, canUseAi, creating, onRead, onChooseFile, onStartBlank,
+ 							</IconTile>
+ 						}
+ 						title={<Trans>With AI</Trans>}
+-						subtitle={
+-							step.kind === "pdf" ? (
+-								<Trans>Better for columns and tables. The file is sent to your AI connection.</Trans>
+-							) : (
+-								<Trans>Word files are read with AI. The file is sent to your AI connection.</Trans>
+-							)
+-						}
++						subtitle={<Trans>Better for columns and tables. The file is sent to your AI connection.</Trans>}
+ 						trailing={
+ 							<Button onClick={() => onRead("ai")}>
+ 								<Trans>Read with AI</Trans>
+@@ -456,20 +401,6 @@ function Choice({ step, canUseAi, creating, onRead, onChooseFile, onStartBlank,
+ 	);
+ }
+ 
+-function WayIn({ icon, title, subtitle }: { icon: IconName; title: ReactNode; subtitle: ReactNode }) {
+-	return (
+-		<ListRow
+-			leading={
+-				<IconTile>
+-					<Icon name={icon} size={20} />
+-				</IconTile>
+-			}
+-			title={title}
+-			subtitle={subtitle}
+-		/>
+-	);
+-}
+-
+ /** The name of an entry, whatever its section calls it. */
+ const ENTRY_NAME_KEYS = ["name", "company", "school", "title", "organization", "language", "network", "content"];
+ 
+@@ -540,7 +471,7 @@ function Review({ step, canUseAi, language, onCreate, onReadAgain, onChooseFile,
+ 						title={<Trans>Read on this device</Trans>}
+ 						subtitle={<Trans>Free. The file never left your browser.</Trans>}
+ 						trailing={
+-							canUseAi && (
++							step.kind === "pdf" && canUseAi && (
+ 								<Button size="sm" variant="secondary" onClick={() => onReadAgain("ai")}>
+ 									<Icon name="sparkle" />
+ 									<Trans>Read again with AI</Trans>
+@@ -857,8 +788,7 @@ function Formats() {
+ 		{
+ 			name: "Word",
+ 			extension: ".docx",
+-			ai: <Trans>Needs AI</Trans>,
+-			note: <Trans>Read with your AI connection. Save an older .doc file as .docx first.</Trans>,
++			note: <Trans>Read on this device. Save an older .doc file as .docx first.</Trans>,
+ 		},
+ 		{
+ 			name: "Reactive Resume",
+diff --git a/apps/web/src/features/documents/import/use-resume-import.ts b/apps/web/src/features/documents/import/use-resume-import.ts
+index 4649514..24ee00e 100644
+--- a/apps/web/src/features/documents/import/use-resume-import.ts
++++ b/apps/web/src/features/documents/import/use-resume-import.ts
+@@ -26,7 +26,7 @@ export type ImportStep =
+ 	| { name: "idle" }
+ 	/** A file that arrived with the page (dropped on Documents): nothing is read until it's confirmed. */
+ 	| { name: "ready"; file: File }
+-	| { name: "choice"; file: File; kind: "pdf" | "docx" }
++	| { name: "choice"; file: File; kind: "pdf" }
+ 	| { name: "importing"; file: File; stage: number; notes: string[] }
+ 	| {
+ 			name: "review";
+@@ -117,10 +117,10 @@ export function useResumeImport({ initialFile, openLetter, applicationId, locale
+ 		try {
+ 			const kind = requireImportKind(await detectImportKind(file), file);
+ 			if (!current()) return;
+-			let chosen = mode;
+-			if ((kind === "pdf" || kind === "docx") && !chosen) {
++			let chosen = kind === "docx" ? "local" : mode;
++			if (kind === "pdf" && !chosen) {
+ 				// With no connection there is nothing to choose for a PDF: it is read on this device.
+-				if (kind === "pdf" && !providerState.isUnavailable && !hasUsableProvider) chosen = "local";
++				if (!providerState.isUnavailable && !hasUsableProvider) chosen = "local";
+ 				else {
+ 					setStep({ name: "choice", file, kind });
+ 					return;
+@@ -140,14 +140,12 @@ export function useResumeImport({ initialFile, openLetter, applicationId, locale
+ 			}
+ 
+ 			let aiAvailable = chosen === "ai" && hasUsableProvider;
+-			if (chosen === "ai" && (kind === "docx" || kind === "pdf") && providerState.isUnavailable) {
++			if (chosen === "ai" && kind === "pdf" && providerState.isUnavailable) {
+ 				try {
+ 					const providers = await queryClient.fetchQuery({ ...orpc.aiProviders.list.queryOptions(), staleTime: 0 });
+ 					aiAvailable = providers.some((provider) => provider.enabled && provider.testStatus === "success");
+ 				} catch {
+-					// PDFs have a browser-only reader; a connection outage must not block that local path.
+-					if (kind !== "pdf")
+-						throw new ImportError(t`Couldn't load AI connections. Try again before importing this file.`);
++					// 保留原有 PDF 本地读取行为，不让连接状态阻断读取文字层。
+ 					aiAvailable = false;
+ 				}
+ 			}
+diff --git a/apps/web/src/features/resume/editor/check/writing-tab.test.tsx b/apps/web/src/features/resume/editor/check/writing-tab.test.tsx
+index b6bf679..19e8f1b 100644
+--- a/apps/web/src/features/resume/editor/check/writing-tab.test.tsx
++++ b/apps/web/src/features/resume/editor/check/writing-tab.test.tsx
+@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+ import { i18n } from "@lingui/core";
+ import { I18nProvider } from "@lingui/react";
+ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+-import { buildMarkdown } from "@reactive-resume/resume/markdown";
+ import { collectPassages } from "@reactive-resume/resume/proposals";
+ import { defaultResumeData } from "@reactive-resume/schema/resume/default";
+ import { useEditorStore } from "../store";
+@@ -50,7 +49,10 @@ afterEach(cleanup);
+ it("publishes only the document's saved review when an older unmounted request finishes last", async () => {
+ 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+ 	const data = structuredClone(defaultResumeData);
+-	data.summary.content = "<p>Fictional original</p>";
++	data.basics.name = "Private Person";
++	data.basics.email = "private-fixture@example.test";
++	data.basics.phone = "+86 15500001111";
++	data.summary.content = "<p>Fictional original</p><p>Private Person private-fixture@example.test</p>";
+ 	const review = (summary: string) => ({ summary, suggestions: [], strengths: [], jdAlignment: null });
+ 	const passages = collectPassages(data, {
+ 		summary: "Summary",
+@@ -89,12 +91,16 @@ it("publishes only the document's saved review when an older unmounted request f
+ 	const first = mount();
+ 	fireEvent.click(screen.getByRole("button", { name: "Review writing" }));
+ 	await waitFor(() => expect(api.review).toHaveBeenCalledTimes(1));
++	const sent = api.review.mock.calls[0]?.[0];
++	expect(sent.extractedText).toBe("Fictional original");
++	expect(sent.passages).toHaveLength(1);
++	expect(JSON.stringify(sent)).not.toMatch(/Private Person|private-fixture|15500001111/);
+ 	first.unmount();
+ 	mount();
+ 	fireEvent.click(screen.getByRole("button", { name: "Review writing" }));
+ 	await waitFor(() => expect(api.review).toHaveBeenCalledTimes(2));
+ 	saved = {
+-		inputText: buildMarkdown(data).trim(),
++		inputText: passage.text,
+ 		passages: [{ id: passage.id, where: passage.location, text: passage.text }],
+ 		review: {
+ 			...review("Latest saved review"),
+diff --git a/apps/web/src/features/resume/editor/check/writing-tab.tsx b/apps/web/src/features/resume/editor/check/writing-tab.tsx
+index 4123df3..2b1ee7f 100644
+--- a/apps/web/src/features/resume/editor/check/writing-tab.tsx
++++ b/apps/web/src/features/resume/editor/check/writing-tab.tsx
+@@ -8,7 +8,6 @@ import { t } from "@lingui/core/macro";
+ import { Plural, Trans } from "@lingui/react/macro";
+ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+ import { useEffect, useRef, useState } from "react";
+-import { buildMarkdown } from "@reactive-resume/resume/markdown";
+ import { collectPassages } from "@reactive-resume/resume/proposals";
+ import { getProposalState } from "@reactive-resume/resume/proposals";
+ import { Button } from "@reactive-resume/ui/components/button";
+@@ -36,7 +35,6 @@ import { orpc } from "@/libs/orpc/client";
+ 
+ /** The endpoint's caps; the text and lists are trimmed here so a long resume is never refused. */
+ const MAX_TEXT_CHARS = 50_000;
+-const MAX_FINDINGS = 120;
+ const MAX_PASSAGES = 120;
+ const MAX_PASSAGE_CHARS = 1_000;
+ 
+@@ -74,9 +72,16 @@ export function WritingTab({ data, issues }: WritingTabProps) {
+ 		entryTitle: (type, entry) => describeEntry(type as never, entry as never).title,
+ 		bullet: (n) => t`bullet ${n}`,
+ 		paragraph: (n) => t`paragraph ${n}`,
++	}).filter((passage) => {
++		// 只审阅可改写的履历段落。含已知姓名、邮箱或电话的段落保留原样，不去模型侧改写。
++		const permitted = ["summary", "experience", "education", "projects", "skills"];
++		if (!permitted.includes(passage.target.sectionId)) return false;
++		const text = (passage.location + "\n" + passage.text).toLowerCase();
++		const contacts = [data.basics.name, data.basics.email, data.basics.phone].map((v) => v.trim().toLowerCase());
++		return !contacts.some((v) => v && text.includes(v));
+ 	}).slice(0, MAX_PASSAGES);
+ 
+-	const inputText = buildMarkdown(data).slice(0, MAX_TEXT_CHARS).trim();
++	const inputText = passages.map((passage) => passage.text.slice(0, MAX_PASSAGE_CHARS)).join("\n").slice(0, MAX_TEXT_CHARS).trim();
+ 	useEffect(() => {
+ 		const entry = saved.data;
+ 		if (!entry || useResumeStore.getState().resume?.id !== resumeId) return;
+@@ -117,12 +122,7 @@ export function WritingTab({ data, issues }: WritingTabProps) {
+ 		mutate({
+ 			resumeId,
+ 			...(provider ? { aiProviderId: provider.id } : {}),
+-			extractedText: buildMarkdown(data).slice(0, MAX_TEXT_CHARS),
+-			findings: issues.slice(0, MAX_FINDINGS).map((issue) => ({
+-				code: issue.finding.code,
+-				severity: issue.finding.severity,
+-				message: issue.title.slice(0, 300),
+-			})),
++			extractedText: inputText,
+ 			passages: passages.map((passage) => ({
+ 				id: passage.id,
+ 				where: passage.location.slice(0, 200),
+diff --git a/apps/web/src/features/resume/import/read-file.ts b/apps/web/src/features/resume/import/read-file.ts
+index 7d6dfbb..09b5050 100644
+--- a/apps/web/src/features/resume/import/read-file.ts
++++ b/apps/web/src/features/resume/import/read-file.ts
+@@ -133,7 +133,7 @@ function fileToBase64(file: File): Promise<string> {
+ }
+ 
+ /**
+- * Reads a resume from a file. PDFs use the explicitly chosen AI or browser reader; Word needs a provider; LinkedIn exports and JSON never leave the browser. `onRead` reports the
++ * Reads a resume from a file. PDFs use the explicitly chosen AI or browser reader; Word is read locally; LinkedIn exports and JSON never leave the browser. `onRead` reports the
+  * end of the first step (the file's text is in hand) with a short note.
+  */
+ export async function readResumeFile(
+@@ -162,26 +162,14 @@ export async function readResumeFile(
+ 	}
+ 
+ 	if (kind === "docx") {
+-		if (!options.aiAvailable) {
+-			throw new ImportError(
+-				t`Reading Word files needs an AI provider. Set one up in Settings, or import a PDF or JSON file instead.`,
+-			);
+-		}
+-		const base64 = await fileToBase64(file);
++		// Word 文件只在设备上抽取，保留原有校对和确认保存，绝不发给模型解析。
++		const { extractDocxText } = await import("@reactive-resume/import/docx-text");
++		const { parseResumeText } = await import("@reactive-resume/import/plain-text");
++		const text = extractDocxText(new Uint8Array(await file.arrayBuffer()));
++		options.signal?.throwIfAborted();
++		if (!text.trim()) throw new ImportError(t`No readable text was found in the Word file.`);
+ 		options.onRead?.(t`file read`);
+-		const mediaType =
+-			file.type === "application/msword"
+-				? ("application/msword" as const)
+-				: ("application/vnd.openxmlformats-officedocument.wordprocessingml.document" as const);
+-		const { aiOperationIds, ...data } = await client.ai.parseDocx(
+-			{ mediaType, file: { name: file.name, data: base64 }, includeProvenance: true },
+-			{
+-				...(options.signal ? { signal: options.signal } : {}),
+-				context: options.accountId ? { accountId: options.accountId } : {},
+-			},
+-		);
+-		options.onProvenance?.(aiOperationIds ?? []);
+-		return data;
++		return parseResumeText(text);
+ 	}
+ 
+ 	if (options.aiAvailable) {
+diff --git a/packages/api/src/features/ai/router.ts b/packages/api/src/features/ai/router.ts
+index 914587e..ce6c494 100644
+--- a/packages/api/src/features/ai/router.ts
++++ b/packages/api/src/features/ai/router.ts
+@@ -159,7 +159,7 @@ export const aiRouter = {
+ 			operationId: "parseResumeDocx",
+ 			summary: "Parse a DOCX file into resume data",
+ 			description:
+-				"Extracts structured resume data from a DOCX or DOC file with one of the user's saved AI providers: the one named by `aiProviderId`, or their default. Send the file as a base64-encoded string with the document's media type. Returns a complete ResumeData object and saves nothing.",
++				"Disabled in this tool. Read the Word document locally and review it before saving.",
+ 			successDescription: "The DOCX was successfully parsed into structured resume data.",
+ 		})
+ 		.input(
+@@ -176,28 +176,12 @@ export const aiRouter = {
+ 		.use(aiRequestRateLimit)
+ 		.errors(aiErrors)
+ 		.output(resumeDataSchema.extend({ aiOperationIds: aiOperationIdsSchema.optional() }))
+-		.handler(async ({ context, input, signal }) => {
+-			try {
+-				const provider = await getRunnableProvider(context.user.id, input.aiProviderId);
+-				await aiProvidersService.authorize({ userId: context.user.id, id: provider.id });
+-				signal?.throwIfAborted();
+-				const usage = createAiUsage(context.user.id, "import-docx", provider);
+-				const data = await aiService.parseDocx({
+-					usage,
+-					provider: provider.provider,
+-					model: aiModelForTask(provider, "fast"),
+-					apiKey: provider.apiKey,
+-					baseURL: provider.baseURL ?? "",
+-					mediaType: input.mediaType,
+-					file: input.file,
+-					signal,
+-				});
+-				return input.includeProvenance ? { ...data, aiOperationIds: [usage.operationId] } : data;
+-			} catch (error) {
+-				rethrowAiError(error, "The AI returned resume data in the wrong format. Try again, or choose another model.");
+-			}
++		.handler(() => {
++			// 工具箱不开放把 Word 原文件交给模型的接口；旧客户端也不能绕过本地导入。
++			throw new ORPCError("FORBIDDEN", { message: "Read the Word file on this device instead." });
+ 		}),
+ 
++
+ 	atsReview: protectedProcedure
+ 		.route({
+ 			method: "POST",
+diff --git a/packages/import/src/plain-text.ts b/packages/import/src/plain-text.ts
+index 7b3b58b..890a944 100644
+--- a/packages/import/src/plain-text.ts
++++ b/packages/import/src/plain-text.ts
+@@ -27,6 +27,12 @@ const MIN_PHONE_DIGITS = 7;
+ const MAX_PHONE_DIGITS = 15;
+ 
+ const SECTION_ALIASES: Readonly<Record<string, SectionKey>> = {
++	// 识别中文纯文本栏目，复用原有解析和待校对余项，不翻译经历正文。
++	个人总结: "summary",
++	工作经历: "experience",
++	教育经历: "education",
++	项目经历: "projects",
++	专业技能: "skills",
+ 	summary: "summary",
+ 	"professional summary": "summary",
+ 	"career summary": "summary",

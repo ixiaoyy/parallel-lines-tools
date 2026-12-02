@@ -1,0 +1,87 @@
+name: Build resume candidate
+
+# 仅在显式推送的候选分支构建；不需要把工作流先合并到默认分支。
+on:
+  push:
+    branches: ['ci/resume-candidate/**']
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: github.repository == 'ixiaoyy/parallel-lines-tools'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      UPSTREAM_REVISION: eaef632040c2544bd78cbec96ae604972d5cbb03
+      IMAGE: pingx-resume-candidate:${{ github.sha }}
+      WORK: ${{ github.workspace }}/integrations/reactive-resume
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned Reactive Resume v6.1.2
+        uses: actions/checkout@v4
+        with:
+          repository: reactive-resume/reactive-resume
+          ref: ${{ env.UPSTREAM_REVISION }}
+          path: upstream
+          persist-credentials: false
+
+      - name: Apply the toolbox patch series
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$UPSTREAM_REVISION"
+          for patch in private-tool word-photo import-privacy model-context-privacy toolbox-base main-identity-client main-session-binding main-session-browser tool-entry image-build; do
+            echo "Applying $patch"
+            git apply "$WORK/$patch.patch"
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+
+      - name: Exercise the patched privacy and account boundaries
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          node --experimental-vm-modules "$WORK/test-private-tool.mjs" "$PWD"
+          node "$WORK/test-word-photo-loader.mjs" "$PWD/apps/web/src/features/resume/export/use-resume-export.ts"
+          node --experimental-vm-modules --experimental-strip-types "$WORK/test-main-session.mjs" "$PWD"
+          node --experimental-vm-modules "$WORK/test-main-session-browser.mjs" "$PWD"
+          node --experimental-vm-modules "$WORK/test-tool-entry.mjs" "$PWD"
+
+      - name: Build Linux amd64 once with the upstream Dockerfile
+        timeout-minutes: 48
+        run: |
+          set -euo pipefail
+          docker buildx build --platform linux/amd64 --load --progress=plain \
+            --build-arg "APP_REVISION=$GITHUB_SHA" \
+            --label "space.pingxingxian.toolbox.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.revision=$UPSTREAM_REVISION" \
+            --tag "$IMAGE" upstream
+
+      - name: Inspect and export that exact image
+        run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = linux/amd64
+          # 只读检查最终镜像里的真实文件，不启动简历服务，不使用数据库或 OIDC 凭据。
+          docker run --rm -i --network none --read-only --user node --entrypoint node "$IMAGE" \
+            --input-type=module - "$GITHUB_SHA" < "$WORK/check-image.mjs"
+          mkdir candidate
+          docker image inspect --format '{{.Id}} {{index .RepoTags 0}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE" > candidate/identity.txt
+          docker save "$IMAGE" | gzip -1 > candidate/resume-amd64.tar.gz
+          test -s candidate/resume-amd64.tar.gz
+          cat candidate/identity.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain candidate for isolated server acceptance
+        uses: actions/upload-artifact@v4
+        with:
+          name: resume-amd64-${{ github.sha }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

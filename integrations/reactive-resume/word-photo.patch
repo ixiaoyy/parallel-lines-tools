@@ -1,0 +1,130 @@
+--- a/packages/docx/src/builder.ts
++++ b/packages/docx/src/builder.ts
+@@ -6,6 +6,7 @@
+ 	Document,
+ 	ExternalHyperlink,
+ 	HeadingLevel,
++	ImageRun,
+ 	Paragraph,
+ 	ShadingType,
+ 	Table,
+@@ -100,7 +101,8 @@
+ /** Resolves a section's (usually empty) stored title from its id — locale-aware, supplied by the caller. */
+ export type SectionTitleResolver = (sectionId: string) => string | undefined;
+ 
+-export type DocxRenderOptions = { includeCoverLetterHeader?: boolean };
++type DocxPhoto = { data: Uint8Array; type: "png" | "jpg"; width: number; height: number };
++export type DocxRenderOptions = { includeCoverLetterHeader?: boolean; photo?: DocxPhoto };
+ 
+ function renderSection(
+ 	sectionId: string,
+@@ -136,7 +138,7 @@
+ 
+ // --- Header ---
+ 
+-function buildHeader(data: ResumeData, colorHex: string, textColorHex: string): Paragraph[] {
++function buildHeader(data: ResumeData, colorHex: string, textColorHex: string, photo?: DocxPhoto): Paragraph[] {
+ 	const paragraphs: Paragraph[] = [];
+ 	const { basics } = data;
+ 	const headingFont = data.metadata.typography.heading.fontFamily || "Calibri";
+@@ -144,6 +146,19 @@
+ 	// h2 = calc(var(--page-heading-font-size) * 1.25pt)
+ 	const nameSize = ptToHalfPt(data.metadata.typography.heading.fontSize * 1.25);
+ 	const bodySize = ptToHalfPt(data.metadata.typography.body.fontSize);
++
++	// 浏览器只传已获授权的照片字节；生成器不访问图片网址，也不影响封面信。
++	if (photo && !data.picture.hidden)
++		paragraphs.push(
++			new Paragraph({
++				spacing: { after: 60 },
++				children: [new ImageRun({
++					type: photo.type,
++					data: photo.data,
++					transformation: { width: photo.width, height: photo.height },
++				})],
++			}),
++		);
+ 
+ 	if (basics.name) {
+ 		paragraphs.push(
+@@ -342,7 +357,7 @@
+ 	// Header placement depends on template
+ 	if (headerPlacement === "full-width" && showHeader) {
+ 		setRenderConfig(mainConfig);
+-		documentChildren.push(...buildHeader(data, colorHex, textColorHex));
++		documentChildren.push(...buildHeader(data, colorHex, textColorHex, options.photo));
+ 	}
+ 
+ 	// Process each page in the layout
+@@ -360,7 +375,7 @@
+ 
+ 			const mainParagraphs: Paragraph[] = [];
+ 			if (pageIndex === 0 && headerPlacement === "main-only" && showHeader) {
+-				mainParagraphs.push(...buildHeader(data, colorHex, textColorHex));
++				mainParagraphs.push(...buildHeader(data, colorHex, textColorHex, options.photo));
+ 			}
+ 			for (const sectionId of layoutPage.main) {
+ 				mainParagraphs.push(...renderSection(sectionId, data, colorHex, resolveTitle));
+@@ -371,7 +386,7 @@
+ 
+ 			const sidebarParagraphs: Paragraph[] = [];
+ 			if (pageIndex === 0 && headerPlacement === "sidebar-only" && showHeader) {
+-				sidebarParagraphs.push(...buildHeader(data, sidebarHeadingColorHex, sidebarTextColorHex));
++				sidebarParagraphs.push(...buildHeader(data, sidebarHeadingColorHex, sidebarTextColorHex, options.photo));
+ 			}
+ 			for (const sectionId of layoutPage.sidebar) {
+ 				sidebarParagraphs.push(...renderSection(sectionId, data, sidebarHeadingColorHex, resolveTitle));
+--- a/apps/web/src/features/resume/export/use-resume-export.ts
++++ b/apps/web/src/features/resume/export/use-resume-export.ts
+@@ -43,6 +43,41 @@
+ const warnLostCharacters = (characters: string[]) =>
+ 	toast.add({ type: "warning", id: "pdf-lost-characters", description: getLostCharactersMessage(characters) });
+ 
++// 只从当前工具站的照片接口读取；不跟随跳转，也不把会话发送给外部图片服务器。
++async function loadWordPhoto(picture: ResumeData["picture"]) {
++	if (picture.hidden || !picture.url) return undefined;
++	const url = new URL(picture.url, window.location.href);
++	if (
++		url.origin !== window.location.origin ||
++		!/(?:^|\/)(?:api\/)?uploads\/[A-Za-z0-9_-]+\/pictures\/[A-Za-z0-9._-]+$/.test(url.pathname) ||
++		url.username || url.password
++	) throw new Error(t`Upload the photo to your private resume before exporting to Word.`);
++
++	const response = await fetch(url, {
++		credentials: "same-origin",
++		redirect: "error",
++		cache: "no-store",
++		signal: AbortSignal.timeout(10_000),
++	});
++	if (!response.ok) throw new Error(t`Couldn't read your private photo for the Word export.`);
++	const blob = await response.blob();
++	const type = blob.type === "image/jpeg" ? "jpg" : blob.type === "image/png" ? "png" : undefined;
++	if (!type || blob.size === 0 || blob.size > 10 * 1024 * 1024)
++		throw new Error(t`Use a PNG or JPEG photo up to 10 MB for Word export.`);
++	const image = await createImageBitmap(blob);
++	try {
++		const scale = Math.min(1, 96 / Math.max(image.width, image.height));
++		return {
++			type: type as "jpg" | "png",
++			data: new Uint8Array(await blob.arrayBuffer()),
++			width: Math.max(1, Math.round(image.width * scale)),
++			height: Math.max(1, Math.round(image.height * scale)),
++		};
++	} finally {
++		image.close();
++	}
++}
++
+ /** Builds one export file. It throws when the file can't be made, so each caller decides how to say so. */
+ export async function createExportFile(
+ 	resume: ExportableResume,
+@@ -67,7 +102,8 @@
+ 	if (format === "md") return new Blob([buildMarkdown(data, resolveTitle)], { type: "text/markdown" });
+ 	const renderOptions = target === "cover-letter" ? options : undefined;
+ 	if (format === "odt") return (await loadOdt()).buildOdt(data, resolveTitle, renderOptions);
+-	return (await loadDocx()).buildDocx(data, resolveTitle, renderOptions);
++	const photo = target === "resume" ? await loadWordPhoto(data.picture) : undefined;
++	return (await loadDocx()).buildDocx(data, resolveTitle, photo ? { photo } : renderOptions);
+ }
+ 
+ /** Prints a PDF blob through a hidden iframe; if the browser blocks that, opens it in a new tab instead. */

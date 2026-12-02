@@ -1,0 +1,290 @@
+--- /dev/null
++++ b/packages/auth/src/resume-main-session.ts
+@@ -0,0 +1,75 @@
++import { AsyncLocalStorage } from "node:async_hooks";
++
++export const mainIssuer = "https://pingxingxian.space/auth/oidc";
++export const resumeClient = "parallellines-resume";
++type Binding = { sub: string; binding: string; exp: number };
++type Verification = { identifier: string; value: string; expiresAt: Date };
++const capture = new AsyncLocalStorage<{ binding?: Binding }>();
++const validExpiry = (exp: unknown): exp is number =>
++	typeof exp === "number" && Number.isSafeInteger(exp) && exp > Date.now() / 1000 && exp < 8.64e12;
++const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
++const validBinding = (b: unknown): b is Binding => record(b) && typeof b.sub === "string" &&
++	b.sub.length > 0 && b.sub.length <= 128 && typeof b.binding === "string" &&
++	/^[A-Za-z0-9_-]{32,128}$/.test(b.binding) && validExpiry(b.exp);
++
++/** 只在一次受信回调内传递绑定，不能把同一账号的另一次登录绑定带过来。 */
++export function withinMainCallback<T>(run: () => T): T {
++	return capture.run({}, run);
++}
++
++/** 读取固定 UserInfo 并向身份库返回稳定主体；不从浏览器参数或 ID token 猜测主站会话。 */
++export async function mainUserInfo(tokens: { accessToken?: string | undefined; idToken?: string | undefined }, request = fetch) {
++	const scope = capture.getStore();
++	if (!scope || !tokens.accessToken || !tokens.idToken) return null;
++	const response = await request(mainIssuer + "/me", {
++		headers: { authorization: "Bearer " + tokens.accessToken }, redirect: "error",
++		cache: "no-store", signal: AbortSignal.timeout(3000),
++	});
++	if (!response.ok) throw new Error("Resume identity profile unavailable");
++	const p: unknown = await response.json();
++	if (!record(p) || p.iss !== mainIssuer || p.aud !== resumeClient || p.pl_unified_browser !== true ||
++		p.email_verified !== true || typeof p.email !== "string" || !p.email.trim()) return null;
++	const binding = { sub: p.sub, binding: p.pl_binding, exp: p.pl_auth_exp };
++	if (!validBinding(binding)) return null;
++	scope.binding = binding;
++	return { id: binding.sub, sub: binding.sub, email: p.email, emailVerified: true,
++		name: typeof p.name === "string" ? p.name : binding.sub,
++		preferred_username: typeof p.preferred_username === "string" ? p.preferred_username : binding.sub };
++}
++
++/** 仅成功创建的本地会话有绑定记录，沿用身份库限时记录，无新表、无浏览器凭据。 */
++export async function saveMainBinding(session: { id: string; expiresAt: Date }, write: (entry: Verification) => Promise<unknown>) {
++	const binding = capture.getStore()?.binding;
++	if (!binding) return;
++	await write({ identifier: "pingx-resume-main:" + session.id, value: JSON.stringify(binding),
++		expiresAt: new Date(Math.min(session.expiresAt.getTime(), binding.exp * 1000)) });
++}
++
++export class MainSessionUnavailable extends Error {}
++
++/** 用本地会话 ID 读取当次绑定；主站明确撤销才返回 false，依赖故障拒绝访问并返回可重试错误。 */
++export async function mainSessionLive(sessionId: string, read: (key: string) => Promise<Pick<Verification, "value" | "expiresAt"> | null>,
++	secret: string | undefined, request = fetch): Promise<boolean> {
++	try {
++		const entry = await read("pingx-resume-main:" + sessionId);
++		if (!entry || new Date(entry.expiresAt).getTime() <= Date.now()) return false;
++		const b: unknown = JSON.parse(entry.value);
++		if (!validBinding(b)) return false;
++		if (!secret) throw new Error();
++		const response = await request(mainIssuer + "/main-session-state", {
++			method: "POST", headers: { "content-type": "application/json",
++				authorization: "Basic " + Buffer.from(resumeClient + ":" + secret).toString("base64") },
++			body: JSON.stringify({ binding_id: b.binding, subject: b.sub }), redirect: "error",
++			cache: "no-store", signal: AbortSignal.timeout(3000),
++		});
++		if (!response.ok) throw new Error();
++		const live: unknown = await response.json();
++		if (!record(live)) throw new Error();
++		if (live.active === false) return false;
++		if (live.active !== true || live.sub !== b.sub || live.binding_id !== b.binding ||
++			live.unified_browser !== true || typeof live.auth_expires_at !== "number") throw new Error();
++		return validExpiry(b.exp) && validExpiry(live.auth_expires_at);
++	} catch {
++		throw new MainSessionUnavailable("Main session verification unavailable");
++	}
++}
+--- a/packages/auth/src/config.ts
++++ b/packages/auth/src/config.ts
+@@ -52,6 +52,8 @@
+ 	createProfileMapper,
+ 	isUsernameReserved,
+ } from "./oauth-profile";
++import { mainIssuer, mainUserInfo, mainSessionLive, resumeClient, saveMainBinding } from "./resume-main-session";
++export { MainSessionUnavailable, withinMainCallback } from "./resume-main-session";
+ import { authRateLimitStorage } from "./rate-limit";
+ import { getTrustedOrigins } from "./trusted-origins";
+ 
+@@ -797,6 +799,11 @@
+ const getAuthConfig = () => {
+ 	const authConfigs: GenericOAuthConfig[] = [];
+ 
++	// 工具箱只信任独立客户端与固定发现地址；不接受手工覆盖的令牌端点。
++	if (env.PINGX_RESUME_BASE_PATH && (env.OAUTH_CLIENT_ID !== resumeClient || !env.OAUTH_CLIENT_SECRET ||
++		env.OAUTH_DISCOVERY_URL !== mainIssuer + "/.well-known/openid-configuration" ||
++		env.OAUTH_TOKEN_URL || env.OAUTH_AUTHORIZATION_URL || env.OAUTH_USER_INFO_URL))
++		throw new Error("Invalid resume OIDC client configuration");
+ 	if (isCustomOAuthProviderEnabled()) {
+ 		authConfigs.push({
+ 			providerId: "custom",
+@@ -806,7 +813,7 @@
+ 			discoveryUrl: env.OAUTH_DISCOVERY_URL,
+ 			pkce: true,
+ 			// 工作台的固定发行方只接受 client_secret_basic。
+-			...(env.PINGX_RESUME_BASE_PATH ? { authentication: "basic" as const } : {}),
++			...(env.PINGX_RESUME_BASE_PATH ? { authentication: "basic" as const, requireIdTokenVerification: true, getUserInfo: mainUserInfo } : {}),
+ 			authorizationUrl: env.OAUTH_AUTHORIZATION_URL,
+ 			tokenUrl: env.OAUTH_TOKEN_URL,
+ 			userInfoUrl: env.OAUTH_USER_INFO_URL,
+@@ -1054,6 +1061,9 @@
+ 				}
+ 			}),
+ 			after: createAuthMiddleware(async (ctx) => {
++				// 由回调本身生成的会话才可绑定。在外层已校验主体后，按会话保存而非按账号覆盖。
++				if (env.PINGX_RESUME_BASE_PATH && ctx.context.newSession)
++					await saveMainBinding(ctx.context.newSession.session, ctx.context.internalAdapter.createVerificationValue);
+ 				const payload = ctx.context.returned as JWTPayload | undefined;
+ 				if (ctx.path === "/oauth2/register" && payload) {
+ 					await trustFirstPartyClient(payload);
+@@ -1373,6 +1383,12 @@
+ 	},
+ });
+ 
++/** 从身份库的限时记录取回本次登录的主站绑定；不缓存权威状态。 */
++export async function resumeSessionLive(sessionId: string): Promise<boolean> {
++	const { internalAdapter } = await auth.$context;
++	return mainSessionLive(sessionId, internalAdapter.findVerificationValue, env.OAUTH_CLIENT_SECRET);
++}
++
+ type ProfileUpdate = { name?: string; username?: string; image?: string | null; timezone?: string; locale?: string };
+ 
+ // Only these server calls can install the identity; their cookie headers never leave this module.
+--- a/packages/api/src/context.ts
++++ b/packages/api/src/context.ts
+@@ -2,7 +2,7 @@
+ import type { User } from "better-auth";
+ import { ORPCError, os } from "@orpc/server";
+ import { eq } from "drizzle-orm";
+-import { auth, verifyOAuthToken } from "@reactive-resume/auth/config";
++import { auth, MainSessionUnavailable, resumeSessionLive, verifyOAuthToken } from "@reactive-resume/auth/config";
+ import { getTrustedOrigins } from "@reactive-resume/auth/trusted-origins";
+ import { db } from "@reactive-resume/db/client";
+ import { user } from "@reactive-resume/db/schema";
+@@ -23,6 +23,8 @@
+ 	trustedClient?: string;
+ 	/** Set only by a server adapter after authenticating this request. */
+ 	authentication?: RequestAuthentication | null;
++	/** 同一 HTTP 批请求内复用权威复核；不同请求必须重新检查撤销状态。 */
++	resolveBatchAuthentication?: () => Promise<RequestAuthentication | null>;
+ 	/** The account expectation of this batch item (or whole request), mapped by the RPC adapter. */
+ 	rpcItemAccountId?: string;
+ }
+@@ -80,11 +82,11 @@
+ /** API key, then OAuth bearer token, then same-origin session cookies. */
+ export async function resolveAuthenticationFromRequestHeaders(headers: Headers): Promise<RequestAuthentication | null> {
+ 	const apiKey = headers.get("x-api-key");
+-	if (apiKey) {
++	if (apiKey && !env.PINGX_RESUME_BASE_PATH) {
+ 		const authentication = await getAuthenticationFromApiKey(apiKey);
+ 		if (authentication) return authentication;
+ 	}
+-	const bearer = await getAuthenticationFromBearerToken(headers);
++	const bearer = !env.PINGX_RESUME_BASE_PATH && (await getAuthenticationFromBearerToken(headers));
+ 	if (bearer) return bearer;
+ 	const origin = headers.get("origin");
+ 	if (
+@@ -102,9 +104,13 @@
+ 	try {
+ 		const result = await auth.api.getSession({ headers: sessionHeaders, query: { disableCookieCache: true } });
+ 		if (!result?.user) return null;
++		// 凭据不能跳过主站绑定；拒绝旧会话之后才允许读取账号和私有数据。
++		if (env.PINGX_RESUME_BASE_PATH && !await resumeSessionLive(result.session.id)) return null;
+ 		const activeUser = await findActiveUser(result.user.id);
+ 		return activeUser ? { user: activeUser, method: "session", permissions: fullPermissions } : null;
+-	} catch {
++	} catch (error) {
++		if (error instanceof MainSessionUnavailable) throw new ORPCError("SERVICE_UNAVAILABLE", { message: error.message });
++		if (env.PINGX_RESUME_BASE_PATH) throw new ORPCError("SERVICE_UNAVAILABLE", { message: "Session verification unavailable" });
+ 		return null;
+ 	}
+ }
+@@ -120,7 +126,7 @@
+ 	.use(async ({ context, next }) => {
+ 		const authentication =
+ 			context.authentication === undefined
+-				? await resolveAuthenticationFromRequestHeaders(context.reqHeaders)
++				? await (context.resolveBatchAuthentication?.() ?? resolveAuthenticationFromRequestHeaders(context.reqHeaders))
+ 				: context.authentication;
+ 
+ 		return next({
+--- a/apps/server/src/http/auth.ts
++++ b/apps/server/src/http/auth.ts
+@@ -1,7 +1,7 @@
+ import { isIP } from "node:net";
+ import { APIError } from "better-auth/api";
+ import { migrateUserStorage } from "@reactive-resume/api/features/storage";
+-import { auth, setAccountLinkHook } from "@reactive-resume/auth/config";
++import { auth, resumeSessionLive, setAccountLinkHook, withinMainCallback } from "@reactive-resume/auth/config";
+ import { env } from "@reactive-resume/env/server";
+ import { isSessionIntentPath } from "@reactive-resume/utils/auth-intent";
+ import { supportedLocales } from "@reactive-resume/utils/locale";
+@@ -165,6 +165,23 @@
+ 	);
+ }
+ 
++/** 原生账户接口不经过业务 RPC；登录、回调和退出可用，其余不得使用已撤销的会话。 */
++export async function checkResumeAuth(request: Request): Promise<Response | null> {
++	const path = new URL(request.url).pathname;
++	const reply = (body: unknown, status: number) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
++	if (request.headers.has("authorization") || request.headers.has("x-api-key")) return reply({ message: "Browser session required" }, 401);
++	if ((path === "/api/auth/sign-in/social" && request.method === "POST") ||
++		(path === "/api/auth/callback/custom" && request.method === "GET") ||
++		(path === "/api/auth/sign-out" && request.method === "POST")) return null;
++	try {
++		const local = await auth.api.getSession({ headers: request.headers, query: { disableCookieCache: true, disableRefresh: true } });
++		if (local && await resumeSessionLive(local.session.id)) return null;
++		return path === "/api/auth/get-session" ? reply(null, 200) : reply({ message: "Sign-in required" }, 401);
++	} catch {
++		return reply({ message: "Session verification unavailable" }, 503);
++	}
++}
++
+ export async function handleAuth(incomingRequest: Request, trustedClient = "unknown") {
+ 	// Only the server adapter may supply the client address. Never forward client-sent proxy headers to auth.
+ 	const headers = new Headers(incomingRequest.headers);
+@@ -182,7 +199,9 @@
+ 	// 内部路由已去掉前缀；身份库必须看到公开回调路径，才能校验会话和 OAuth 请求。
+ 	if (env.PINGX_RESUME_BASE_PATH) {
+ 		const url = new URL(finalRequest.url);
++		const capture = url.pathname === "/api/auth/callback/custom" && finalRequest.method === "GET";
+ 		url.pathname = env.PINGX_RESUME_BASE_PATH + url.pathname;
++		if (capture) return withinMainCallback(() => auth.handler(new Request(url, finalRequest)));
+ 		return auth.handler(new Request(url, finalRequest));
+ 	}
+ 	return auth.handler(finalRequest);
+--- a/apps/server/src/http/app.ts
++++ b/apps/server/src/http/app.ts
+@@ -32,7 +32,7 @@
+ import { handleWebApp, isProfilePath, isPublicResumePath, serveWebDistStatic } from "../static/web";
+ import { handleAlias } from "./alias";
+ import { handleAppleAppSiteAssociation, handleAndroidAssetLinks } from "./app-links";
+-import { handleAuth, handleOAuth } from "./auth";
++import { checkResumeAuth, handleAuth, handleOAuth } from "./auth";
+ import { handleCareerJobs } from "./career-jobs";
+ import { handleCustomDomain, handleTraefikProvider } from "./custom-domain";
+ import { handleHealth } from "./health";
+@@ -121,6 +121,14 @@
+ 	// Hono's `/x/*` also matches `/x`, so each wildcard below covers its base path too.
+ 	app.use("/api/rpc/*", limitBody(160 * 1024 * 1024));
+ 	app.use("/api/auth/*", limitBody(1024 * 1024));
++	// 包括独立的 /api/auth/oauth；无会话仍能进入登录页及登录回调。
++	if (env.PINGX_RESUME_BASE_PATH)
++		app.use("/api/auth/*", async (c, next) => {
++			const denied = await checkResumeAuth(c.req.raw);
++			if (denied) return denied;
++			await next();
++			c.header("Cache-Control", "no-store");
++		});
+ 	app.use("/api/storage/stage", limitBody(64 * 1024));
+ 
+ 	app.post("/api/storage/stage", (c) => prepareStagedBody(c.req.raw));
+--- a/apps/server/src/rpc/handler.ts
++++ b/apps/server/src/rpc/handler.ts
+@@ -2,6 +2,8 @@
+ import { RPCHandler } from "@orpc/server/fetch";
+ import { BatchHandlerPlugin, RequestHeadersPlugin, StrictGetMethodPlugin } from "@orpc/server/plugins";
+ import router from "@reactive-resume/api/routers";
++import { resolveAuthenticationFromRequestHeaders } from "@reactive-resume/api/context";
++import { env } from "@reactive-resume/env/server";
+ import { describeError, platformRequestId } from "../http/error-log";
+ import { mergeResponseHeaders } from "../http/headers";
+ import { readAccountBinding } from "./account-header";
+@@ -48,11 +50,16 @@
+ 	// RPC answers depend on the caller's cookies or credentials (private resumes, unlocked password-protected ones),
+ 	// so no browser or shared cache may keep them.
+ 	const resHeaders = new Headers({ "Cache-Control": "private, no-store" });
++	// 一个编辑器页面会批量读多个栏目；共享本次请求的身份结果，不跨请求缓存。
++	let authentication: ReturnType<typeof resolveAuthenticationFromRequestHeaders> | undefined;
+ 	const { response } = await rpcHandler.handle(request, {
+ 		prefix: "/api/rpc",
+ 		context: {
+ 			locale: getRequestLocale(request),
+ 			reqHeaders: request.headers,
++			...(env.PINGX_RESUME_BASE_PATH ? {
++				resolveBatchAuthentication: () => authentication ??= resolveAuthenticationFromRequestHeaders(request.headers),
++			} : {}),
+ 			resHeaders,
+ 			trustedClient,
+ 		},

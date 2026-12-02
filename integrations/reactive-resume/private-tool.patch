@@ -1,0 +1,190 @@
+--- a/apps/server/src/static/uploads.ts
++++ b/apps/server/src/static/uploads.ts
+@@ -1,13 +1,11 @@
+ import { createHash } from "node:crypto";
+ import { basename, normalize } from "node:path";
+-import { getStorageService, inferContentType, isPublicUploadOwner } from "@reactive-resume/api/features/storage";
+-import { matchesIfNoneMatch } from "@reactive-resume/utils/http";
++import { resolveAuthenticationFromRequestHeaders } from "@reactive-resume/api/context";
++import { getStorageService, inferContentType } from "@reactive-resume/api/features/storage";
+ 
+ // Uploads share the app origin and S3/Blob hand back the client-declared type, so only raster
+ // images render inline. Anything else (HTML, SVG, PDF, unknown) downloads, whatever was stored.
+ const INLINE_CONTENT_TYPES = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
+-// Short enough that a deleted picture, or one whose owner was banned, leaves shared caches within the hour.
+-const PUBLIC_PICTURE_CACHE_CONTROL = "public, max-age=3600";
+ 
+ export async function handleUpload(request: Request) {
+ 	const [userId, ...segments] = new URL(request.url).pathname.split("/uploads/")[1]?.split("/") ?? [];
+@@ -19,15 +17,9 @@
+ 	if (segments[0] === "agent") return new Response("Not Found", { status: 404 });
+ 
+ 	const filename = filePath.split("/").pop() ?? filePath;
+-	const publicPicturePath = filePath.startsWith("pictures/") && INLINE_CONTENT_TYPES.has(inferContentType(filename));
+-	let privateAccess = false;
+-	if (!publicPicturePath) {
+-		const { resolveAuthenticationFromRequestHeaders } = await import("@reactive-resume/api/context");
+-		const authentication = await resolveAuthenticationFromRequestHeaders(request.headers).catch(() => null);
+-		privateAccess = authentication?.user.id === userId && authentication.permissions.includes("read");
+-		if (!privateAccess) return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
+-	}
+-	if (publicPicturePath && !(await isPublicUploadOwner(userId)))
++	// 工具箱简历中的照片也属于私有附件：检查归属后才读取，拒绝结果不缓存。
++	const authentication = await resolveAuthenticationFromRequestHeaders(request.headers);
++	if (authentication?.method !== "session" || authentication.user.id !== userId || !authentication.permissions.includes("read"))
+ 		return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
+ 	const storageService = getStorageService();
+ 	const key = `uploads/${userId}/${filePath}`;
+@@ -35,24 +27,7 @@
+ 	if (!storedFile) return new Response("Not Found", { status: 404 });
+ 
+ 	const contentType = storedFile.contentType ?? inferContentType(filename);
+-	const isPublicPicture = publicPicturePath && INLINE_CONTENT_TYPES.has(contentType);
+-	if (!isPublicPicture && !privateAccess) {
+-		const { resolveAuthenticationFromRequestHeaders } = await import("@reactive-resume/api/context");
+-		const authentication = await resolveAuthenticationFromRequestHeaders(request.headers).catch(() => null);
+-		if (authentication?.user.id !== userId || !authentication.permissions.includes("read"))
+-			return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
+-	}
+ 	const etag = createEtag(storedFile);
+-
+-	if (isPublicPicture && matchesIfNoneMatch(request.headers.get("If-None-Match"), etag))
+-		return new Response(null, {
+-			status: 304,
+-			headers: {
+-				ETag: etag,
+-				"Cache-Control": PUBLIC_PICTURE_CACHE_CONTROL,
+-				"Cross-Origin-Resource-Policy": "cross-origin",
+-			},
+-		});
+ 
+ 	const shouldForceDownload = !INLINE_CONTENT_TYPES.has(contentType);
+ 
+@@ -64,12 +39,11 @@
+ 		headers.set("Content-Disposition", `attachment; filename="${encodeURIComponent(basename(filename))}"`);
+ 	}
+ 
+-	headers.set("Cache-Control", isPublicPicture ? PUBLIC_PICTURE_CACHE_CONTROL : "private, no-store");
++	headers.set("Cache-Control", "private, no-store");
+ 	headers.set("ETag", etag);
+ 	headers.set("X-Content-Type-Options", "nosniff");
+ 	headers.set("X-Robots-Tag", "noindex, nofollow");
+-	// Public pictures load from the app origin even on custom-domain resume pages.
+-	headers.set("Cross-Origin-Resource-Policy", isPublicPicture ? "cross-origin" : "same-site");
++	headers.set("Cross-Origin-Resource-Policy", "same-site");
+ 	headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+ 	headers.set("X-Frame-Options", "DENY");
+ 	headers.set("X-Download-Options", "noopen");
+--- a/apps/server/src/http/resume-pdf.ts
++++ b/apps/server/src/http/resume-pdf.ts
+@@ -1,5 +1,3 @@
+-import { createResumePdfDownload, verifyResumePdfDownloadToken } from "@reactive-resume/api/features/resume/export";
+-
+ const downloadHeaders = {
+ 	"Cache-Control": "private, no-store",
+ 	"X-Content-Type-Options": "nosniff",
+@@ -9,44 +7,7 @@
+ const text = (body: string, status: number, extra: Record<string, string> = {}) =>
+ 	new Response(body, { status, headers: { ...downloadHeaders, ...extra } });
+ 
+-function errorStatus(error: unknown) {
+-	const code = typeof error === "object" && error && "code" in error ? (error as { code?: unknown }).code : undefined;
+-	if (code === "TOO_MANY_REQUESTS" || code === "RATE_LIMIT_EXCEEDED") return 429;
+-	return code === "NOT_FOUND" ? 404 : 500;
++// 普通编辑器在浏览器内生成 PDF/Word；首批不提供可转交的服务端下载链接。
++export function handleResumePdfDownload(_request: Request, _id: string) {
++	return text("Not Found", 404);
+ }
+-
+-export async function handleResumePdfDownload(request: Request, id: string) {
+-	const searchParams = new URL(request.url).searchParams;
+-	const token = searchParams.get("token");
+-	if (!token) return text("Unauthorized", 401);
+-
+-	const verification = verifyResumePdfDownloadToken({ resumeId: id, token });
+-	if (!verification.ok)
+-		return verification.reason === "expired" ? text("Download link expired", 410) : text("Unauthorized", 401);
+-	// Links made before letters left resumes may ask for the resume's cover letter, which is now a letter of its own.
+-	const target = searchParams.get("target");
+-	if (target && target !== "resume") return text("Not Found", 404);
+-
+-	try {
+-		const resHeaders = new Headers();
+-		const download = await createResumePdfDownload({ id, userId: verification.userId, resHeaders });
+-
+-		return new Response(download.body, {
+-			headers: {
+-				...Object.fromEntries(resHeaders),
+-				"Content-Type": download.body.type || "application/pdf",
+-				"Content-Disposition": download.headers["content-disposition"],
+-				...downloadHeaders,
+-			},
+-		});
+-	} catch (error) {
+-		const status = errorStatus(error);
+-		if (status === 500) console.error("[PDF Download]", { name: error instanceof Error ? error.name : "Unknown" });
+-		const reset =
+-			typeof error === "object" && error && "data" in error ? (error.data as { reset?: number })?.reset : undefined;
+-		if (status !== 429) return text("Couldn't generate the resume PDF. Try again.", status);
+-		return text("Too many PDF exports. Try again in a few minutes.", 429, {
+-			"Retry-After": String(reset ? Math.max(1, Math.ceil((reset - Date.now()) / 1000)) : 60),
+-		});
+-	}
+-}
+--- a/packages/auth/src/config.ts
++++ b/packages/auth/src/config.ts
+@@ -804,6 +804,7 @@
+ 			clientId: env.OAUTH_CLIENT_ID as string,
+ 			clientSecret: env.OAUTH_CLIENT_SECRET as string,
+ 			discoveryUrl: env.OAUTH_DISCOVERY_URL,
++			pkce: true,
+ 			authorizationUrl: env.OAUTH_AUTHORIZATION_URL,
+ 			tokenUrl: env.OAUTH_TOKEN_URL,
+ 			userInfoUrl: env.OAUTH_USER_INFO_URL,
+@@ -1185,8 +1186,8 @@
+ 		session: { freshAge: 0 },
+ 
+ 		account: {
+-			// Linking by email needs the provider to report that email as verified.
+-			accountLinking: { enabled: true },
++			// 主站账户按身份提供方主体绑定，不能因邮箱相同而自动合并简历账户。
++			accountLinking: { enabled: false },
+ 			encryptOAuthTokens: true,
+ 		},
+ 
+--- a/packages/api/src/features/resume/sharing.ts
++++ b/packages/api/src/features/resume/sharing.ts
+@@ -5,7 +5,6 @@
+ import { resumeDto } from "../../dto/resume";
+ import { resumeMutationRateLimit } from "../../middleware/rate-limit";
+ import { resumeService } from "./service";
+-import { webPagePreviewUrl } from "./web-page";
+ 
+ /** Only a credential that may read the owner's resumes sees the owner's view: private, unredacted, no password. */
+ export function ownerViewer(context: { user?: { id: string } | null; authentication?: RequestAuthentication | null }) {
+@@ -28,10 +27,9 @@
+ 		})
+ 		.input(z.object({ id: z.string().describe("The ID of the resume.") }))
+ 		.output(z.string().describe("The preview link."))
+-		.handler(async ({ context, input }) => {
+-			const url = await webPagePreviewUrl(input.id, context.user.id);
+-			if (!url) throw new ORPCError("NOT_FOUND");
+-			return url;
++		.handler(() => {
++			// 私有工具不签发可转交的网页预览链接，编辑器内的预览不走此入口。
++			throw new ORPCError("FORBIDDEN", { message: "Public preview links are disabled." });
+ 		}),
+ 
+ 	getBySlug: publicProcedure
+--- a/packages/api/src/features/resume/service.ts
++++ b/packages/api/src/features/resume/service.ts
+@@ -838,6 +838,9 @@
+ 		proposalApplications?: ProposalApplications;
+ 		proposalSafety?: "v1";
+ 	}) => {
++		// 私有工具不允许通过 API 开启公开分享。
++		if (input.isPublic === true)
++			throw new ORPCError("FORBIDDEN", { message: "Public resume sharing is disabled." });
+ 		if (input.aiOperationIds !== undefined && input.data === undefined)
+ 			throw new ORPCError("BAD_REQUEST", { message: "Save AI request sources with the reviewed resume content." });
+ 		const resume = await db

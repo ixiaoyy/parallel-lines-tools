@@ -1,0 +1,277 @@
+--- /dev/null
++++ b/apps/web/src/libs/resume-base.ts
+@@ -0,0 +1,6 @@
++/** 工具箱版只把本站路由放在构建时的 /resume/；原版根路径不会加前缀。 */
++export function resumePath(path: string): string {
++	const base = import.meta.env.BASE_URL.replace(/\/$/, "");
++	const normalized = path.startsWith("/") ? path : "/" + path;
++	return !base || normalized === base || normalized.startsWith(base + "/") ? normalized : base + normalized;
++}
+--- a/packages/env/src/server.ts
++++ b/packages/env/src/server.ts
+@@ -74,6 +74,7 @@
+ 		// Application
+ 		CLOUDFLARE: z.stringbool().default(false),
+ 		APP_URL: z.url({ protocol: /https?/ }),
++		PINGX_RESUME_BASE_PATH: z.enum(["", "/resume"]).default(""),
+ 		APP_REVISION: z
+ 			.string()
+ 			.regex(/^[a-f0-9]{40}$/)
+--- a/apps/web/src/router.tsx
++++ b/apps/web/src/router.tsx
+@@ -31,6 +31,7 @@
+ 
+ 	const router = createRouter({
+ 		routeTree,
++		basepath: import.meta.env.BASE_URL,
+ 		scrollRestoration: true,
+ 		defaultStructuralSharing: true,
+ 		defaultViewTransition: supportsTransitionTypes && {
+--- a/apps/web/vite.config.ts
++++ b/apps/web/vite.config.ts
+@@ -16,6 +16,7 @@
+ const appVersion = JSON.stringify(rootPackageJson.version ?? "0.0.0");
+ const workspaceRoot = fileURLToPath(new URL("../..", import.meta.url));
+ 
++const toolboxBase = process.env.PINGX_RESUME_BASE_PATH === "/resume" ? "/resume/" : "/";
+ const webRoot = fileURLToPath(new URL(".", import.meta.url));
+ const prerenderBundleDir = `${webRoot}node_modules/.prerender`;
+ // Outside dist/, so the static server and the CDN never serve these pages at their own addresses.
+@@ -41,7 +42,7 @@
+ 		.map((prefix) => {
+ 			const asset = assets.find((name) => name.startsWith(prefix) && name.endsWith(".woff2"));
+ 			if (!asset) throw new Error(`Missing marketing font: ${prefix}`);
+-			return `<link rel="preload" as="font" type="font/woff2" href="/assets/${asset}" crossorigin>`;
++			return `<link rel="preload" as="font" type="font/woff2" href="${toolboxBase}assets/${asset}" crossorigin>`;
+ 		})
+ 		.join("");
+ 
+@@ -161,6 +162,7 @@
+ );
+ 
+ export default defineConfig({
++	base: toolboxBase,
+ 	envDir: workspaceRoot,
+ 
+ 	resolve: {
+--- a/apps/web/src/libs/orpc/client.ts
++++ b/apps/web/src/libs/orpc/client.ts
+@@ -1,3 +1,4 @@
++import { resumePath } from "@/libs/resume-base";
+ import type { InferRouterInputs, InferRouterOutputs, RouterClient } from "@orpc/server";
+ import type router from "@reactive-resume/api/routers";
+ import type { DeferredFetch } from "@reactive-resume/utils/deferred-request";
+@@ -26,7 +27,7 @@
+ 	nativeSearchFallback?: boolean;
+ };
+ 
+-const getRpcUrl = () => `${window.location.origin}/api/rpc`;
++const getRpcUrl = () => `${window.location.origin}${resumePath("/api/rpc")}`;
+ 
+ const headers = ({ context }: { context: ClientContext }) => ({
+ 	...(context.accountId ? { "x-account-id": context.accountId } : {}),
+--- a/apps/web/src/libs/orpc/fetch.ts
++++ b/apps/web/src/libs/orpc/fetch.ts
+@@ -1,3 +1,4 @@
++import { resumePath } from "@/libs/resume-base";
+ import type { DeferredFetch } from "@reactive-resume/utils/deferred-request";
+ import { t } from "@lingui/core/macro";
+ import { getAccountId } from "@/libs/auth/account-scope";
+@@ -40,7 +41,7 @@
+ 	if (stagingUnavailable || body.byteLength < 3 * 1024 * 1024) return sendDirect();
+ 
+ 	const url = new URL(request.url);
+-	const prepared = await fetch("/api/storage/stage", {
++	const prepared = await fetch(resumePath("/api/storage/stage"), {
+ 		method: "POST",
+ 		credentials: "include",
+ 		signal: request.signal,
+--- a/apps/web/src/libs/auth/client.ts
++++ b/apps/web/src/libs/auth/client.ts
+@@ -1,3 +1,4 @@
++import { resumePath } from "@/libs/resume-base";
+ import type { auth } from "@reactive-resume/auth/config";
+ import { apiKeyClient } from "@better-auth/api-key/client";
+ import { dashClient } from "@better-auth/infra/client";
+@@ -16,6 +17,7 @@
+ import { authSearchSchema } from "@/features/auth/redirect";
+ 
+ export const authClient = createAuthClient({
++	basePath: resumePath("/api/auth"),
+ 	// New accounts start in the device timezone instead of UTC. Social sign-in carries this into the
+ 	// OAuth state on the server; email and guest creation read it directly. A static header merges
+ 	// with per-call options, unlike a global onRequest that a per-call one would replace.
+@@ -49,7 +51,7 @@
+ 				const search = callbackURL
+ 					? `?${new URLSearchParams({ callbackURL, ...(reauthenticate ? { reauthenticate: "true" } : {}) })}`
+ 					: "";
+-				window.location.href = `/auth/verify-2fa${search}`;
++				window.location.href = resumePath(`/auth/verify-2fa${search}`);
+ 			},
+ 		}),
+ 		oauthProviderClient(),
+--- a/apps/web/src/features/auth/redirect.ts
++++ b/apps/web/src/features/auth/redirect.ts
+@@ -1,3 +1,4 @@
++import { resumePath } from "@/libs/resume-base";
+ import z from "zod";
+ 
+ // oxlint-disable-next-line no-control-regex -- Reject URL parser whitespace and control-character normalization.
+@@ -26,15 +27,15 @@
+ export function getAuthRedirectOptions(value: unknown) {
+ 	const callbackURL = safeCallbackURL(value);
+ 	// OAuth callbacks are server endpoints; they must run through a document request.
+-	const isServerCallback = callbackURL !== undefined && callbackURL.startsWith("/api/");
+-	return { href: callbackURL ?? "/dashboard", reloadDocument: isServerCallback, replace: true } as const;
++	const isServerCallback = callbackURL !== undefined && resumePath(callbackURL).startsWith(resumePath("/api/"));
++	return { href: resumePath(callbackURL ?? "/dashboard"), reloadDocument: isServerCallback, replace: true } as const;
+ }
+ 
+ export function getOAuthSignInOptions(callback: unknown) {
+ 	const callbackURL = safeCallbackURL(callback);
+ 	if (!callbackURL) return {};
+ 	const url = new URL(callbackURL, "https://callback.invalid");
+-	if (url.pathname !== "/api/auth/oauth" || !url.searchParams.has("sig")) return {};
++	if (resumePath(url.pathname) !== resumePath("/api/auth/oauth") || !url.searchParams.has("sig")) return {};
+ 	return { oauth_query: url.search.slice(1) };
+ }
+ 
+--- a/apps/web/src/features/auth/components/social-auth.tsx
++++ b/apps/web/src/features/auth/components/social-auth.tsx
+@@ -1,3 +1,4 @@
++import { resumePath } from "@/libs/resume-base";
+ import type { RouterOutput } from "@/libs/orpc/client";
+ import { t } from "@lingui/core/macro";
+ import { Trans } from "@lingui/react/macro";
+@@ -127,7 +128,7 @@
+ 						runSignIn(() =>
+ 							authClient.signIn.social({
+ 								provider,
+-								callbackURL: callbackURL ?? "/dashboard",
++								callbackURL: resumePath(callbackURL ?? "/dashboard"),
+ 								...getOAuthSignInOptions(callbackURL),
+ 							}),
+ 						)
+--- a/apps/web/src/libs/auth/session-recovery.ts
++++ b/apps/web/src/libs/auth/session-recovery.ts
+@@ -1,3 +1,4 @@
++import { resumePath } from "@/libs/resume-base";
+ import { create } from "zustand";
+ import { getAccountGeneration, getAccountId } from "./account-scope";
+ import { authClient } from "./client";
+@@ -29,7 +30,7 @@
+ export function sessionSignInURL(
+ 	callbackURL = `${window.location.pathname}${window.location.search}${window.location.hash}`,
+ ) {
+-	return `/auth/login?${new URLSearchParams({
++	return `${resumePath("/auth/login")}?${new URLSearchParams({
+ 		callbackURL,
+ 		reauthenticate: "true",
+ 	})}`;
+--- a/apps/server/src/index.ts
++++ b/apps/server/src/index.ts
+@@ -28,7 +28,21 @@
+ 
+ 	const server = serve(
+ 		{
+-			fetch: app.fetch,
++			fetch: env.PINGX_RESUME_BASE_PATH
++				? (request) => {
++						const url = new URL(request.url);
++						const base = env.PINGX_RESUME_BASE_PATH;
++						// 容器的原版健康检查仍可在内部运行；工具箱只发布 /resume/。
++						if (request.method === "GET" && url.pathname === "/api/health") return app.fetch(request);
++						if (url.pathname === base) {
++							url.pathname += "/";
++							return Response.redirect(url, 308);
++						}
++						if (!url.pathname.startsWith(base + "/")) return new Response("Not Found", { status: 404 });
++						url.pathname = url.pathname.slice(base.length);
++						return app.fetch(new Request(url, request));
++					}
++				: app.fetch,
+ 			port,
+ 		},
+ 		(info) => {
+--- a/apps/server/src/http/auth.ts
++++ b/apps/server/src/http/auth.ts
+@@ -179,6 +179,12 @@
+ 	const mismatchedAccount = await rejectMismatchedAccount(finalRequest);
+ 	if (mismatchedAccount) return mismatchedAccount;
+ 
++	// 内部路由已去掉前缀；身份库必须看到公开回调路径，才能校验会话和 OAuth 请求。
++	if (env.PINGX_RESUME_BASE_PATH) {
++		const url = new URL(finalRequest.url);
++		url.pathname = env.PINGX_RESUME_BASE_PATH + url.pathname;
++		return auth.handler(new Request(url, finalRequest));
++	}
+ 	return auth.handler(finalRequest);
+ }
+ 
+--- a/packages/auth/src/config.ts
++++ b/packages/auth/src/config.ts
+@@ -95,7 +95,7 @@
+ 	`${oauthAudienceBase}/mcp`,
+ 	`${oauthAudienceBase}/mcp/`,
+ ];
+-const oauthIssuer = `${authBaseUrl}/api/auth`;
++const oauthIssuer = `${authBaseUrl}${env.PINGX_RESUME_BASE_PATH}/api/auth`;
+ const missingResourceDescription = `Send resource=${oauthAudienceBase}; see /.well-known/oauth-protected-resource.`;
+ 
+ export async function verifyOAuthToken(token: string): Promise<JWTPayload> {
+@@ -811,7 +811,7 @@
+ 			scopes: env.OAUTH_SCOPES,
+ 			// Better Auth 1.7 folds generic OAuth providers into `socialProviders`, so the callback
+ 			// is served by `/callback/:id` — the old `/oauth2/callback/:id` route no longer exists.
+-			redirectURI: `${authBaseUrl}/api/auth/callback/custom`,
++			redirectURI: `${oauthIssuer}/callback/custom`,
+ 			mapProfileToUser: createProfileMapper<GenericOAuthUserInfo>({
+ 				providerName: "OAuth Provider",
+ 				getPreferredUsername: (profile, context) => asString(profile.preferred_username) ?? context.emailLocalPart,
+@@ -825,6 +825,7 @@
+ 	return betterAuth({
+ 		appName: "Reactive Resume",
+ 		baseURL: authBaseUrl,
++		basePath: env.PINGX_RESUME_BASE_PATH + "/api/auth",
+ 		secret: env.AUTH_SECRET,
+ 
+ 		database: drizzleAdapter(db, { schema, provider: "pg" }),
+@@ -1083,10 +1084,13 @@
+ 		// Without this, OAuth callback failures land on Better Auth's built-in `/api/auth/error`
+ 		// page. It also backs the `oauthProvider` plugin's authorization errors that happen before
+ 		// `redirect_uri` is validated and so cannot be returned to the requesting client.
+-		onAPIError: { errorURL: "/auth/error" },
++		onAPIError: { errorURL: env.PINGX_RESUME_BASE_PATH + "/auth/error" },
+ 
+ 		advanced: {
+ 			database: { generateId, joins: true },
++			...(env.PINGX_RESUME_BASE_PATH
++				? { cookiePrefix: "pingx-resume", defaultCookieAttributes: { path: env.PINGX_RESUME_BASE_PATH } }
++				: {}),
+ 			useSecureCookies: authBaseUrl.startsWith("https://"),
+ 			ipAddress: { ipAddressHeaders: ["X-Real-IP"] },
+ 		},
+--- a/packages/api/src/features/storage/service.ts
++++ b/packages/api/src/features/storage/service.ts
+@@ -82,7 +82,7 @@
+ function buildPublicUrl(path: string): string {
+ 	const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+ 	const apiPath = normalizedPath.startsWith("/api/") ? normalizedPath : `/api${normalizedPath}`;
+-	return new URL(apiPath, env.APP_URL).toString();
++	return new URL(env.PINGX_RESUME_BASE_PATH + apiPath, env.APP_URL).toString();
+ }
+ 
+ export function inferContentType(filename: string): string {
+diff --git a/turbo.json b/turbo.json
+index 1df67a7..750c33e 100644
+--- a/turbo.json
++++ b/turbo.json
+@@ -63,7 +63,7 @@
+ 			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/package.json", "$TURBO_ROOT$/.env*", "!$TURBO_ROOT$/.env.example"],
+ 			"outputs": ["dist/**", ".vercel/**"],
+ 			"dependsOn": ["transit"],
+-			"env": ["NODE_ENV"]
++			"env": ["NODE_ENV", "PINGX_RESUME_BASE_PATH"]
+ 		},
+ 		"typecheck": {
+ 			"dependsOn": ["transit"]

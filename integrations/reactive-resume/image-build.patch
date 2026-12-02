@@ -1,0 +1,23 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -19,9 +19,11 @@
+ FROM base AS pruner
+ COPY . .
+ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store,sharing=locked \
+-    pnpm dlx turbo@${TURBO_VERSION} prune web server --docker
++    pnpm dlx turbo@${TURBO_VERSION} prune web server @reactive-resume/tooling --docker
+ 
+ FROM base AS builder
++# The prefix is part of the compiled Vite bundle, not just a runtime setting.
++ENV PINGX_RESUME_BASE_PATH=/resume
+ COPY --from=pruner /app/out/json/ ./
+ COPY --from=pruner /app/out/pnpm-lock.yaml ./pnpm-lock.yaml
+ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store,sharing=locked \
+@@ -65,6 +67,7 @@
+ LABEL org.opencontainers.image.documentation="https://docs.rxresu.me"
+ LABEL org.opencontainers.image.source="https://github.com/reactive-resume/reactive-resume"
+ 
++ENV PINGX_RESUME_BASE_PATH=/resume
+ ENV NODE_ENV="production" \
+     PORT=3000 \
+     LOCAL_STORAGE_PATH=/app/data
