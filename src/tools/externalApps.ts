@@ -2,7 +2,23 @@ import type { DefinedTool } from './defineTool';
 import downloads from './extensionDownloads.json';
 
 // 默认进入已核的官方入口；仅许可明确且配套源码齐备的扩展提供本站原包。
+// 已上线时才写入目录与公开搜索索引，验收期间不暴露受限入口。
+const resumeApps: DefinedTool[] = import.meta.env.VITE_RESUME_ENTRY_ENABLED === 'true' ? [
+  {
+    type: 'office',
+    path: 'office/resume',
+    externalUrl: 'https://pingxingxian.space/resume/dashboard/documents/import',
+    name: 'translation:externalApps.resume.title',
+    description: 'translation:externalApps.resume.description',
+    shortDescription: 'translation:externalApps.resume.shortDescription',
+    icon: 'fluent:document-landscape-data-24-filled',
+    keywords: ['简历', '润色', '美化', '求职', 'Word', 'PDF', 'resume', 'CV'],
+    userTypes: ['generalUsers']
+  }
+] : [];
+
 export const externalApps: DefinedTool[] = [
+  ...resumeApps,
   {
     type: 'office',
     path: 'office/libreoffice',

@@ -526,6 +526,11 @@
     }
   },
   "externalApps": {
+    "resume": {
+      "title": "Resume editor",
+      "description": "Import a Word or text PDF resume, polish a separate copy, and export it without changing the original.",
+      "shortDescription": "Polish a copy of your resume"
+    },
     "jimeng": {
       "title": "Jimeng AI",
       "description": "Generate images from text or refine character art, illustrations, and covers with inpainting and image expansion.",

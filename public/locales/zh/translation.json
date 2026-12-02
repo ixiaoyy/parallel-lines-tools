@@ -527,6 +527,11 @@
     }
   },
   "externalApps": {
+    "resume": {
+      "title": "简历优化",
+      "description": "导入 Word 或文字 PDF，保留原稿，在副本上整份润色并导出。",
+      "shortDescription": "保留原稿，整份润色"
+    },
     "jimeng": {
       "title": "即梦 AI",
       "description": "通过文字生成图片，或用局部重绘和扩图调整角色立绘、插画和封面。",

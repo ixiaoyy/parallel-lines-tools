@@ -74,6 +74,7 @@ jobs:
       - name: Build the exact application revision with the required core
         timeout-minutes: 6
         env:
+          VITE_RESUME_ENTRY_ENABLED: ${{ vars.VITE_RESUME_ENTRY_ENABLED || 'false' }}
           VITE_TRAFFIC_ANALYTICS_ENABLED: ${{ vars.VITE_TRAFFIC_ANALYTICS_ENABLED || 'false' }}
         run: npm run build
 
