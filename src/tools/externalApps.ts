@@ -20,6 +20,26 @@ const resumeApps: DefinedTool[] = import.meta.env.VITE_RESUME_ENTRY_ENABLED === 
 export const externalApps: DefinedTool[] = [
   ...resumeApps,
   {
+    type: 'developer',
+    path: 'developer/cc-switch',
+    // 直链固定到已核验的官方 Windows x64 便携包；工具箱不托管二进制。
+    externalUrl:
+      'https://github.com/farion1231/cc-switch/releases/download/v4.0.47/CC-Switch-v4.0.47-Windows-Portable.zip',
+    officialWebsite: 'https://github.com/farion1231/cc-switch',
+    formats: ['desktop'],
+    platforms: ['windows'],
+    pricing: 'free',
+    publisher: 'CC Switch',
+    entryAction: 'download',
+    name: 'translation:externalApps.ccSwitch.title',
+    description: 'translation:externalApps.ccSwitch.description',
+    shortDescription: 'translation:externalApps.ccSwitch.shortDescription',
+    notice: 'translation:externalApps.ccSwitch.notice',
+    icon: 'fluent:document-landscape-data-24-filled',
+    keywords: ['cc switch', 'cc-switch', 'codex', 'claude code', 'token', '用量统计', '使用统计'],
+    userTypes: ['developers']
+  },
+  {
     type: 'office',
     path: 'office/libreoffice',
     externalUrl: 'https://www.libreoffice.org/download/',

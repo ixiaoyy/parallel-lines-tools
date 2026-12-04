@@ -551,6 +551,12 @@
     }
   },
   "externalApps": {
+    "ccSwitch": {
+      "title": "CC Switch · AI 用量统计",
+      "description": "自动读取 Codex、Claude Code 等工具的本机会话日志，按模型查看请求数、Token、缓存命中率和估算费用。",
+      "shortDescription": "自动统计本机 Codex、Claude Code 等工具的用量，无需手动导入日志。",
+      "notice": "官方 Windows x64 便携包。解压后运行 cc-switch.exe，点击「用量统计」，无需开启本地路由。"
+    },
     "resume": {
       "title": "简历优化",
       "description": "导入 Word 或文字 PDF，保留原稿，在副本上整份润色并导出。",

@@ -550,6 +550,12 @@
     }
   },
   "externalApps": {
+    "ccSwitch": {
+      "title": "CC Switch · AI Usage",
+      "description": "Automatically read local Codex and Claude Code logs to see request counts, tokens, cache hit rates, and estimated costs by model.",
+      "shortDescription": "Track local Codex and Claude Code usage without importing logs by hand.",
+      "notice": "Official Windows x64 portable package. Unzip and run cc-switch.exe, then open Usage. No local routing required."
+    },
     "resume": {
       "title": "Resume editor",
       "description": "Import a Word or text PDF resume, polish a separate copy, and export it without changing the original.",
