@@ -17,6 +17,7 @@ import {
 } from '../tools/homeDiscovery';
 import { catalogTools, filterToolsByFormat, getToolsByCategory } from '../tools';
 import Categories from '../pages/home/Categories';
+import { UserTypeFilterProvider } from '../providers/UserTypeFilterProvider';
 
 const translations = vi.hoisted(() => ({
   t: (key: string, options?: { count?: number }) =>
@@ -32,9 +33,6 @@ vi.mock('react-i18next', async (importOriginal) => ({
   useTranslation: () => translations
 }));
 vi.mock('@iconify/react', () => ({ Icon: () => null }));
-vi.mock('../providers/UserTypeFilterProvider', () => ({
-  useUserTypeFilter: () => ({ selectedUserTypes: [] })
-}));
 
 afterEach(() => {
   cleanup();
@@ -69,6 +67,8 @@ it('shows a counted category index and reveals the new groups on demand', () => 
     })
   );
   expect(index.getAllByRole('link')).toHaveLength(categoryCount);
+  expect(screen.queryByText('userTypes.developers')).not.toBeInTheDocument();
+  expect(screen.queryByText('userTypes.generalUsers')).not.toBeInTheDocument();
   const link = index.getByRole('link', {
     name: /^translation:categories.security.title \d+$/
   });
@@ -80,6 +80,30 @@ it('shows a counted category index and reveals the new groups on demand', () => 
   expect(collapse).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(collapse);
   expect(index.getAllByRole('link')).toHaveLength(6);
+});
+
+it('searches all audiences despite a saved preference but still obeys format', async () => {
+  const saved = '["developers"]';
+  localStorage.setItem('selectedUserTypes', saved);
+  render(
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <UserTypeFilterProvider>
+          <Hero />
+        </UserTypeFilterProvider>
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+  const search = screen.getByRole('combobox', {
+    name: 'translation:hero.search.placeholder'
+  });
+  fireEvent.change(search, { target: { value: 'LibreOffice' } });
+  const option = { name: /translation:externalApps.libreoffice.title/ };
+  expect(await screen.findByRole('option', option)).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'catalog.formats.online' }));
+  expect(screen.queryByRole('option', option)).not.toBeInTheDocument();
+  expect(localStorage.getItem('selectedUserTypes')).toBe(saved);
 });
 
 it('expands only the selected installation format and can return to its six featured entries', () => {

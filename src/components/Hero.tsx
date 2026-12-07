@@ -18,7 +18,6 @@ import {
   catalogTools,
   filterTools,
   filterToolsByFormat,
-  filterToolsByUserTypes,
   tools
 } from '@tools/index';
 import { Link, useNavigate } from 'react-router-dom';
@@ -33,7 +32,6 @@ import {
   toggleBookmarked
 } from '@utils/bookmark';
 import IconButton from '@mui/material/IconButton';
-import { useUserTypeFilter } from '../providers/UserTypeFilterProvider';
 import {
   getToolHref,
   getToolActionKey,
@@ -215,10 +213,9 @@ export default function Hero({
 
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
-  const { selectedUserTypes } = useUserTypeFilter();
   const { format } = useToolFormatFilter();
 
-  // 搜索结果同时遵守语言、人群和使用形式；不让安装型条目混进在线筛选。
+  // 公开搜索覆盖全部人群，不读取旧偏好；仍按当前使用形式筛选。
   const filteredTools = useMemo(
     () =>
       inputValue && !searchReady
@@ -226,10 +223,10 @@ export default function Hero({
         : filterTools(
             filterToolsByFormat(catalogTools, format),
             inputValue,
-            selectedUserTypes,
+            [],
             t
           ),
-    [inputValue, selectedUserTypes, t, searchReady, format]
+    [inputValue, t, searchReady, format]
   );
   const [bookmarkedToolPaths, setBookmarkedToolPaths] = useState<string[]>(
     getBookmarkedToolPaths()
@@ -281,7 +278,7 @@ export default function Hero({
             format
           ),
           inputValue,
-          selectedUserTypes,
+          [],
           t
         );
   const displayedTools = showingBookmarks
@@ -292,10 +289,7 @@ export default function Hero({
     : showingAllInstallations
       ? filteredTools
       : filteredTools.slice(0, installationPreviewSize);
-  const shortlist = filterToolsByUserTypes(
-    filterToolsByFormat(catalogTools, format),
-    selectedUserTypes
-  );
+  const shortlist = filterToolsByFormat(catalogTools, format);
   const editorial = showShortcuts && !hasBookmarks && !installationFormat;
   const creative = editorial ? getCreativeHighlights(shortlist) : [];
 

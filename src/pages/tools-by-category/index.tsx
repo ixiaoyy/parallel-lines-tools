@@ -18,10 +18,8 @@ import React, { useEffect } from 'react';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SearchIcon from '@mui/icons-material/Search';
 import { Helmet } from 'react-helmet';
-import UserTypeFilter from '@components/UserTypeFilter';
 import { useTranslation } from 'react-i18next';
 import type { I18nNamespaces } from '../../i18n';
-import { useUserTypeFilter } from '../../providers/UserTypeFilterProvider';
 import { useToolFormatFilter } from '../../hooks/useToolFormatFilter';
 import { useNavigate, useParams } from 'react-router-dom';
 
@@ -31,9 +29,9 @@ export default function ToolsByCategory() {
   const { categoryName } = useParams();
   const [searchTerm, setSearchTerm] = React.useState('');
   const { format } = useToolFormatFilter();
-  const { selectedUserTypes, setSelectedUserTypes } = useUserTypeFilter();
   const { t: uiText } = useTranslation('translation');
-  const toolsByCategory = getToolsByCategory(selectedUserTypes, uiText).find(
+  // 分类页与首页一致，保留使用形式和关键词筛选，不沿用旧人群偏好。
+  const toolsByCategory = getToolsByCategory([], uiText).find(
     ({ type }) => type === categoryName
   );
   const categoryDefinedTools = toolsByCategory?.tools ?? [];
@@ -53,7 +51,7 @@ export default function ToolsByCategory() {
   const categoryTools = filterTools(
     filterToolsByFormat(categoryDefinedTools, format),
     searchTerm,
-    selectedUserTypes,
+    [],
     t
   );
 
@@ -86,6 +84,7 @@ export default function ToolsByCategory() {
             direction={{ xs: 'column', md: 'row' }}
             justifyContent="space-between"
             spacing={2}
+            sx={{ mb: 2 }}
           >
             <Stack direction="row" alignItems="center" spacing={1}>
               <IconButton
@@ -117,13 +116,6 @@ export default function ToolsByCategory() {
               onChange={(event) => setSearchTerm(event.target.value)}
             />
           </Stack>
-          <Box sx={{ display: 'flex', justifyContent: 'flex-end', my: 2 }}>
-            <UserTypeFilter
-              userTypes={toolsByCategory?.userTypes ?? undefined}
-              selectedUserTypes={selectedUserTypes}
-              onUserTypesChange={setSelectedUserTypes}
-            />
-          </Box>
           {categoryTools.length === 0 && (
             <Box role="status" sx={{ py: 6, textAlign: 'center' }}>
               <Typography variant="h6">

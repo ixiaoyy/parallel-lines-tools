@@ -9,8 +9,6 @@ import { Link } from 'react-router-dom';
 import { Icon, type IconifyIcon } from '@iconify/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import UserTypeFilter from '@components/UserTypeFilter';
-import { useUserTypeFilter } from '../../providers/UserTypeFilterProvider';
 import { useToolFormatFilter } from '../../hooks/useToolFormatFilter';
 
 const preferred = [
@@ -163,14 +161,13 @@ function CategoryIcon({
   );
 }
 
-/** 按当前形式和人群显示分类与项目数；默认保留简短索引，可展开全部。 */
+/** 按当前形式统计全部人群的工具；默认保留简短索引，可展开全部。 */
 export default function Categories() {
-  const { selectedUserTypes, setSelectedUserTypes } = useUserTypeFilter();
   const { t } = useTranslation();
   const { format } = useToolFormatFilter();
   const [expanded, setExpanded] = useState(false);
   const categories = getToolsByCategory(
-    selectedUserTypes,
+    [],
     t,
     filterToolsByFormat(catalogTools, format)
   ).sort((a, b) => order(a.type) - order(b.type));
@@ -221,14 +218,6 @@ export default function Categories() {
           </Button>
         )}
       </Stack>
-      {(expanded || !canExpand) && (
-        <Stack direction="row" sx={{ mb: 1 }}>
-          <UserTypeFilter
-            selectedUserTypes={selectedUserTypes}
-            onUserTypesChange={setSelectedUserTypes}
-          />
-        </Stack>
-      )}
       <Box
         id="home-category-index"
         component="nav"
