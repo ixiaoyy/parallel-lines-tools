@@ -173,7 +173,7 @@ export function releasePolicy(
       // 扩展原包只按版本清单发布，并要求源码与许可同批具备；不放开任意下载目录。
       for (const file of getExtensionDownloadFiles('public'))
         this.emitFile({ type: 'asset', ...file });
-      // public 其余内容只发布允许的语言包、背景与自有 SVG。
+      // 只发布明确列出的公共资源；迁入的工具示例及来源说明与资源一同交付。
       const copy = (directory: string) => {
         for (const entry of fs.readdirSync(directory, {
           withFileTypes: true
@@ -191,7 +191,13 @@ export function releasePolicy(
                 'wish-tree-lights.svg',
                 'robots.txt',
                 'assets/background.svg',
-                'assets/background-dark.png'
+                'assets/background-dark.png',
+                'tools/bead-pattern/pixel-example.svg',
+                'tools/bead-pattern/portrait-example.png',
+                'tools/bead-pattern/portrait-example.webp',
+                'tools/bead-pattern/OPEN_SOURCE.md',
+                'tools/bead-pattern/SOURCES.md',
+                'tools/excel-formulas/excel-formula-practice.xlsx'
               ].includes(relative)
             )
               this.emitFile({

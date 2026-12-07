@@ -129,6 +129,21 @@ def run_check(dist, base_url):
         assert_cache(headers, False)
     checks.append("spa-deep-links")
 
+    # 迁入工具的素材和来源说明必须实际可取，不能被 SPA 的 200 HTML 回退冒充。
+    for file in (
+        "tools/bead-pattern/pixel-example.svg",
+        "tools/bead-pattern/portrait-example.png",
+        "tools/bead-pattern/portrait-example.webp",
+        "tools/bead-pattern/OPEN_SOURCE.md",
+        "tools/bead-pattern/SOURCES.md",
+        "tools/excel-formulas/excel-formula-practice.xlsx",
+    ):
+        expected = (dist / file).read_bytes()
+        status, headers, body = client.request("/" + file)
+        require(status == 200 and body == expected and bool(expected), f"Tool download did not return actual published bytes: {file}")
+        assert_cache(headers, False)
+    checks.append("migrated-tool-downloads")
+
     # 实际静态容器须将同批产物作为可跨域匿名读取的 JSON 返回，不能被 SPA 入口替代。
     status, headers, body = client.request(
         "/search-index.json", headers={"Origin": "https://pingxingxian.space"}
