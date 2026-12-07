@@ -188,6 +188,7 @@ export function releasePolicy(
               /^locales\/[^/]+\/.*\.json$/.test(relative) ||
               [
                 'toolbox.svg',
+                'wish-tree-lights.svg',
                 'robots.txt',
                 'assets/background.svg',
                 'assets/background-dark.png'
