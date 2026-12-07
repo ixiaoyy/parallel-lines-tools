@@ -238,6 +238,7 @@
     }
   },
   "navbar": {
+    "wishTree": "Christmas wish tree",
     "buyMeACoffee": "Buy me a coffee",
     "helpTranslate": "Help translate",
     "home": "Home",

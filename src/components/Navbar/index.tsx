@@ -58,6 +58,12 @@ const Navbar: React.FC<NavbarProps> = ({ mode, onChangeMode }) => {
 
   const controls = (
     <>
+      {isHome && (
+        <IconButton component="a" href="https://pingxingxian.space/christmas-tree/index.html"
+          target="_blank" rel="noopener noreferrer" title={t('navbar.wishTree')}>
+          <img src="/wish-tree-lights.svg" width="26" height="26" alt={t('navbar.wishTree')} />
+        </IconButton>
+      )}
       <FormControl size="small" sx={{ minWidth: { xs: 96, md: 108 } }}>
         <Select
           value={i18n.resolvedLanguage || 'zh'}
