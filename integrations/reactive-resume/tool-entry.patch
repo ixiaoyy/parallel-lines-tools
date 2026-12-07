@@ -1,0 +1,15 @@
+--- a/apps/server/src/index.ts
++++ b/apps/server/src/index.ts
+@@ -37,6 +37,12 @@
+ 						if (url.pathname === base) {
+ 							url.pathname += "/";
+ 							return Response.redirect(url, 308);
++						}
++						// 预渲染首页没有应用脚本；工具箱须在交付 HTML 前跳到实际导入页。
++						if (url.pathname === base + "/" && (request.method === "GET" || request.method === "HEAD")) {
++							return new Response(null, { status: 302, headers: {
++								Location: base + "/dashboard/documents/import" + url.search, "Cache-Control": "no-store",
++							} });
+ 						}
+ 						if (!url.pathname.startsWith(base + "/")) return new Response("Not Found", { status: 404 });
+ 						url.pathname = url.pathname.slice(base.length);

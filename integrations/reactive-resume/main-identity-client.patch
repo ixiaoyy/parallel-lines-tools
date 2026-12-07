@@ -1,0 +1,11 @@
+--- a/packages/auth/src/config.ts
++++ b/packages/auth/src/config.ts
+@@ -805,6 +805,8 @@
+ 			clientSecret: env.OAUTH_CLIENT_SECRET as string,
+ 			discoveryUrl: env.OAUTH_DISCOVERY_URL,
+ 			pkce: true,
++			// 工作台的固定发行方只接受 client_secret_basic。
++			...(env.PINGX_RESUME_BASE_PATH ? { authentication: "basic" as const } : {}),
+ 			authorizationUrl: env.OAUTH_AUTHORIZATION_URL,
+ 			tokenUrl: env.OAUTH_TOKEN_URL,
+ 			userInfoUrl: env.OAUTH_USER_INFO_URL,

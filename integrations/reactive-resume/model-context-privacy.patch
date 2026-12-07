@@ -1,0 +1,288 @@
+--- /dev/null
++++ b/packages/api/src/features/ai/resume-model-context.ts
+@@ -0,0 +1,32 @@
++import type { Passage } from "@reactive-resume/resume/proposals";
++import type { ResumeData } from "@reactive-resume/schema/resume/data";
++import { resumeFactProposals } from "@reactive-resume/resume/markdown";
++
++export const RESUME_MODEL_SCOPE = "resume-work-history-v1";
++const WRITING_SECTIONS = new Set(["summary", "experience", "education", "projects", "skills"]);
++
++function containsKnownContact(data: ResumeData, text: string) {
++	const normalized = text.toLowerCase();
++	const fields = [data.basics.name, data.basics.email, data.basics.location, data.basics.website.url];
++	const phone = data.basics.phone.replace(/\D/g, "");
++	return fields.some((value) => value.trim() && normalized.includes(value.trim().toLowerCase())) ||
++		/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(text) ||
++		(phone.length >= 7 && text.replace(/\D/g, "").includes(phone));
++}
++
++/** 只向模型提供原版提取的可见履历摘要；跳过含已知联系方式的片段，原稿保持不变。 */
++export function resumeModelText(data: ResumeData) {
++	return resumeFactProposals(data).proposals
++		.filter(({ text, quote }) => !containsKnownContact(data, text + "\n" + quote))
++		.map(({ text }) => text)
++		.join("\n\n")
++		.slice(0, 12_000);
++}
++
++/** 保留安全段落的原生提案 ID；未发送的段落不作为助手改写目标。 */
++export function resumeModelPassages(data: ResumeData, passages: readonly Passage[]) {
++	return passages.filter((p) =>
++		WRITING_SECTIONS.has(p.target.sectionId) &&
++		!containsKnownContact(data, p.location + "\n" + p.text)
++	);
++}
+diff --git a/packages/api/src/features/agent/context.ts b/packages/api/src/features/agent/context.ts
+index 54bd3cd..5fd8891 100644
+--- a/packages/api/src/features/agent/context.ts
++++ b/packages/api/src/features/agent/context.ts
+@@ -1,10 +1,7 @@
+ import type { ModelMessage, UIMessage } from "ai";
+ import { pruneMessages } from "ai";
+ import { estimateTokenCount as estimateTextTokenCount } from "tokenx";
+-import { getVisibleResumeStructure } from "@reactive-resume/resume/markdown";
+-import { resumeEntryTypeSchema } from "@reactive-resume/resume/structural-proposals";
+-import { resumeDataSchema } from "@reactive-resume/schema/resume/data";
+-import { translationView } from "./translation";
++import { RESUME_MODEL_SCOPE } from "../ai/resume-model-context";
+ 
+ // Pure model-context pruning, wired into the agent loop via prepareStep so it runs before every
+ // step. Tier 0 always runs (a stale resume snapshot is actively harmful — shifted array indexes);
+@@ -65,12 +62,6 @@ function wrapToolOutput(original: unknown, value: unknown): unknown {
+ 	return value;
+ }
+ 
+-const resumeStructureSchema = resumeDataSchema
+-	.pick({ basics: true, summary: true, sections: true, customSections: true })
+-	.extend({
+-		summary: resumeDataSchema.shape.summary.optional(),
+-		sections: resumeDataSchema.shape.sections.partial(),
+-	});
+ const recordOf = (value: unknown): Record<string, unknown> =>
+ 	value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+ const isToolFailure = (output: unknown) =>
+@@ -120,13 +111,17 @@ function projectDocumentResults(messages: ModelMessage[]): ModelMessage[] {
+ 				};
+ 			} else {
+ 				const data = recordOf(output.data);
+-				const structure = resumeStructureSchema.safeParse(data.structure);
+-				const templates = recordOf(data.entryTemplates);
++				// 历史助手消息里的整份简历不能绕过当前数据范围，要求模型重新读取。
++				if (typeof data.resume === "string" && data.privacyScope !== RESUME_MODEL_SCOPE) {
++					changed = true;
++					return { ...part, output: wrapToolOutput(part.output, { note: "Read the current private resume again." }) };
++				}
+ 				projected = {
+ 					name: typeof output.name === "string" ? output.name : undefined,
+ 					updatedAt: typeof output.updatedAt === "string" ? output.updatedAt : undefined,
+ 					data: {
+ 						resume: typeof data.resume === "string" ? data.resume : undefined,
++						...(data.privacyScope === RESUME_MODEL_SCOPE ? { privacyScope: RESUME_MODEL_SCOPE } : {}),
+ 						passages: Array.isArray(data.passages)
+ 							? data.passages.map((passage: unknown) => {
+ 									const record = recordOf(passage);
+@@ -137,13 +132,6 @@ function projectDocumentResults(messages: ModelMessage[]): ModelMessage[] {
+ 									);
+ 								})
+ 							: [],
+-						...(structure.success ? { structure: getVisibleResumeStructure(structure.data) } : {}),
+-						...(structure.success && typeof data.pageLocale === "string"
+-							? translationView(getVisibleResumeStructure(structure.data), data.pageLocale)
+-							: {}),
+-						entryTemplates: Object.fromEntries(
+-							resumeEntryTypeSchema.options.filter((type) => type in templates).map((type) => [type, templates[type]]),
+-						),
+ 					},
+ 				};
+ 			}
+diff --git a/packages/api/src/features/agent/document.ts b/packages/api/src/features/agent/document.ts
+index e865d40..030663d 100644
+--- a/packages/api/src/features/agent/document.ts
++++ b/packages/api/src/features/agent/document.ts
+@@ -16,8 +16,6 @@ import {
+ } from "@reactive-resume/ai/tools/agent-tool-contracts";
+ import { db } from "@reactive-resume/db/client";
+ import * as schema from "@reactive-resume/db/schema";
+-import { createEntry } from "@reactive-resume/resume/entries";
+-import { buildMarkdown, getVisibleResumeStructure } from "@reactive-resume/resume/markdown";
+ import {
+ 	additionAfter,
+ 	applyResumeProposals,
+@@ -31,16 +29,17 @@ import {
+ 	resumeStructureSnapshot,
+ 	unverifiedClaims,
+ } from "@reactive-resume/resume/proposals";
+-import { applyResumeStructureChange, resumeEntryTypeSchema } from "@reactive-resume/resume/structural-proposals";
++import { applyResumeStructureChange } from "@reactive-resume/resume/structural-proposals";
+ import { syncResumeDates, upgradeResumeDates } from "@reactive-resume/schema/resume/dates";
+ import { generateId } from "@reactive-resume/utils/string";
++import { RESUME_MODEL_SCOPE, resumeModelPassages, resumeModelText } from "../ai/resume-model-context";
+ import { coverLetterService } from "../cover-letters/service";
+ import { isLive } from "../documents/live";
+ import { parseStoredResumeData } from "../resume/resume-data-validation";
+ import { resumeService } from "../resume/service";
+ import { assertResumeChangeProse } from "./prose";
+ import { entryReview } from "./review";
+-import { proposeTranslation, translationView } from "./translation";
++import { proposeTranslation } from "./translation";
+ 
+ /** The one document a conversation is about. */
+ export type AssistantDocument = { kind: "resume" | "letter"; id: string };
+@@ -126,14 +125,13 @@ export async function loadDocument(userId: string, document: AssistantDocument):
+ 			updatedAt: resume.updatedAt,
+ 			locked: resume.isLocked,
+ 			applicationId: resume.applicationId,
+-			passages,
++			passages: resumeModelPassages(resume.data, passages),
+ 			read: (target) => readTarget(resume.data, target),
+ 			entry: (target) => entryText(resume.data, target),
+ 			view: {
+-				resume: buildMarkdown(resume.data),
+-				structure: getVisibleResumeStructure(resume.data),
+-				...translationView(resume.data, resume.data.metadata.page.locale),
+-				entryTemplates: Object.fromEntries(resumeEntryTypeSchema.options.map((type) => [type, createEntry(type)])),
++				// 助手只读脱离身份资料的履历摘要，不发送原始数据结构、图片或联系方式。
++				privacyScope: RESUME_MODEL_SCOPE,
++				resume: resumeModelText(resume.data),
+ 			},
+ 		};
+ 	}
+@@ -169,7 +167,7 @@ export async function loadDocument(userId: string, document: AssistantDocument):
+ 					? { name: letter.recipientName, company: letter.recipientCompany, date: letter.letterDate }
+ 					: blockText(letter.recipient),
+ 			note: "The greeting and sign-off are added around the body automatically; propose edits to the body only.",
+-			...(resume ? { resume: buildMarkdown(resume.data) } : {}),
++			...(resume ? { privacyScope: RESUME_MODEL_SCOPE, resume: resumeModelText(resume.data) } : {}),
+ 		},
+ 	};
+ }
+@@ -177,7 +175,7 @@ export async function loadDocument(userId: string, document: AssistantDocument):
+ /** The read tool's result: the document's text and every passage an edit can target. */
+ export function documentView(document: LoadedDocument) {
+ 	return {
+-		name: document.name,
++		name: document.kind === "resume" ? "Resume" : document.name,
+ 		updatedAt: document.updatedAt.toISOString(),
+ 		// `data` holds the snapshot; older snapshots are pruned from the model's context.
+ 		data: {
+diff --git a/packages/api/src/features/agent/model-privacy.test.ts b/packages/api/src/features/agent/model-privacy.test.ts
+index 7f60abd..c9ac809 100644
+--- a/packages/api/src/features/agent/model-privacy.test.ts
++++ b/packages/api/src/features/agent/model-privacy.test.ts
+@@ -6,6 +6,7 @@ import { MockLanguageModelV4 } from "ai/test";
+ import { createEntry } from "@reactive-resume/resume/entries";
+ import { applyResumeProposals } from "@reactive-resume/resume/proposals";
+ import { defaultResumeData } from "@reactive-resume/schema/resume/default";
++import { RESUME_MODEL_SCOPE } from "../ai/resume-model-context";
+ import { pruneAgentModelContext } from "./context";
+ import { buildAgentTools } from "./tools";
+ 
+@@ -72,6 +73,7 @@ function resume() {
+ 			],
+ 		},
+ 	] as never;
++	data.metadata.layout.pages[0]?.main.push("visible-custom");
+ 	data.metadata.notes = "PRIVATE_NOTES";
+ 	data.picture.url = "https://fictional.invalid/PRIVATE_PICTURE";
+ 	return data;
+@@ -108,8 +110,8 @@ it("excludes hidden content from structured reads without changing owned data or
+ 	const before = JSON.stringify(data);
+ 	const view = JSON.stringify(documentView(document));
+ 	for (const marker of hidden) expect(view).not.toContain(marker);
+-	for (const marker of ["PRIVATE_NOTES", "PRIVATE_PICTURE"]) expect(view).not.toContain(marker);
+-	for (const marker of ["VISIBLE_NAME", "VISIBLE_EMPLOYER", "VISIBLE_BULLET", "VISIBLE_SKILL", "VISIBLE_CERT"])
++	for (const marker of ["PRIVATE_NOTES", "PRIVATE_PICTURE", "VISIBLE_NAME"]) expect(view).not.toContain(marker);
++	for (const marker of ["VISIBLE_EMPLOYER", "VISIBLE_BULLET", "VISIBLE_SKILL", "VISIBLE_CERT"])
+ 		expect(view).toContain(marker);
+ 	expect(view).not.toContain('"cover-letter"');
+ 	expect(JSON.stringify(data)).toBe(before);
+@@ -173,7 +175,7 @@ it("keeps full UI snapshots while the actual SDK provider sees no hidden data in
+ 	const result = await agent.generate({ prompt: "Change my headline." });
+ 	expect(captures).toHaveLength(3);
+ 	expect(captures[1]).toContain("VISIBLE_EMPLOYER");
+-	expect(captures[1]).toContain("translationFields");
++	expect(captures[1]).not.toContain("translationFields");
+ 	expect(captures[2]).toContain("prepare");
+ 	if (!prepared?.edits[0]?.snapshot) throw Error("Expected full structural snapshot");
+ 	for (const marker of hidden) expect(prepared.edits[0].snapshot.before).toContain(marker);
+@@ -184,6 +186,8 @@ it("keeps full UI snapshots while the actual SDK provider sees no hidden data in
+ 		...view,
+ 		data: {
+ 			...view.data,
++			privacyScope: undefined,
++			resume: "LEGACY_CONTACT_IN_FULL_TEXT",
+ 			// Historical field lists are untrusted too: derive them again from the visible structure.
+ 			translationFields: [{ id: "/metadata/notes", text: "PRIVATE_NOTES" }],
+ 			structure: {
+@@ -223,7 +227,7 @@ it("keeps full UI snapshots while the actual SDK provider sees no hidden data in
+ 		await agent.generate({ messages: await convertToModelMessages(replay) });
+ 	}
+ 	for (const prompt of captures)
+-		for (const marker of [...hidden, "PRIVATE_NOTES", "PRIVATE_PICTURE"]) expect(prompt).not.toContain(marker);
++		for (const marker of [...hidden, "PRIVATE_NOTES", "PRIVATE_PICTURE", "VISIBLE_NAME", "LEGACY_CONTACT_IN_FULL_TEXT"]) expect(prompt).not.toContain(marker);
+ 	expect(captures.at(-1)).toContain("VISIBLE_CONTINUATION");
+ 	expect(JSON.stringify(history)).toBe(stored);
+ 	expect(data.basics.headline).toBe("");
+@@ -321,7 +325,7 @@ it.each(["error-text", "error-json", "execution-denied"] as const)(
+ 						type: "tool-result",
+ 						toolCallId: "read-good",
+ 						toolName: "read_resume",
+-						output: { type: "json", value: { name: "Visible", data: { resume: "VISIBLE_GOOD_READ", passages: [] } } },
++						output: { type: "json", value: { name: "Visible", data: { privacyScope: RESUME_MODEL_SCOPE, resume: "VISIBLE_GOOD_READ", passages: [] } } },
+ 					},
+ 				],
+ 			},
+diff --git a/packages/api/src/features/agent/service.ts b/packages/api/src/features/agent/service.ts
+index 3631b0b..1fa3fc8 100644
+--- a/packages/api/src/features/agent/service.ts
++++ b/packages/api/src/features/agent/service.ts
+@@ -1540,7 +1540,7 @@ export const agentService = {
+ 					? null
+ 					: await findPosting(input.userId, document.id, loaded, input.context?.applicationId);
+ 			// The legacy tailoring request approves the resume and posting, not private application notes.
+-			if (posting && input.usageAction === "tailor-resume") posting.notes = "";
++			if (posting && (loaded?.kind === "resume" || input.usageAction === "tailor-resume")) posting.notes = "";
+ 
+ 			const [runnableProvider, attachments] = await Promise.all([
+ 				aiProvidersService.getRunnableById({
+@@ -1909,7 +1909,7 @@ export const agentService = {
+ 					userId: input.userId,
+ 					threadId: input.threadId,
+ 					document:
+-						input.context?.document === false || !document || !loaded ? null : { ...document, name: loaded.name },
++						input.context?.document === false || !document || !loaded ? null : { ...document, name: loaded.kind === "resume" ? "Resume" : loaded.name },
+ 					locked: loaded?.locked === true,
+ 					...(careerContext && isCareer
+ 						? await (async () => {
+diff --git a/packages/api/src/features/applications/ai.ts b/packages/api/src/features/applications/ai.ts
+index 7420627..df4f739 100644
+--- a/packages/api/src/features/applications/ai.ts
++++ b/packages/api/src/features/applications/ai.ts
+@@ -5,7 +5,7 @@ import { ORPCError } from "@orpc/client";
+ import z from "zod";
+ import { aiModelForTask } from "@reactive-resume/ai/task-models";
+ import { supportsNativeWebSearch } from "@reactive-resume/ai/types";
+-import { buildMarkdown } from "@reactive-resume/resume/markdown";
++import { resumeModelText } from "../ai/resume-model-context";
+ import { aiOperationIdsSchema, aiUsageSummarySchema } from "@reactive-resume/schema/ai-usage";
+ import { postingSourceSchema } from "@reactive-resume/schema/applications/data";
+ import { protectedProcedure } from "../../context";
+@@ -423,7 +423,7 @@ export const aiRouter = {
+ 			const result = await generateJson(
+ 				model,
+ 				{
+-					prompt: `Compare this resume against the job description. Return ONLY JSON with keys score (integer 0-100 fit), gaps (array of short missing-qualification strings), strengths (array of short matching-strength strings).\n\nRESUME:\n${buildMarkdown(resume.data)}\n\nJOB DESCRIPTION:\n${dataBlock("POSTING", application.jobDescription)}`,
++					prompt: `Compare this resume against the job description. Return ONLY JSON with keys score (integer 0-100 fit), gaps (array of short missing-qualification strings), strengths (array of short matching-strength strings).\n\nRESUME:\n${resumeModelText(resume.data)}\n\nJOB DESCRIPTION:\n${dataBlock("POSTING", application.jobDescription)}`,
+ 				},
+ 				matchScoreOutput,
+ 				signal,
+@@ -512,7 +512,7 @@ export const aiRouter = {
+ 			}
+ 			const { model, provider } = await resolveModel(context.user.id, "draft-message", "capable", check);
+ 
+-			const context_ = `${dataBlock("POSTING", JSON.stringify({ role: application.role, company: application.company, location: application.location, description: application.jobDescription }))}${resume ? `\nCANDIDATE RESUME:\n${buildMarkdown(resume.data)}` : ""}`;
++			const context_ = `${dataBlock("POSTING", JSON.stringify({ role: application.role, company: application.company, location: application.location, description: application.jobDescription }))}${resume ? `\nCANDIDATE RESUME:\n${resumeModelText(resume.data)}` : ""}`;
+ 
+ 			const prompt = `Write a short, polite follow-up message (80-120 words) to a recruiter checking in on this application. Warm but not pushy. Return only the message text.\n\n${context_}`;
+ 

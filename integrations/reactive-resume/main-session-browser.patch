@@ -1,0 +1,241 @@
+--- a/apps/web/src/libs/auth/account-scope.ts
++++ b/apps/web/src/libs/auth/account-scope.ts
+@@ -6,6 +6,10 @@
+  * generation. Requests carry the id so the server can refuse a write dispatched after the cookie already changed.
+  */
+ let accountId: string | null = null;
++// 子路径版以本次简历登录为边界；同一主站账号重新登录也不会取回已撤销会话的草稿。
++export const isToolboxResume = import.meta.env.BASE_URL === "/resume/";
++let toolboxSession: string | null = null;
++export const getToolboxSession = () => toolboxSession;
+ let generation = 0;
+ let resetAccountState: (() => void) | undefined;
+ 
+@@ -21,19 +25,22 @@
+  * A session belonging to another account fences work queued for the previous one. Data cached for the old account is
+  * dropped before the new identity is certified, so a stale payload can never be relabelled as the new account's.
+  */
+-export function setAccountScope(id: string | null) {
+-	if (id === accountId) return;
++export function setAccountScope(id: string | null, sessionId?: string) {
++	const nextSession = isToolboxResume && id ? sessionId ?? null : null;
++	if (id === accountId && nextSession === toolboxSession) return;
+ 	if (accountId !== null) {
+ 		resetAccountState?.();
+ 		broadcastAccountChange();
+ 	}
+ 	accountId = id;
++	toolboxSession = nextSession;
+ 	generation += 1;
+ }
+ 
+ /** Sign-out and account deletion fence the old account even when the next session is also signed out. */
+ export function invalidateAccountScope() {
+ 	accountId = null;
++	toolboxSession = null;
+ 	generation += 1;
+ }
+ 
+@@ -47,7 +54,8 @@
+ let channel: BroadcastChannel | null | undefined;
+ 
+ function notify() {
+-	invalidateAccountScope();
++	// 工具箱只将跨标签通知作为复核信号，不让迟到的退出消息清掉别的登录。
++	if (!isToolboxResume) invalidateAccountScope();
+ 	for (const listener of listeners) listener();
+ }
+ 
+--- a/apps/web/src/libs/root-context.ts
++++ b/apps/web/src/libs/root-context.ts
+@@ -65,7 +65,7 @@
+ 	const current = queryClient.getQueryData<AuthSession | null>(sessionQueryKey);
+ 	const committed = load === rootLoadSequence && options.commit !== false;
+ 	if (committed) configureFontMirror(flags.fontMirrorUrl);
+-	if (committed) setAccountScope(session?.user.id ?? null);
++	if (committed) setAccountScope(session?.user.id ?? null, session?.session.id);
+ 	if (committed && !session) accountLocaleCheck = null;
+ 	if (
+ 		committed &&
+--- a/apps/web/src/libs/auth/session-recovery.ts
++++ b/apps/web/src/libs/auth/session-recovery.ts
+@@ -1,6 +1,6 @@
+ import { resumePath } from "@/libs/resume-base";
+ import { create } from "zustand";
+-import { getAccountGeneration, getAccountId } from "./account-scope";
++import { getAccountGeneration, getAccountId, getToolboxSession, isToolboxResume, setAccountScope } from "./account-scope";
+ import { authClient } from "./client";
+ 
+ export const useSessionRecovery = create<{ accountId: string | null }>(() => ({ accountId: null }));
+@@ -17,6 +17,16 @@
+ 		.getSession({ query: { disableCookieCache: true } })
+ 		.then(({ data, error }) => {
+ 			if (generation !== getAccountGeneration() || accountId !== getAccountId()) return;
++			if (isToolboxResume) {
++				// 仅权威的匿名或不同登录清除旧编辑器；503、断网与过期的异步结果不得删草稿。
++				const lost = !data && (!error || error.status === 401);
++				const changed = !error && data && (data.user.id !== accountId || data.session.id !== getToolboxSession());
++				if (lost || changed) {
++					setAccountScope(null);
++					window.location.replace(resumePath(changed ? "/dashboard" : "/auth/login"));
++				}
++				return;
++			}
+ 			if (!data && (!error || error.status === 401)) useSessionRecovery.setState({ accountId });
+ 		})
+ 		.catch(() => {})
+--- a/apps/web/src/libs/auth/clear-account-data.ts
++++ b/apps/web/src/libs/auth/clear-account-data.ts
+@@ -1,6 +1,6 @@
+ import type { QueryClient } from "@tanstack/react-query";
+-import { broadcastAccountChange, invalidateAccountScope, subscribeAccountChange } from "./account-scope";
+-import { useSessionRecovery } from "./session-recovery";
++import { broadcastAccountChange, getAccountId, getToolboxSession, invalidateAccountScope, isToolboxResume, subscribeAccountChange } from "./account-scope";
++import { reportSessionLoss, useSessionRecovery } from "./session-recovery";
+ import { useNewDocumentsStore } from "@/features/documents/new-documents";
+ import { clearStoredThumbnails } from "@/features/documents/thumbnail-store";
+ import { useLetterEditorStore } from "@/features/letters/store";
+@@ -10,14 +10,14 @@
+ 
+ /** Forgets the account that just signed out or was deleted: cached queries, and thumbnails saved on this device. */
+ export function clearAccountData(queryClient: QueryClient) {
++	clearAccountState(queryClient, true);
+ 	invalidateAccountScope();
+-	clearAccountState(queryClient);
+ 	broadcastAccountChange();
+ }
+ 
+ /** Drops everything cached for the account that is no longer current, before another identity is certified. */
+-export function clearAccountState(queryClient: QueryClient) {
+-	forgetAccountState(queryClient);
++export function clearAccountState(queryClient: QueryClient, explicitSignOut = false) {
++	forgetAccountState(queryClient, explicitSignOut);
+ 	void clearStoredThumbnails();
+ }
+ 
+@@ -30,6 +30,16 @@
+ export function syncAccountDataAcrossTabs(queryClient: QueryClient) {
+ 	if (syncing) return;
+ 	syncing = true;
++	if (isToolboxResume) {
++		const check = () => {
++			if (document.visibilityState === "visible") void reportSessionLoss(getAccountId() ?? undefined);
++		};
++		// 同源通知不能跨到主站域名；回到标签、历史恢复或业务 401 均需重新问服务器。
++		window.addEventListener("focus", check);
++		window.addEventListener("pageshow", check);
++		document.addEventListener("visibilitychange", check);
++		return subscribeAccountChange(check);
++	}
+ 	return subscribeAccountChange(() => {
+ 		forgetAccountState(queryClient);
+ 		void clearStoredThumbnails();
+@@ -37,16 +47,22 @@
+ 	});
+ }
+ 
+-function forgetAccountState(queryClient: QueryClient) {
++function forgetAccountState(queryClient: QueryClient, explicitSignOut = false) {
+ 	useSessionRecovery.setState({ accountId: null });
+ 	clearResumeDrafts();
+ 	useLetterEditorStore.getState().reset();
+ 	queryClient.clear();
+-	useNewDocumentsStore.setState({ ids: [] });
++	if (!isToolboxResume || explicitSignOut) useNewDocumentsStore.setState({ ids: [] });
+ 	for (const kind of ["localStorage", "sessionStorage"] as const) {
+ 		try {
+ 			const storage = window[kind];
+ 			for (const key of Object.keys(storage)) {
++				// 浏览器共享存储只能按登录范围清；sessionStorage 是本标签的私有副本。
++				if (isToolboxResume && kind === "localStorage") {
++					const scope = getToolboxSession();
++					if (scope && key.startsWith(`reactive-resume:unsaved:${encodeURIComponent(scope)}:`)) storage.removeItem(key);
++					if (!explicitSignOut || key.startsWith("reactive-resume:unsaved:")) continue;
++				}
+ 				if (
+ 					/^(?:letter-sender:|reactive-resume:unsaved:|career[-:]|applications-follow-up-dismissed$|new-documents$)/.test(
+ 						key,
+--- a/apps/web/src/features/resume/builder/draft.ts
++++ b/apps/web/src/features/resume/builder/draft.ts
+@@ -24,6 +24,7 @@
+ import { syncResumeDates } from "@reactive-resume/schema/resume/dates";
+ import { toast } from "@reactive-resume/ui/components/toast";
+ import { generateId } from "@reactive-resume/utils/string";
++import { getToolboxSession, isToolboxResume } from "@/libs/auth/account-scope";
+ import { orpc, streamClient } from "@/libs/orpc/client";
+ 
+ export type Resume = {
+@@ -165,7 +166,10 @@
+ const FIELD_COALESCE_MS = 1000;
+ // Bounded stacks. Entries are shared-structure references, so 200 steps stay cheap.
+ const MAX_HISTORY_ENTRIES = 200;
+-const UNSAVED_STORAGE_PREFIX = "reactive-resume:unsaved:";
++// 工具箱不复用另一场登录的恢复记录；原版保持已有跨标签和刷新恢复格式。
++const unsavedStoragePrefix = () => isToolboxResume
++	? `reactive-resume:unsaved:${encodeURIComponent(getToolboxSession() ?? "")}:`
++	: "reactive-resume:unsaved:";
+ const runtimes = new Map<string, Runtime>();
+ 
+ // Coalescing bookkeeping. Not reactive — only decides whether the next edit opens a new undo step.
+@@ -191,7 +195,7 @@
+ 
+ // Each visit owns its recovery entry: another tab's successful save must not clear our unsaved typing.
+ function recoveryKey(resume: Resume) {
+-	return `${UNSAVED_STORAGE_PREFIX}${resume.id}:${getRuntime(resume.id).sessionId}`;
++	return `${unsavedStoragePrefix()}${resume.id}:${getRuntime(resume.id).sessionId}`;
+ }
+ 
+ function storeUnsavedResume(resume: Resume) {
+@@ -279,7 +283,7 @@
+ 
+ function readUnsavedResume(id: string): UnsavedResume | undefined {
+ 	try {
+-		const prefix = `${UNSAVED_STORAGE_PREFIX}${id}`;
++		const prefix = `${unsavedStoragePrefix()}${id}`;
+ 		let newest: UnsavedResume | undefined;
+ 		for (const key of Object.keys(window.localStorage)) {
+ 			if (key !== prefix && !key.startsWith(`${prefix}:`)) continue;
+--- a/apps/web/src/features/documents/thumbnail-store.ts
++++ b/apps/web/src/features/documents/thumbnail-store.ts
+@@ -1,8 +1,13 @@
+ import type { ResumeThumbnailSize } from "@/features/resume/preview/resume-thumbnail.shared";
++
++import { getToolboxSession, isToolboxResume } from "@/libs/auth/account-scope";
+ 
+ // Rendered dashboard thumbnails, kept across sessions so an unchanged resume is never rendered twice.
+ // One entry per resume; the oldest writes go once there are more than MAX_ENTRIES.
+-const CACHE_NAME = "resume-thumbnails";
++// 缩略图含有简历内容。工具箱按登录划分缓存，并只删除旧登录自身的缓存。
++const cacheName = () => isToolboxResume
++	? `pingx-resume-thumbnails:${encodeURIComponent(getToolboxSession() ?? "")}`
++	: "resume-thumbnails";
+ const MAX_ENTRIES = 100;
+ 
+ /** `build` names the renderer that drew the image; a new one redraws every thumbnail. */
+@@ -14,7 +19,7 @@
+ /** The stored image, if it was drawn from this edit by this renderer at least this large. */
+ export async function readStoredThumbnail(resumeId: string, { updatedAt, size, build }: ThumbnailVersion) {
+ 	try {
+-		const response = await (await caches.open(CACHE_NAME)).match(keyFor(resumeId));
++		const response = await (await caches.open(cacheName())).match(keyFor(resumeId));
+ 		if (!response) return undefined;
+ 		const headers = response.headers;
+ 		if (headers.get("x-build") !== build) return undefined;
+@@ -29,7 +34,7 @@
+ 
+ export async function storeThumbnail(resumeId: string, { updatedAt, size, build }: ThumbnailVersion, image: Blob) {
+ 	try {
+-		const cache = await caches.open(CACHE_NAME);
++		const cache = await caches.open(cacheName());
+ 		const headers = {
+ 			"content-type": image.type,
+ 			"x-build": build,
+@@ -49,7 +54,7 @@
+ /** Removes every saved thumbnail; called when an account signs out or is deleted. */
+ export async function clearStoredThumbnails() {
+ 	try {
+-		await caches.delete(CACHE_NAME);
++		await caches.delete(cacheName());
+ 	} catch {
+ 		// Nothing was stored.
+ 	}

@@ -1,0 +1,108 @@
+--- a/apps/web/src/features/settings/integrations/hooks/use-has-usable-ai-provider.ts
++++ b/apps/web/src/features/settings/integrations/hooks/use-has-usable-ai-provider.ts
+@@ -5,20 +5,20 @@
+  * Single source of truth for "is an AI provider ready to use" (enabled AND its connection test succeeded).
+  * Replaces the predicate that was duplicated across the import dialog, agent setup, and AI settings.
+  */
+-export function useHasUsableAiProvider() {
+-	const query = useQuery(orpc.aiProviders.list.queryOptions());
++export function useHasUsableAiProvider(enabled = true) {
++	const query = useQuery({ ...orpc.aiProviders.list.queryOptions(), enabled });
+ 	// An unsuccessful lookup cannot establish which connection is safe to use, even with stale cached data.
+-	const usableProviders = query.isSuccess
++	const usableProviders = enabled && query.isSuccess
+ 		? query.data.filter((provider) => provider.enabled && provider.testStatus === "success")
+ 		: [];
+ 
+ 	return {
+-		providers: query.isSuccess ? query.data : [],
+-		error: query.error,
++		providers: enabled && query.isSuccess ? query.data : [],
++		error: enabled ? query.error : null,
+ 		hasUsableProvider: usableProviders.length > 0,
+-		isLoading: query.isPending,
+-		isUnavailable: query.isPending || query.isError,
+-		retry: () => void query.refetch(),
++		isLoading: enabled && query.isPending,
++		isUnavailable: enabled && (query.isPending || query.isError),
++		retry: () => { if (enabled) void query.refetch(); },
+ 		usableProviders,
+ 	};
+ }
+--- a/apps/web/src/features/documents/import/use-resume-import.ts
++++ b/apps/web/src/features/documents/import/use-resume-import.ts
+@@ -19,7 +19,7 @@
+ 	summarizeImport,
+ } from "@/features/resume/import/read-file";
+ import { useHasUsableAiProvider } from "@/features/settings/integrations/hooks/use-has-usable-ai-provider";
+-import { getAccountGeneration, getAccountId } from "@/libs/auth/account-scope";
++import { getAccountGeneration, getAccountId, isToolboxResume } from "@/libs/auth/account-scope";
+ import { getOrpcErrorMessage } from "@/libs/error-message";
+ import { client, orpc } from "@/libs/orpc/client";
+ 
+@@ -78,7 +78,8 @@
+ 	const { i18n } = useLingui();
+ 	const queryClient = useQueryClient();
+ 	const markNew = useNewDocumentsStore((state) => state.markNew);
+-	const providerState = useHasUsableAiProvider();
++	// 平台钱包只用于编辑器写作审阅，导入不查个人连接，也不把文件交给模型。
++	const providerState = useHasUsableAiProvider(!isToolboxResume);
+ 	const { hasUsableProvider } = providerState;
+ 	const [step, setStep] = useState<ImportStep>(() =>
+ 		initialFile ? { name: "ready", file: initialFile } : { name: "idle" },
+@@ -122,7 +123,7 @@
+ 		try {
+ 			const kind = requireImportKind(await detectImportKind(file), file);
+ 			if (!current()) return;
+-			let chosen = kind === "docx" ? "local" : mode;
++			let chosen = isToolboxResume || kind === "docx" ? "local" : mode;
+ 			if (kind === "pdf" && !chosen) {
+ 				// With no connection there is nothing to choose for a PDF: it is read on this device.
+ 				if (!providerState.isUnavailable && !hasUsableProvider) chosen = "local";
+--- a/apps/web/src/features/documents/import/import-page.tsx
++++ b/apps/web/src/features/documents/import/import-page.tsx
+@@ -35,6 +35,7 @@
+ import { getSectionName } from "@/features/resume/editor/check/issues";
+ import { summarizeImport } from "@/features/resume/import/read-file";
+ import { AiProviderLoadState } from "@/features/settings/integrations/ai-provider-load-state";
++import { isToolboxResume } from "@/libs/auth/account-scope";
+ import { ENTER_CLASS, POP_CLASS } from "@/libs/motion";
+ 
+ /** A text action at the end of a row (`.ttb`). */
+@@ -65,7 +66,7 @@
+ 		openLetter: (coverLetterId) => void navigate({ to: "/builder/letter/$coverLetterId", params: { coverLetterId } }),
+ 	});
+ 	const { startBlank, creating } = useStartDocument(applicationId, locale);
+-	const noAi = !providerState.isUnavailable && !providerState.hasUsableProvider;
++	const noAi = !isToolboxResume && !providerState.isUnavailable && !providerState.hasUsableProvider;
+ 	const dragging = useFileDrop((file) => void importFile(file));
+ 
+ 	const chooseFile = () => inputRef.current?.click();
+@@ -111,8 +112,12 @@
+ 						<Trans>Word, text PDFs, JSON and LinkedIn files import on this device without it.</Trans>
+ 					</SetUpAiLine>
+ 				)}
+-				<AiProviderLoadState state={providerState} />
+-				<SetUpAiDialog open={settingUpAi} onOpenChange={setSettingUpAi} />
++				{!isToolboxResume && (
++					<>
++						<AiProviderLoadState state={providerState} />
++						<SetUpAiDialog open={settingUpAi} onOpenChange={setSettingUpAi} />
++					</>
++				)}
+ 				<input
+ 					ref={inputRef}
+ 					type="file"
+@@ -783,8 +788,10 @@
+ 		{
+ 			name: "PDF",
+ 			extension: ".pdf",
+-			ai: <Trans>AI optional</Trans>,
+-			note: (
++			ai: isToolboxResume ? undefined : <Trans>AI optional</Trans>,
++			note: isToolboxResume ? (
++				<Trans>Reads text on this device. Scanned PDFs are not supported.</Trans>
++			) : (
+ 				<Trans>
+ 					On this device, or with AI for columns and tables. A scanned PDF has no text to read on this device.
+ 				</Trans>

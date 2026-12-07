@@ -1,0 +1,271 @@
+--- a/apps/web/src/features/documents/import/import-page.tsx
++++ b/apps/web/src/features/documents/import/import-page.tsx
+@@ -95,6 +95,7 @@
+ 					actions={<PhoneHeaderActions />}
+ 					subtitle={
+ 						step.name === "review" ? (
++							step.copies ? "核对识别结果后，可保存独立原稿和可编辑的润色副本。" :
+ 							<Trans>Check what was read. Nothing is created until you choose Create resume.</Trans>
+ 						) : (
+ 							<Trans>Nothing is created until you have checked what was read.</Trans>
+@@ -174,7 +175,9 @@
+ 								void navigate({
+ 									to: "/builder/$resumeId",
+ 									params: { resumeId },
+-									search: { imported: step.file.name },
++									search: step.name === "imported" && step.workingCopy
++										? { mode: "check", checkTab: "writing" }
++										: { imported: step.file.name },
+ 								})
+ 							}
+ 						/>
+@@ -584,7 +587,7 @@
+ 
+ 			<Footer language={language}>
+ 				<Button size="lg" onClick={() => onCreate(keepLeftovers && review.notImported.length > 0)}>
+-					<Trans>Create resume</Trans>
++					{step.copies ? "保存原稿和润色副本" : <Trans>Create resume</Trans>}
+ 				</Button>
+ 				<Button size="lg" variant="ghost" onClick={onCancel}>
+ 					<Trans>Cancel</Trans>
+@@ -688,7 +691,8 @@
+ 						<Button size="lg" variant="ghost" onClick={onStartBlank} disabled={creating}>
+ 							<Trans>Start blank</Trans>
+ 						</Button>
+-						<Button size="lg" onClick={onChooseFile}>
++						{step.retrySave && <Button size="lg" onClick={step.retrySave}>重试保存</Button>}
++						<Button size="lg" variant={step.retrySave ? "secondary" : "primary"} onClick={onChooseFile}>
+ 							<Trans>Choose another file</Trans>
+ 						</Button>
+ 					</div>
+@@ -704,6 +708,7 @@
+ 								Found <Plural value={step.sections} one="# section" other="# sections" /> and{" "}
+ 								<Plural value={step.entries} one="# entry" other="# entries" />.
+ 							</Trans>{" "}
++							{step.workingCopy && "原稿已单独保存并锁定，接下来编辑的是润色副本。 "}
+ 							{step.flagged > 0 && (
+ 								<Plural
+ 									value={step.flagged}
+@@ -718,7 +723,7 @@
+ 							<Trans>Stay here</Trans>
+ 						</Button>
+ 						<Button size="lg" onClick={() => onOpen(step.resumeId)}>
+-							<Trans>Open in editor</Trans>
++							{step.workingCopy ? "润色副本" : <Trans>Open in editor</Trans>}
+ 						</Button>
+ 					</div>
+ 				</>
+--- a/apps/web/src/features/documents/import/use-resume-import.ts
++++ b/apps/web/src/features/documents/import/use-resume-import.ts
+@@ -8,6 +8,7 @@
+ import { useEffect, useRef, useState } from "react";
+ import { reviewImport, withLeftoverSection, withLinkTargets } from "@reactive-resume/import/review";
+ import { toast } from "@reactive-resume/ui/components/toast";
++import { generateId } from "@reactive-resume/utils/string";
+ import { localeSchema } from "@reactive-resume/utils/locale";
+ import { useNewDocumentsStore } from "../new-documents";
+ import {
+@@ -22,6 +23,8 @@
+ import { getOrpcErrorMessage } from "@/libs/error-message";
+ import { client, orpc } from "@/libs/orpc/client";
+ 
++type ReviewCopies = { original: string; working: string };
++
+ export type ImportStep =
+ 	| { name: "idle" }
+ 	/** A file that arrived with the page (dropped on Documents): nothing is read until it's confirmed. */
+@@ -30,6 +33,7 @@
+ 	| { name: "importing"; file: File; stage: number; notes: string[] }
+ 	| {
+ 			name: "review";
++			copies?: ReviewCopies;
+ 			file: File;
+ 			kind: "pdf" | "docx";
+ 			/** Where the file was read: in this browser, or by the account's AI connection. */
+@@ -41,8 +45,8 @@
+ 			/** How much of the file's own text the import was compared with. */
+ 			comparison: "full" | "partial" | "none";
+ 	  }
+-	| { name: "imported"; file: File; resumeId: string; sections: number; entries: number; flagged: number }
+-	| { name: "failed"; file: File; message: string };
++	| { name: "imported"; file: File; resumeId: string; workingCopy?: boolean; sections: number; entries: number; flagged: number }
++	| { name: "failed"; file: File; message: string; retrySave?: () => void };
+ 
+ export type ImportReviewStep = Extract<ImportStep, { name: "review" }>;
+ 
+@@ -80,6 +84,7 @@
+ 		initialFile ? { name: "ready", file: initialFile } : { name: "idle" },
+ 	);
+ 	const run = useRef(0);
++	const savingOriginal = useRef<string | null>(null);
+ 	const account = useRef({ id: getAccountId(), generation: getAccountGeneration() });
+ 	const controller = useRef<AbortController | null>(null);
+ 	useEffect(
+@@ -170,6 +175,8 @@
+ 				const data = source ? withLinkTargets(resume, source.links) : resume;
+ 				setStep({
+ 					name: "review",
++					// 两个 ID 属于这次已校对的导入；重试只续存当前结果，不再次解析或调用模型。
++					...(import.meta.env.BASE_URL === "/resume/" ? { copies: { original: generateId(), working: generateId() } } : {}),
+ 					file,
+ 					kind,
+ 					readWith: aiAvailable ? "ai" : "device",
+@@ -208,8 +215,11 @@
+ 		owner: { accountId: string; generation: number },
+ 		aiOperationIds: string[],
+ 		preserveLocale = false,
+-		attempt = ++run.current,
++		previousAttempt?: number,
++		copies?: ReviewCopies,
+ 	) => {
++		if (copies && savingOriginal.current === copies.original) return;
++		const attempt = previousAttempt ?? ++run.current;
+ 		const signal = controller.current?.signal;
+ 		const current = () =>
+ 			run.current === attempt &&
+@@ -224,6 +234,8 @@
+ 			metadata: { ...resume.metadata, page: { ...resume.metadata.page, locale: selectedLocale } },
+ 		};
+ 		const summary = summarizeImport(data);
++		if (copies) savingOriginal.current = copies.original;
++		let originalSaved = false;
+ 		setStep({
+ 			name: "importing",
+ 			file,
+@@ -231,16 +243,35 @@
+ 			notes: [t`file read`, plural(summary.sections, { one: "# section", other: "# sections" })],
+ 		});
+ 		try {
+-			const resumeId = await client.resume.import({ data, aiOperationIds }, options);
++			let resumeId = await client.resume.import({ data, aiOperationIds, ...(copies ? { toolboxOriginalId: copies.original } : {}) }, options);
++			if (copies) {
++				// 原稿先落盘；副本失败仍可在文档库找到原稿，不将原稿交给工作编辑器。
++				if (resumeId !== copies.original) throw new Error("导入服务版本不匹配，请刷新后检查文档库。");
++				originalSaved = true;
++				if (!current()) return;
++				const title = data.basics.name.trim() || data.basics.headline.trim() || "简历";
++				resumeId = await client.documents.copyForJob({
++					resumeId, newId: copies.working, name: title.slice(0, 90) + " — 润色稿",
++				}, options);
++				if (resumeId !== copies.working) throw new Error("润色副本未确认保存。");
++			}
+ 			if (!current()) return;
+ 			if (applicationId)
+ 				await client.documents.linkApplication({ type: "resume", id: resumeId, applicationId }, options);
+ 			if (!current()) return;
+ 			markNew(resumeId);
+ 			void refreshDocuments();
+-			setStep({ name: "imported", file, resumeId, ...summary });
++			setStep({ name: "imported", file, resumeId, ...(copies ? { workingCopy: true } : {}), ...summary });
+ 		} catch (error) {
+-			if (current()) fail(file, error);
++			if (!current()) return;
++			if (!copies) return fail(file, error);
++			const reason = getOrpcErrorMessage(error, { allowServerMessage: true, fallback: "请重试保存。" });
++			setStep({ name: "failed", file,
++				message: (originalSaved ? "原稿已保存，润色稿尚未就绪。" : "尚未确认导入结果。") + " " + reason,
++				retrySave: () => void create(file, data, owner, aiOperationIds, true, undefined, copies),
++			});
++		} finally {
++			if (copies && savingOriginal.current === copies.original) savingOriginal.current = null;
+ 		}
+ 	};
+ 
+@@ -251,6 +282,9 @@
+ 			keepLeftovers ? withLeftoverSection(review.data, review.review.notImported, t`More from your file`) : review.data,
+ 			review.owner,
+ 			review.aiOperationIds,
++			false,
++			undefined,
++			review.copies,
+ 		);
+ 
+ 	const cancel = () => {
+--- a/packages/api/src/dto/resume.ts
++++ b/packages/api/src/dto/resume.ts
+@@ -139,7 +139,12 @@
+ 	},
+ 
+ 	import: {
+-		input: z.object({ data: writableResumeDataSchema, aiOperationIds: aiOperationIdsSchema.optional() }),
++		input: z.object({
++			data: writableResumeDataSchema,
++			aiOperationIds: aiOperationIdsSchema.optional(),
++			/** 工具箱确认导入时的原稿 ID；同一提交在响应丢失后仍返回原稿。 */
++			toolboxOriginalId: z.uuid().optional(),
++		}),
+ 		output: z.string().describe("The ID of the imported resume."),
+ 	},
+ 
+--- a/packages/api/src/features/resume/crud.ts
++++ b/packages/api/src/features/resume/crud.ts
+@@ -1,3 +1,6 @@
++import { db } from "@reactive-resume/db/client";
++import { env } from "@reactive-resume/env/server";
++import { isRetriedCreate, recordCreateRequest } from "../documents/ownership";
+ import { generateRandomName } from "@reactive-resume/utils/slug";
+ import { generateId } from "@reactive-resume/utils/string";
+ import { protectedProcedure } from "../../context";
+@@ -119,21 +122,33 @@
+ 			RESUME_SLUG_ALREADY_EXISTS: slugErrors.RESUME_SLUG_ALREADY_EXISTS,
+ 		})
+ 		.handler(async ({ context, input }) => {
+-			const id = generateId();
++			const originalId = env.PINGX_RESUME_BASE_PATH === "/resume" ? input.toolboxOriginalId : undefined;
++			const id = originalId ?? generateId();
++			const receipt = originalId ? {
++				table: "resume" as const, id, userId: context.user.id,
++				request: { operation: "toolbox.reviewed-original", data: input.data, aiOperationIds: input.aiOperationIds },
++			} : undefined;
++			// 回执和原稿在同一事务内写入；不同账号、不同内容或被删除的原稿不能重用这个 ID。
++			if (receipt && await isRetriedCreate(db, receipt)) return id;
+ 
+ 			// Named from the file's content (the person, else the headline) so nothing needs filling in first; a name
+ 			// already in the library gets the headline, then a number, so two imports of one person stay apart.
+ 			const { name: person, headline } = input.data.basics;
+ 			const name = person.trim() || headline.trim() || generateRandomName();
+-			await resumeService.create({
+-				id,
+-				name: await findFreeResumeName(context.user.id, name.slice(0, 100), person.trim() ? headline : undefined),
+-				tags: [],
+-				data: input.data,
+-				userId: context.user.id,
+-				origin: "import",
+-				...(input.aiOperationIds !== undefined ? { aiOperationIds: input.aiOperationIds } : {}),
+-			});
++			try {
++				await resumeService.create({
++					id,
++					name: await findFreeResumeName(context.user.id, receipt ? name.slice(0, 90) + " — 原稿" : name.slice(0, 100), person.trim() ? headline : undefined),
++					tags: [],
++					data: input.data,
++					userId: context.user.id,
++					origin: "import",
++					...(input.aiOperationIds !== undefined ? { aiOperationIds: input.aiOperationIds } : {}),
++					...(receipt ? { isLocked: true, inTransaction: (tx) => recordCreateRequest(tx, receipt) } : {}),
++				});
++			} catch (error) {
++				if (!receipt || !(await isRetriedCreate(db, receipt))) throw error;
++			}
+ 
+ 			return id;
+ 		}),
+--- a/packages/api/src/features/resume/service.ts
++++ b/packages/api/src/features/resume/service.ts
+@@ -741,6 +741,8 @@
+ 		locale?: Locale;
+ 		data?: ResumeData;
+ 		aiOperationIds?: string[];
++		/** 工具箱保留的导入原稿默认锁定；所有者仍可在编辑器显式解锁。 */
++		isLocked?: boolean;
+ 		/** The first version in History: "created", or "import" for an imported document. */
+ 		origin?: "created" | "import";
+ 		/** The name follows the headline until someone renames the resume. */
+@@ -771,6 +773,7 @@
+ 					id,
+ 					name: input.name,
+ 					autoName: input.autoName ?? false,
++					...(input.isLocked ? { isLocked: true } : {}),
+ 					slug,
+ 					autoSlug: input.slug === undefined,
+ 					tags: input.tags,

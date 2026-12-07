@@ -1,0 +1,48 @@
+--- a/packages/ui/src/components/brand-icon.tsx
++++ b/packages/ui/src/components/brand-icon.tsx
+@@ -2,19 +2,22 @@
+ 
+ type Props = React.ComponentProps<"img"> & {
+ 	variant?: "logo" | "icon";
++	assetBase?: string;
+ };
+ 
+-export function BrandIcon({ variant = "logo", className, ...props }: Props) {
++export function BrandIcon({ variant = "logo", assetBase = "/", className, ...props }: Props) {
++	// 子路径页面沿用原图，默认仍从根路径取静态资源。
++	const path = assetBase.replace(/\/$/, "") + "/" + variant;
+ 	return (
+ 		<>
+ 			<img
+-				src={`/${variant}/dark.svg`}
++				src={`${path}/dark.svg`}
+ 				alt="Reactive Resume"
+ 				className={cn("hidden size-12 dark:block", className)}
+ 				{...props}
+ 			/>
+ 			<img
+-				src={`/${variant}/light.svg`}
++				src={`${path}/light.svg`}
+ 				alt="Reactive Resume"
+ 				className={cn("block size-12 dark:hidden", className)}
+ 				{...props}
+--- a/apps/web/src/routes/dashboard/-components/app-shell.tsx
++++ b/apps/web/src/routes/dashboard/-components/app-shell.tsx
+@@ -277,7 +277,7 @@
+ 			className="sticky top-0 flex h-svh flex-col gap-1 border-e border-line bg-bg px-3 pt-4 pb-3 [view-transition-name:app-nav]"
+ 		>
+ 			<Link to="/" className="mb-2 flex h-9 items-center gap-2.5 px-2 text-[15px] leading-5 font-semibold">
+-				<BrandIcon variant="icon" alt="" className="size-6 shrink-0" />
++				<BrandIcon variant="icon" assetBase={import.meta.env.BASE_URL} alt="" className="size-6 shrink-0" />
+ 				Reactive Resume
+ 			</Link>
+ 
+@@ -405,7 +405,7 @@
+ 			className="sticky top-0 flex h-svh flex-col items-center gap-1 border-e border-line bg-bg pt-4 pb-3 [view-transition-name:app-nav]"
+ 		>
+ 			<Link to="/" aria-label="Reactive Resume" className="mb-2 grid size-9 place-items-center rounded-md">
+-				<BrandIcon variant="icon" alt="" className="size-6" />
++				<BrandIcon variant="icon" assetBase={import.meta.env.BASE_URL} alt="" className="size-6" />
+ 			</Link>
+ 			<RailTip label={t`Search or jump to…`} icon="magnifying-glass">
+ 				<button
