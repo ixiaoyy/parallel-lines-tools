@@ -157,6 +157,23 @@ def run_check(dist, base_url):
     require(any(item.get("url") == "/image-generic/compress" for item in search_index["tools"]), "Tool index is missing the image compression route")
     checks.append("public-search-index-cors-revalidate")
 
+    # 以同批构建文件校验规范地址，避免 SPA 首页的 200 被误判为落地页。
+    for route in ("/time/time-zone-converter", "/office/resume-optimizer"):
+        asset = dist / (route.lstrip("/") + ".html")
+        status, headers, body = client.request(route)
+        if not asset.exists() and route.startswith("/office/"):
+            require(status == 404, "Disabled resume landing unexpectedly served")
+            continue
+        require(status == 200 and media_type(headers) == "text/html", f"Public landing HTTP contract failed: {route}")
+        require(body == asset.read_bytes(), f"Public landing served wrong HTML: {route}")
+        require(f'rel="canonical" href="https://tools.pingxingxian.space{route}"'.encode() in body, f"Wrong canonical: {route}")
+        status, headers, _ = client.request(route + ".html")
+        require(status == 308 and headers.get("Location") == route, f"Public landing alias does not redirect: {route}")
+    status, headers, body = client.request("/sitemap.xml")
+    require(status == 200 and media_type(headers) in {"application/xml", "text/xml"}, "Public sitemap XML failed")
+    require(body == (dist / "sitemap.xml").read_bytes(), "Sitemap differs from built dist")
+    checks.append("public-search-landings-and-sitemap")
+
     assets = [(entry_path(parser.scripts[0]), "application/javascript"), (entry_path(parser.styles[0]), "text/css")]
     mjs = sorted((dist / "assets").glob("*.mjs"))
     if mjs:

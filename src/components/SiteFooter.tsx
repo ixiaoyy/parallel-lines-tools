@@ -1,12 +1,14 @@
 import { Box, Link, Stack, Typography, useTheme } from '@mui/material';
 import { Link as RouterLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { RESUME_OVERVIEW_PATH, TIME_ZONE_PATH } from '@tools/publicSearchPages';
 
 /** 与主站保持一致的四个产品入口，跨站链接均在当前标签打开。 */
 export default function SiteFooter() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const theme = useTheme();
   const isHome = useLocation().pathname === '/';
+  const chinese = (i18n.resolvedLanguage ?? 'zh').startsWith('zh');
   return (
     <Box
       component="footer"
@@ -80,6 +82,23 @@ export default function SiteFooter() {
           {t('footer.chat')}
         </Link>
       </Stack>
+      {isHome && (
+        <Stack
+          direction="row"
+          justifyContent="center"
+          spacing={2}
+          sx={{ fontSize: 14 }}
+        >
+          <Link href={TIME_ZONE_PATH}>
+            {chinese ? '时区换算' : 'Time Zone Converter'}
+          </Link>
+          {import.meta.env.VITE_RESUME_ENTRY_ENABLED === 'true' && (
+            <Link href={RESUME_OVERVIEW_PATH}>
+              {t('externalApps.resume.title')}
+            </Link>
+          )}
+        </Stack>
+      )}
     </Box>
   );
 }
