@@ -131,7 +131,7 @@ export function renderPublicSearchPages(shell: string, resumeEnabled: boolean) {
       /<div id="root"><\/div>/,
       `<div id="root">${homeLinks(resumeEnabled)}</div>`
     ),
-    [`${TIME_ZONE_PATH.slice(1)}.html`]: replaceRequired(
+    [`${TIME_ZONE_PATH.slice(1)}index.html`]: replaceRequired(
       zoneHead,
       /<div id="root"><\/div>/,
       `<div id="root"><main class="search-entry">
@@ -153,7 +153,7 @@ export function renderPublicSearchPages(shell: string, resumeEnabled: boolean) {
     ].join('\n')
   };
   if (resumeEnabled)
-    pages[`${RESUME_OVERVIEW_PATH.slice(1)}.html`] = resumeLanding();
+    pages[`${RESUME_OVERVIEW_PATH.slice(1)}index.html`] = resumeLanding();
   return pages;
 }
 

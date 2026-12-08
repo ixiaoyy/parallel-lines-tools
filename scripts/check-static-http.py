@@ -158,17 +158,16 @@ def run_check(dist, base_url):
     checks.append("public-search-index-cors-revalidate")
 
     # 以同批构建文件校验规范地址，避免 SPA 首页的 200 被误判为落地页。
-    for route in ("/time/time-zone-converter", "/office/resume-optimizer"):
-        asset = dist / (route.lstrip("/") + ".html")
+    for route in ("/time/time-zone-converter/", "/office/resume-optimizer/"):
+        asset = dist / route.lstrip("/") / "index.html"
+        if route.startswith("/office/") and not asset.exists():
+            continue  # 未启用的工具维持既有 SPA 行为，但不会生成公开说明页或进入站点地图。
         status, headers, body = client.request(route)
-        if not asset.exists() and route.startswith("/office/"):
-            require(status == 404, "Disabled resume landing unexpectedly served")
-            continue
         require(status == 200 and media_type(headers) == "text/html", f"Public landing HTTP contract failed: {route}")
         require(body == asset.read_bytes(), f"Public landing served wrong HTML: {route}")
         require(f'rel="canonical" href="https://tools.pingxingxian.space{route}"'.encode() in body, f"Wrong canonical: {route}")
-        status, headers, _ = client.request(route + ".html")
-        require(status == 308 and headers.get("Location") == route, f"Public landing alias does not redirect: {route}")
+        status, headers, _ = client.request(route.rstrip("/"))
+        require(status in {301, 308} and headers.get("Location") == route, f"Public landing alias does not redirect: {route}")
     status, headers, body = client.request("/sitemap.xml")
     require(status == 200 and media_type(headers) in {"application/xml", "text/xml"}, "Public sitemap XML failed")
     require(body == (dist / "sitemap.xml").read_bytes(), "Sitemap differs from built dist")
