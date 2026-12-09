@@ -31,6 +31,25 @@ const pageStyle = `<style>
   .search-entry section{margin:1.6rem 0}
 </style>`;
 
+// 首页静态内容在应用启动前沿用首页的纸色和正文宽度；其他公开说明页保持原样。
+const homeStyle = `<style>
+  .search-entry-home{--entry-paper:#fbf8f3;--entry-ink:#23262b;--entry-rule:#d69b86;--entry-edge:#c9c2b8;
+    box-sizing:border-box;min-height:100svh;background:var(--entry-paper);color:var(--entry-ink);
+    font:16px/1.6 system-ui,sans-serif;padding:0 clamp(1rem,4vw,2.5rem) 2rem}
+  body:has(> #root > .search-entry-home){margin:0}
+  .search-entry-home header,.search-entry-home section{max-width:1120px;margin:0 auto}
+  .search-entry-home header{min-height:64px;display:flex;align-items:center;border-bottom:1px solid var(--entry-rule)}
+  .search-entry-home h1{margin:0;font-size:1.15rem;font-weight:750}
+  .search-entry-home p{margin:1.25rem 0 .75rem}
+  .search-entry-home ul{display:flex;flex-wrap:wrap;gap:.5rem;margin:0;padding:0;list-style:none}
+  .search-entry-home a{display:inline-flex;align-items:center;min-height:44px;padding:0 .85rem;
+    border:1px solid var(--entry-edge);border-radius:1rem;color:inherit;font-weight:650;text-decoration:none}
+  .search-entry-home a:hover{text-decoration:underline}
+  .search-entry-home a:focus-visible{outline:2px solid var(--entry-ink);outline-offset:2px}
+  @media (prefers-color-scheme:dark){.search-entry-home{--entry-paper:#1c1f20;--entry-ink:#f3ece1;
+    --entry-rule:#8a5d4e;--entry-edge:#727473}}
+</style>`;
+
 const escapeText = (value: string) =>
   value.replace(
     /[&<>"']/g,
@@ -58,14 +77,16 @@ function heading(title: string, description: string) {
 }
 
 function homeLinks(resumeEnabled: boolean) {
-  return `<main class="search-entry">
-    <h1>${brand}</h1>
-    <p>查时差、处理文档和完成日常办公任务。</p>
-    <ul><li><a href="${TIME_ZONE_PATH}">时区换算</a></li>${
-      resumeEnabled
-        ? `<li><a href="${RESUME_OVERVIEW_PATH}">简历优化</a></li>`
-        : ''
-    }</ul>
+  return `<main class="search-entry-home">
+    <header><h1>${brand}</h1></header>
+    <section aria-label="常用工具">
+      <p>查时差、处理文档和完成日常办公任务。</p>
+      <ul><li><a href="${TIME_ZONE_PATH}">时区换算</a></li>${
+        resumeEnabled
+          ? `<li><a href="${RESUME_OVERVIEW_PATH}">简历优化</a></li>`
+          : ''
+      }</ul>
+    </section>
   </main>`;
 }
 
@@ -127,7 +148,7 @@ export function renderPublicSearchPages(shell: string, resumeEnabled: boolean) {
   );
   const pages: Record<string, string> = {
     'index.html': replaceRequired(
-      base,
+      replaceRequired(shell, /<\/head>/, `${homeStyle}</head>`),
       /<div id="root"><\/div>/,
       `<div id="root">${homeLinks(resumeEnabled)}</div>`
     ),
