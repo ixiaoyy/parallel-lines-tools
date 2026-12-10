@@ -38,8 +38,20 @@ try{
   const canvas=page.getByLabel('数字人预览画布',{exact:true});
   const pixels=()=>canvas.evaluate(node=>new Promise(resolve=>requestAnimationFrame(()=>resolve(node.toDataURL()))));
   const button=name=>page.getByRole('button',{name,exact:true});
+  const desktopMenu=page.getByText('舞台工具',{exact:true});
+  const desktopPanelOpen=page.locator('.av-stage-tools[open]');
+  const desktopSession=page.getByRole('group',{name:'使用中的舞台工具'});
   async function download(name,filename){
-    const [file]=await Promise.all([page.waitForEvent('download',{timeout:16000}),button(name).click()]);
+    const [file]=await Promise.all([page.waitForEvent('download',{timeout:16000}),(async()=>{
+      await button(name).click();
+      if(name.startsWith('录制 ')){
+        await expect(desktopPanelOpen).toHaveCount(0);
+        await expect(desktopMenu).toBeFocused();
+        await expect(desktopSession.getByText('录制中',{exact:true})).toBeVisible();
+        await expect(desktopSession.getByRole('button',{name:'取消录制',exact:true})).toBeVisible();
+        if(filename==='avatar.webm')await page.screenshot({path:path.join(out,'stage-desktop-recording.png')});
+      }
+    })()]);
     if(filename)await file.saveAs(path.join(out,filename));
     return fs.readFile(await file.path());
   }
@@ -48,11 +60,15 @@ try{
   await page.screenshot({path:path.join(out,'stage-desktop.png')});
   const original=await download('记录效果 · PNG','portrait-input.png');
   const stage=page.getByTestId('avatar-stage');
-  await page.getByText('舞台工具',{exact:true}).press('Enter');
+  await desktopMenu.press('Enter');
   const desktopStage=await stage.boundingBox(),desktopPanel=await page.locator('.av-stage-tools[open]>div').boundingBox();
   assert.ok(desktopPanel&&desktopPanel.y>=desktopStage.y&&desktopPanel.x+desktopPanel.width<=desktopStage.x+desktopStage.width+1
     &&desktopPanel.y+desktopPanel.height<=desktopStage.y+desktopStage.height+1,'Desktop tools must stay inside the stage');
   const background=page.getByLabel('舞台背景',{exact:true});
+  await background.press('Escape');
+  await expect(desktopPanelOpen).toHaveCount(0);
+  await expect(desktopMenu).toBeFocused();
+  await desktopMenu.press('Enter');
   await background.selectOption('green');
   await expect(stage).toHaveCSS('background-color','rgb(0, 255, 0)');
   await page.getByLabel('显示形变网格',{exact:true}).check();
@@ -116,19 +132,36 @@ try{
   const video=await inspectVideo(await download('录制 WebM','avatar.webm'));
   assert.ok(video.width>100&&video.height<=720&&video.seconds>=2.8&&video.seconds<=3.35,JSON.stringify(video));
   assert.ok(video.corner[1]>220&&video.corner[0]<30,JSON.stringify(video));
+  await desktopMenu.click();
   await background.selectOption('clear');
   await expect(stage).toHaveAttribute('data-background','clear');
   const transparent=await inspectVideo(await download('录制 WebM','avatar-transparent.webm'));
   assert.ok(transparent.corner[3]<20&&transparent.center[3]>230,JSON.stringify(transparent));
 
-  await page.getByText('舞台工具',{exact:true}).click();
   await page.getByLabel('选择一张立绘',{exact:true}).setInputFiles({name:'portrait.png',mimeType:'image/png',buffer:original});
   await page.getByText(/^角色已生成。/).waitFor({timeout:45000});
   await live.waitFor();
   await expect(page.locator('.av-save')).toBeInViewport({ratio:1});
+  // 只监测打开弹窗；后续生成动作贴片仍可正常编码模型纹理。
+  await page.evaluate(()=>{
+    const prototype=HTMLCanvasElement.prototype, encode=prototype.toDataURL;
+    let calls=0;
+    prototype.toDataURL=function(...args){calls++;return encode.apply(this,args);};
+    window.finishAvatarPreviewCheck=()=>{prototype.toDataURL=encode;return calls;};
+  });
   await button('手动微调五官').click();
   const dialog=page.getByRole('dialog',{name:'手动微调五官'});
   await expect(dialog).toBeVisible();
+  assert.equal(await page.evaluate(()=>window.finishAvatarPreviewCheck()),0,'Opening landmarks should not encode a PNG');
+  async function checkLandmarkSurface(modal){
+    const image=modal.locator('.av-landmark-frame canvas');
+    const marks=modal.locator('.av-landmark-preview');
+    await expect(image).toBeVisible();
+    assert.deepEqual(await image.boundingBox(),await marks.boundingBox(),'The overlay and original image must share the same displayed bounds');
+    assert.ok(await image.evaluate(canvas=>canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data
+      .some((value,i)=>i%4===3&&value===255)),'The original image was not drawn into the preview canvas');
+  }
+  await checkLandmarkSurface(dialog);
   async function placeMarks(points){
     for(const [index,part] of ['画面左眼','画面右眼','嘴'].entries()){
       await dialog.getByRole('button',{name:(index+1)+'. '+part,exact:true}).click();
@@ -242,6 +275,7 @@ try{
     assert.ok(decoded.some((alpha,i)=>i%4===3&&alpha===255&&decoded[i-3]===0&&decoded[i-2]===0&&decoded[i-1]===blue),
       'The transparent GIF lost opaque '+(blue?'deep blue':'black'));
   }
+  await desktopMenu.click();
   await background.selectOption('green');
   const opaqueGif=new GifReader(await download('录制 GIF'));
   assert.equal(opaqueGif.frameInfo(0).transparent_index,null);
@@ -342,6 +376,22 @@ try{
   await mobile.evaluate(()=>window.avatarGrantMic());
   await expect.poll(()=>mobile.evaluate(()=>window.avatarAudioTracks.map(track=>track.readyState))).toEqual(['ended','ended']);
   await expect(session).toHaveCount(0);
+
+  // 窄屏也用同一坐标系：触摸 SVG 能移动标点，不会被底图画布拦截。
+  await mobile.getByLabel('选择一张立绘',{exact:true}).setInputFiles({name:'point-mouth.png',mimeType:'image/png',buffer:Buffer.from(dotted,'base64')});
+  await mobile.getByRole('region',{name:'单图生成角色'}).getByRole('alert').waitFor({timeout:40000});
+  await mobileButton('手动微调五官').tap();
+  const mobileDialog=mobile.getByRole('dialog',{name:'手动微调五官'});
+  await checkLandmarkSurface(mobileDialog);
+  await mobileDialog.getByRole('button',{name:'3. 嘴',exact:true}).tap();
+  const mobileMarks=mobileDialog.locator('.av-landmark-preview'), rect=await mobileMarks.boundingBox();
+  await mobileMarks.tap({position:{x:.46*rect.width,y:.65*rect.height}});
+  const mouthX=await mobileDialog.getByRole('slider',{name:'嘴 · X',exact:true}).inputValue();
+  const mouthY=await mobileDialog.getByRole('slider',{name:'嘴 · Y',exact:true}).inputValue();
+  assert.ok(Math.abs(Number(mouthX)-118)<=1&&Math.abs(Number(mouthY)-166)<=1,'Touch coordinates did not move the mouth to the intended position');
+  await mobile.screenshot({path:path.join(out,'portrait-points-mobile.png')});
+  await mobileDialog.getByRole('button',{name:'取消',exact:true}).tap();
+  await expect(mobileDialog).toBeHidden();
   assert.deepEqual(outside,[]);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({video,transparent,gif:{width:gif.width,height:gif.height,frames:gif.numFrames()},out}));

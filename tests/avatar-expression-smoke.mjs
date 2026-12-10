@@ -49,9 +49,12 @@ try{
   const smile={[P.MouthForm]:.85,[P.MouthOpen]:.28,[P.Cheek]:.45,[P.EyeOpenLeft]:.72,[P.EyeOpenRight]:.72};
 
   await press('惊讶');
+  await expect(button('惊讶')).toHaveAttribute('aria-pressed','true');
   await expect(idle).not.toBeChecked();
   await expect(tracking).not.toBeChecked();
   await press('自然');
+  await expect(button('惊讶')).toHaveAttribute('aria-pressed','false');
+  await expect(button('自然')).toHaveAttribute('aria-pressed','true');
   await expect(page.getByRole('slider',{name:/嘴巴开合/})).toHaveValue('0');
   await idle.check();
   await tracking.check();
@@ -61,6 +64,8 @@ try{
 
   const neutral=await canvasFrame();
   await press('微笑');
+  await expect(button('微笑')).toHaveClass(/\bactive\b/);
+  await expect(button('微笑')).toHaveAttribute('aria-pressed','true');
   await expect(idle).toBeChecked();
   await expect(tracking).toBeChecked();
   const right=await canvasFrame();
@@ -132,6 +137,7 @@ try{
   await press('微笑');
   const mouth=page.getByRole('slider',{name:/嘴巴开合/});
   await mouth.fill('0.6');
+  await expect(button('微笑')).toHaveAttribute('aria-pressed','false');
   await expect(idle).not.toBeChecked();
   await expect(tracking).toBeChecked();
   await settle();
@@ -140,7 +146,9 @@ try{
   await settle();
   await idle.uncheck();
   await expect(mouth).toHaveValue('0.6');
+  await press('惊讶');
   await press('重置姿势');
+  await expect(page.locator('.av-expression[aria-pressed=true]')).toHaveCount(0);
   await expect(mouth).toHaveValue('0');
   await expect(tracking).not.toBeChecked();
 

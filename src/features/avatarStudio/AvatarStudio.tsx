@@ -128,6 +128,7 @@ export default function AvatarStudio() {
   const [steer,setSteer]=useState(false);
   const [background,setBackground]=useState<StageBackground>('studio');
   const backgroundId=useId();
+  const toolsPanel=useRef<HTMLDetailsElement>(null);
   const toolsTrigger=useRef<HTMLElement>(null);
   const [showMesh,setShowMesh]=useState(false);
   const [portraitIdle,setPortraitIdle]=useState(()=>!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&Object.keys(initial.values).length===0);
@@ -238,6 +239,7 @@ export default function AvatarStudio() {
       if(!valid.has(id))return;
       const before=instance.getParameter(id);
       if(!temporary.has(id))temporary.set(id,before);
+      // IkiPlayer 按模型声明的范围限制写入；叠加越界时只显示到边界。
       instance.setParameter(id,offset?before+value:value);
     }
     function tick(time:number){
@@ -467,11 +469,21 @@ export default function AvatarStudio() {
     const result={...model,parameters:model.parameters.map(p=>({...p,default:pose[p.id]??p.default}))};
     saveFile(new Blob([JSON.stringify(result)],{type:'application/json'}),'pingx-avatar.iki');
   }
+  /** 只收起覆盖画布的工具浮层，并把焦点还给入口；窄屏工具仍留在页面流里。 */
+  function closeFloatingTools(){
+    const panel=toolsPanel.current;
+    if(!panel?.open||getComputedStyle(panel).position!=='absolute')return false;
+    panel.open=false;
+    toolsTrigger.current?.focus({preventScroll:true});
+    return true;
+  }
   /** 启动一次固定三秒的本地录制；切模型、关闭页面或取消时停止。 */
   async function recordStage(format:StageFormat){
     if(!ready||!can.current||movie.current)return;
     const controller=new AbortController();
     movie.current=controller;setRecording(true);setStatus(['正在录制 3 秒…','Recording a 3-second clip…']);
+    // 开始录制后让出画布，并显示浮层下的录制状态与取消入口。
+    closeFloatingTools();
     try{
       const {openStageRecording}=await import('./stageMedia');
       const {frame,result}=await openStageRecording(can.current,format,background,controller.signal);
@@ -571,7 +583,9 @@ export default function AvatarStudio() {
             {loading&&<div className="av-stage-status" role="status">{t('正在装配角色…','Preparing character…')}</div>}
             {error&&<div className="av-stage-status" role="alert">{error==='WebGL2'?t('当前浏览器无法启动 WebGL2。可试试新版 Edge 或 Chrome。','WebGL2 is unavailable. Try a recent Edge or Chrome.'):t('角色未能加载：','Could not load the avatar: ')+error}</div>}
           </div>
-          <details className="av-stage-tools">
+          <details ref={toolsPanel} className="av-stage-tools" onKeyDown={event=>{
+            if(event.key==='Escape'&&!event.defaultPrevented&&closeFloatingTools())event.preventDefault();
+          }}>
             <summary ref={toolsTrigger}>{t('舞台工具','Stage tools')}</summary>
             <div>
               <div className="av-stage-background"><label htmlFor={backgroundId}>{t('舞台背景','Background')}</label>
@@ -637,7 +651,11 @@ export default function AvatarStudio() {
       </aside>
       <aside className="av-left" aria-label={t('模板与表情','Presets and expressions')}>
         <section><h2>{t('形象模板','Character presets')}</h2><button type="button" className={'av-preset'+(!external&&warm?' active':'')} aria-pressed={!external&&warm} disabled={portraitBusy} onClick={selectWarm}><i style={{background:'#9f6245',borderColor:'#efb04f'}}/>{t('小暖','Xiaonuan')}</button>{presets.map(p=><button key={p.id} type="button" className={'av-preset'+(!external&&!warm&&look.preset===p.id?' active':'')} aria-pressed={!external&&!warm&&look.preset===p.id} disabled={portraitBusy} onClick={()=>selectPreset(p.id)}><i style={{background:p.hair,borderColor:p.accent}}/>{zh?p.zh:p.en}</button>)}</section>
-        {!singlePortrait&&<section><h2>{t('快速表情','Expressions')}</h2>{expressions.map(e=><button key={e.id} type="button" className="av-expression" disabled={!ready} onClick={()=>selectQuickExpression(e)}>{l(e.name)}</button>)}</section>}
+        {!singlePortrait&&<section><h2>{t('快速表情','Expressions')}</h2>{expressions.map(e=>{
+          const active=quickExpression===e.id;
+          return <button key={e.id} type="button" className={'av-expression'+(active?' active':'')} aria-pressed={active}
+            disabled={!ready} onClick={()=>selectQuickExpression(e)}>{l(e.name)}</button>;
+        })}</section>}
         <section className="av-import"><h2>{t('导入自己的素材','Import your art')}</h2>
           <label className="av-file">{t('导入分层图片','Import layered images')}<input type="file" aria-label={t('导入分层 PNG','Import layered PNGs')} accept=".png,image/png" multiple disabled={importing||portraitBusy} onChange={event=>{void loadFiles(Array.from(event.currentTarget.files??[]),'png');event.currentTarget.value='';}}/></label>
           <small>{t('脸、左眼、右眼和嘴各一张。请从同尺寸画布导出透明 PNG，保留每个部位的位置，不用改文件名。','Start with a face, left eye, right eye and mouth. Export transparent PNGs on the same canvas, with each part in place. No renaming needed.')}</small>
