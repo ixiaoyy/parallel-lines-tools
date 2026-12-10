@@ -110,9 +110,57 @@ try {
       return {name:role+'.png',mimeType:'image/png',base64:canvas.toDataURL('image/png').split(',')[1]};
     });
   });
-  await page.getByLabel('导入分层 PNG').setInputFiles(pngs.map(({base64,...file})=>({...file,buffer:Buffer.from(base64,'base64')})));
+  const standardPngs=pngs.map(({base64,...file})=>({...file,buffer:Buffer.from(base64,'base64')}));
+  await page.getByLabel('导入分层 PNG').setInputFiles(standardPngs);
   await page.getByText('导入成功。文件未上传。',{exact:true}).waitFor();
   await page.getByText('LIVE / IKI',{exact:true}).waitFor();
+  if(await page.getByRole('dialog',{name:'给图片选部位'}).count())throw Error('Standard PNG names no longer import directly');
+
+  const [face,left,right,mouth]=standardPngs.map((file,i)=>({...file,name:['脸.png','图层-靠右.png','图层-靠左.png','图层-小嘴.png'][i]}));
+  await page.getByLabel('导入分层 PNG').setInputFiles([face,left,right]);
+  const assignments=page.getByRole('dialog',{name:'给图片选部位'});
+  const create=assignments.getByRole('button',{name:'生成角色'});
+  await assignments.waitFor();
+  if(await assignments.getByLabel('脸.png',{exact:true}).inputValue()!=='face')throw Error('Known Chinese name was not auto-assigned');
+  if(await create.isEnabled())throw Error('Missing parts should prevent creation');
+  await assignments.getByLabel('图层-靠右.png',{exact:true}).selectOption('eye_L');
+  await assignments.getByLabel('图层-靠左.png',{exact:true}).selectOption('eye_L');
+  await assignments.getByText('这个部位选了两次').first().waitFor();
+  if(await create.isEnabled())throw Error('Repeated parts should prevent creation');
+  await assignments.getByLabel('图层-靠左.png',{exact:true}).selectOption('eye_R');
+  await assignments.getByText('还缺：嘴',{exact:true}).waitFor();
+  // 添加尺寸不一致的图片应明确报错，且不清空现有分配。
+  const tiny=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+  const add=assignments.getByLabel('补选分层 PNG');
+  await add.setInputFiles({name:'画布没对齐.png',mimeType:'image/png',buffer:Buffer.from(tiny,'base64')});
+  await assignments.getByRole('alert').filter({hasText:'画布没对齐.png'}).waitFor();
+  if(await assignments.getByLabel('图层-靠左.png',{exact:true}).inputValue()!=='eye_R')throw Error('Invalid addition cleared a valid assignment');
+  await add.setInputFiles(mouth);
+  await assignments.getByLabel('图层-小嘴.png',{exact:true}).selectOption('mouth');
+  await assignments.getByText('部位已配齐，可以生成角色。',{exact:true}).waitFor();
+  await page.waitForFunction(()=>[...document.querySelectorAll('.av-layer-thumb canvas')].length===4 &&
+    [...document.querySelectorAll('.av-layer-thumb canvas')].every(canvas=>canvas.getContext('2d').getImageData(0,0,96,96).data.some((value,i)=>i%4===3&&value)));
+  await page.screenshot({path:path.join(out,'avatar-layer-import-desktop.png')});
+  await create.click();
+  await assignments.waitFor({state:'hidden'});
+  await page.getByText('导入成功。文件未上传。',{exact:true}).waitFor();
+  await page.getByText('LIVE / IKI',{exact:true}).waitFor();
+  const canvas=page.getByLabel('数字人预览画布',{exact:true});
+  await page.getByRole('button',{name:'重置姿势',exact:true}).click();
+  await page.waitForTimeout(220);
+  const manualNeutral=await canvas.screenshot();
+  await page.getByRole('button',{name:'眨眼',exact:true}).click();
+  await page.waitForTimeout(220);
+  if(manualNeutral.equals(await canvas.screenshot()))throw Error('Manually assigned avatar cannot wink');
+  await page.getByRole('button',{name:'重置姿势',exact:true}).click();
+  await page.getByRole('slider',{name:/嘴巴开合/}).fill('0.9');
+  await page.waitForTimeout(220);
+  if(manualNeutral.equals(await canvas.screenshot()))throw Error('Manually assigned avatar cannot open its mouth');
+  const [manualExport]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'导出 .iki'}).click()]);
+  await page.getByLabel('打开 .iki 模型').setInputFiles(await manualExport.path());
+  await page.getByText('导入成功。文件未上传。',{exact:true}).waitFor();
+  await page.getByText('LIVE / IKI',{exact:true}).waitFor();
+  if(await page.getByRole('slider',{name:/嘴巴开合/}).inputValue()!=='0.9')throw Error('Manually bound model did not round-trip its pose');
   let unsafeRequests=0; await page.route('https://example.invalid/**',route=>{unsafeRequests++;return route.abort();});
   const invalid={...model,textures:[{source:'https://example.invalid/avatar-texture.png'}]};
   await page.getByLabel('打开 .iki 模型').setInputFiles({name:'blocked.iki',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(invalid))});
@@ -123,6 +171,20 @@ try {
   await mobile.getByText('LIVE / IKI',{exact:true}).waitFor();
   if(await mobile.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth))throw Error('Mobile horizontal overflow');
   await mobile.screenshot({path:path.join(out,'avatar-studio-mobile.png')}); await mobile.getByRole('slider',{name:/转头/}).scrollIntoViewIfNeeded(); await mobile.screenshot({path:path.join(out,'avatar-studio-mobile-sliders.png')});
+  await mobile.getByLabel('导入分层 PNG').setInputFiles([face,left,right,mouth]);
+  const mobileAssignments=mobile.getByRole('dialog',{name:'给图片选部位'});
+  await mobileAssignments.waitFor();
+  const dialogFits=await mobileAssignments.evaluate(element=>{
+    const rect=element.getBoundingClientRect(), footer=element.querySelector('footer').getBoundingClientRect();
+    return rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight&&footer.bottom<=rect.bottom;
+  });
+  if(!dialogFits)throw Error('Mobile layer assignment or its confirmation is outside the viewport');
+  await mobile.waitForFunction(()=>[...document.querySelectorAll('.av-layer-thumb canvas')].length===4 &&
+    [...document.querySelectorAll('.av-layer-thumb canvas')].every(canvas=>canvas.getContext('2d').getImageData(0,0,96,96).data.some((value,i)=>i%4===3&&value)));
+  await mobile.screenshot({path:path.join(out,'avatar-layer-import-mobile.png')});
+  await mobile.keyboard.press('Escape');
+  await mobileAssignments.waitFor({state:'hidden'});
+  if(await mobile.getByRole('button',{name:'小暖',exact:true}).getAttribute('aria-pressed')!=='true')throw Error('Cancel changed the selected avatar');
   if(errors.length)throw Error(errors.join('\n'));
   console.log(JSON.stringify({sliders,shapes,modelParts:model.parts.length,avatarImageBytes:imageData.length,out}));
 } finally {await browser?.close();await app?.close();}

@@ -83,6 +83,15 @@ export default defineConfig({
             }
           ]
         : []),
+      // 只把单图识别用到的两个 WASM 运行文件按锁定包版本作为静态资源发出。
+      {
+        find: /^@avatar-ort-wasm(?=\?|$)/,
+        replacement: path.resolve('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm')
+      },
+      {
+        find: /^@avatar-ort-module(?=\?|$)/,
+        replacement: path.resolve('node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs')
+      },
       { find: /^@iconify\/react$/, replacement: '@iconify/react/offline' }
     ]
   },
@@ -96,7 +105,8 @@ export default defineConfig({
     __DEFAULT_EN_RESOURCES__: JSON.stringify(defaultEnResources)
   },
   optimizeDeps: {
-    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util']
+    // Worker 按需直接加载 WASM 模块，避免第一次选图时触发共享预构建缓存重载。
+    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web/wasm']
   },
   test: {
     globals: true,

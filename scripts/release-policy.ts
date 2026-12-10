@@ -5,7 +5,17 @@ import type { MediaCoreInfo } from './media-core-info';
 import { getExtensionDownloadFiles } from './extension-downloads';
 
 const forbidden =
-  /\/node_modules\/(?:@imgly\/|@embedpdf\/|heic2any\/|onnxruntime-web\/|tesseract\.js\/|react-pdf\/|react-filerobot-image-editor\/)/;
+  /\/node_modules\/(?:@imgly\/|@embedpdf\/|heic2any\/|tesseract\.js\/|react-pdf\/|react-filerobot-image-editor\/)/;
+
+// 单图工具只开放审过的 WASM 构建及其运行资源；禁止顺便引入其他后端或背景移除。
+const avatarRuntime = /\/node_modules\/onnxruntime-web\/dist\/(?:ort\.wasm\.bundle\.min\.mjs|ort-wasm-simd-threaded\.(?:wasm|mjs))(?:\?url)?$/;
+const avatarModel = {
+  id: '/src/features/avatarStudio/vendor/face-detection-yunet-2026may.onnx',
+  name: 'opencv-yunet',
+  version: '2026may',
+  license: 'MIT',
+  source: 'https://github.com/opencv/opencv_zoo/tree/26cc381e4d2594bb9f47a26eb8fd96c94a13660d/models/face_detection_yunet'
+};
 
 /** 约束实际发布模块与静态资产；以打包模块图生成归属，不把审计副本当成发行清单。 */
 export function releasePolicy(
@@ -22,7 +32,8 @@ export function releasePolicy(
         collectedModules.add(id.replaceAll('\\', '/'));
       const modules = [...collectedModules];
       const rejected = modules.filter(
-        (id) => forbidden.test(id) || id.includes('/src/lib/ghostscript/')
+        (id) => forbidden.test(id) || id.includes('/src/lib/ghostscript/') ||
+          (id.includes('/node_modules/onnxruntime-web/') && !avatarRuntime.test(id))
       );
       if (rejected.length)
         this.error(`发布包含延期组件：\n${rejected.join('\n')}`);
@@ -96,6 +107,13 @@ export function releasePolicy(
       }
       const inventory = [
         ...packages.values(),
+        ...(modules.some(id => id.split('?')[0].endsWith(avatarModel.id))
+          ? [{
+              ...avatarModel,
+              text: avatarModel.source + '\n' +
+                fs.readFileSync('src/features/avatarStudio/vendor/YUNET-LICENSE.txt', 'utf8')
+            }]
+          : []),
         ...(mediaCore
           ? [
               {

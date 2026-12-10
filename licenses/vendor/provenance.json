@@ -27,6 +27,18 @@
       "commit": "91475adbf33579561e580eceea0c031f4ec2e992"
     }
   ],
+  "onnxruntime-web@1.21.0": [
+    {
+      "file": "onnxruntime-1.21.0-LICENSE",
+      "source": "https://raw.githubusercontent.com/microsoft/onnxruntime/e0b66cad282043d4377cea5269083f17771b6dfc/LICENSE",
+      "commit": "e0b66cad282043d4377cea5269083f17771b6dfc"
+    },
+    {
+      "file": "onnxruntime-1.21.0-ThirdPartyNotices.txt",
+      "source": "https://raw.githubusercontent.com/microsoft/onnxruntime/e0b66cad282043d4377cea5269083f17771b6dfc/ThirdPartyNotices.txt",
+      "commit": "e0b66cad282043d4377cea5269083f17771b6dfc"
+    }
+  ],
   "tiny-case@1.0.3": [
     {
       "file": "tiny-case--NOTICE.txt",

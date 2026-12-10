@@ -133,6 +133,14 @@ jobs:
         timeout-minutes: 2
         run: timeout 90s python3 scripts/check-static-http.py --base-url http://127.0.0.1:5180
 
+      - name: Verify single-image avatar in the real static container
+        timeout-minutes: 4
+        env:
+          AVATAR_STUDIO_BASE_URL: http://127.0.0.1:5180
+        run: |
+          npx --no-install playwright install chromium
+          node tests/avatar-single-smoke.mjs
+
       - name: Package validated static bytes and their deployment receipt
         timeout-minutes: 4
         run: node scripts/package-deployment.mjs

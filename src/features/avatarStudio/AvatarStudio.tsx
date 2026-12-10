@@ -3,8 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Helmet } from 'react-helmet';
 import { IkiMotion, IkiPlayer } from '@ikijs/engine';
 import { StandardParameter as P, type IkiModel, type IkiParameter } from '@ikijs/format';
-import { importIki, importParts, normalizeLook, presets, templateModel, warmLook, warmTemplate, type Look } from './model';
+import { importIki, importParts, namedLayerRoles, normalizeLook, presets, readLayerPngs, SINGLE_PORTRAIT_TOOL, templateModel, warmLook, warmTemplate, type LayerPng, type Look } from './model';
 import type { ChatMood } from './AvatarChat';
+import LayerImport, { layerPngMessage } from './LayerImport';
 import './studio.css';
 
 const AvatarChat=lazy(()=>import('./AvatarChat'));
@@ -107,6 +108,10 @@ export default function AvatarStudio() {
   const [error,setError]=useState<string|null>(null);
   const [loading,setLoading]=useState(true);
   const [importing,setImporting]=useState(false);
+  const [layersToAssign,setLayersToAssign]=useState<LayerPng[]|null>(null);
+  const [pngIssue,setPngIssue]=useState<string|null>(null);
+  const [portraitIssue,setPortraitIssue]=useState<Pair|null>(null);
+  const [portraitBusy,setPortraitBusy]=useState(false);
   const [canvasEpoch,setCanvasEpoch]=useState(0);
   const can=useRef<HTMLCanvasElement|null>(null);
   const player=useRef<IkiPlayer|null>(null);
@@ -114,6 +119,10 @@ export default function AvatarStudio() {
   live.current={idle,tracking,pose};
   const gaze=useRef<{x:number;y:number}|null>(null);
   const capture=useRef(false);
+  const portraitRequest=useRef<AbortController|null>(null);
+  const portraitAction=useRef<{model:IkiModel; kind:'blink'|'mouth'; start:number}|null>(null);
+
+  useEffect(()=>()=>portraitRequest.current?.abort(),[]);
 
   useEffect(()=>{
     if(!initial.imported)return;
@@ -151,10 +160,24 @@ export default function AvatarStudio() {
       const {idle:animate,pose:values,tracking:follow}=live.current;
       if(animate) {motion.update(time);manual=false;}
       else {
-        if(!manual){model!.parameters.forEach(p=>instance.setParameter(p.id,p.default));manual=true;}
+        // 单图始终先回到静止参数；动作被滑杆打断时不会残留在闭眼或张嘴帧。
+        if(!manual||model?.generator?.tool===SINGLE_PORTRAIT_TOOL){model!.parameters.forEach(p=>instance.setParameter(p.id,p.default));manual=true;}
         for(const [id,value] of Object.entries(values)) if(valid.has(id))instance.setParameter(id,value);
       }
       if(follow&&gaze.current){ instance.setParameter(P.EyeballX,gaze.current.x*.68);instance.setParameter(P.EyeballY,gaze.current.y*.55); }
+      // 短动作只改预览帧；结束后恢复参数，不写入草稿或导出姿势。
+      const demo=portraitAction.current;
+      if(demo&&demo.model===model){
+        const elapsed=time-demo.start;
+        const duration=demo.kind==='blink'?440:760;
+        const amount=Math.max(0,Math.min(1,elapsed/85,(duration-elapsed)/130));
+        const ids=demo.kind==='blink'?[P.EyeOpenLeft,P.EyeOpenRight]:[P.MouthOpen];
+        for(const id of ids){
+          const base=values[id]??valid.get(id)?.default??0;
+          instance.setParameter(id,base+((demo.kind==='blink'?0:1)-base)*amount);
+        }
+        if(elapsed>=duration)portraitAction.current=null;
+      }
       if(capture.current) {
         capture.current=false;
         canvas.toBlob(blob=>{if(blob)saveFile(blob,'pingx-avatar.png');else setStatus(['截图失败，请重试','Snapshot failed. Try again.']);},'image/png');
@@ -182,20 +205,68 @@ export default function AvatarStudio() {
     return()=>{canvas.removeEventListener('webglcontextlost',onLost);canvas.removeEventListener('webglcontextrestored',onRestored);};
   },[]);
 
+  /** 成功绑定或读取后才替换当前预览；取消或失败保留正在编辑的角色。 */
+  function openImported(next:IkiModel){
+    setError(null);setChat(false);setExternal(next);setPose({});setIdle(next.generator?.tool!==SINGLE_PORTRAIT_TOOL);setTab('pose');
+    setStatus(['导入成功。文件未上传。','Imported locally. No files were uploaded.']);
+  }
+  /** 单图入口：选图即在本机分析，失败或取消时保留原来的角色。 */
+  async function loadSinglePortrait(file?:File){
+    if(!file||portraitRequest.current||importing)return;
+    const request=new AbortController();
+    portraitRequest.current=request;
+    setPortraitBusy(true);setPortraitIssue(null);
+    try {
+      const {makeSinglePortrait}=await import('./singlePortrait');
+      const portrait=await makeSinglePortrait(file,request.signal);
+      if(request.signal.aborted)return;
+      setTracking(false);
+      openImported(portrait);
+      setStatus(['角色已生成。可以试试眨眼和张嘴。','Avatar ready. Try a blink or opening its mouth.']);
+    } catch(error) {
+      if(request.signal.aborted)return;
+      const issue=error instanceof Error?error.message:'';
+      const messages:Record<string,Pair>={
+        file:['请选择 PNG、JPG 或 WebP 图片。','Choose a PNG, JPG or WebP image.'],
+        size:['请换一张 12 MB 以内、短边至少 160 像素、总像素不超过 3200 万的图片。','Choose an image up to 12 MB, at least 160 pixels on the shorter edge and no more than 32 megapixels.'],
+        decode:['打不开这张图片，请换一张 PNG、JPG 或 WebP。','Could not open this image. Try a PNG, JPG or WebP.'],
+        face:['没有找到一张清楚的正脸。请换一张只有一位角色、脸部清晰的立绘。','Could not find one clear face. Try a front-facing illustration with one character.'],
+        eyes:['没有找准两只眼睛。请换一张正脸、双眼无遮挡的立绘。','Could not locate both eyes. Try a front-facing illustration with both eyes visible.'],
+        mouth:['没有找准嘴的位置。请换一张嘴部无遮挡、轮廓清楚的立绘。','Could not locate the mouth. Try an illustration with a clear, unobstructed mouth.'],
+        timeout:['识别超过 30 秒。请关掉占用较大的页面后重试。','Detection took over 30 seconds. Close other demanding tabs and try again.'],
+        runtime:['本地识别暂不可用。请刷新重试；如果还不行，可换用新版 Edge 或 Chrome。','Refresh and try again. If it still fails, try a recent Edge or Chrome.']
+      };
+      setPortraitIssue(messages[issue]??messages.runtime);
+    } finally {
+      if(portraitRequest.current===request){
+        portraitRequest.current=null;
+        if(!request.signal.aborted)setPortraitBusy(false);
+      }
+    }
+  }
   async function loadFiles(files: File[], mode: 'png'|'iki'){
-    if(!files.length)return;
-    setImporting(true);setError(null);setStatus(null);
+    if(!files.length||portraitRequest.current)return;
+    setImporting(true);setStatus(null);setPngIssue(null);
     try{
-      const next=mode==='iki'?await importIki(files[0]):await importParts(files);
-      setChat(false);setExternal(next);setPose({});setIdle(true);setTab('pose');setStatus(['导入成功。文件未上传。','Imported locally. No files were uploaded.']);
-    }catch(e){setStatus(['未导入：'+(e instanceof Error?e.message:String(e)),'Import failed: '+(e instanceof Error?e.message:String(e))]);}
-    finally{setImporting(false);}
+      if(mode==='iki'){
+        openImported(await importIki(files[0]));
+        return;
+      }
+      const layers=await readLayerPngs(files);
+      const roles=namedLayerRoles(layers);
+      // 保留标准命名的一键导入；普通文件名或未配齐的部位先交给用户确认。
+      if(roles)openImported(await importParts(layers,roles));
+      else setLayersToAssign(layers);
+    }catch(e){
+      if(mode==='png')setPngIssue(layerPngMessage(e,zh));
+      else setStatus(['未导入：'+(e instanceof Error?e.message:String(e)),'Import failed: '+(e instanceof Error?e.message:String(e))]);
+    }finally{setImporting(false);}
   }
   function updateParam(p:IkiParameter,value:number){
-    setIdle(false);setPose(values=>({...values,[p.id]:value}));player.current?.setParameter(p.id,value);
+    portraitAction.current=null;setIdle(false);setPose(values=>({...values,[p.id]:value}));player.current?.setParameter(p.id,value);
   }
   function changeExpression(values:Record<string,number>){
-    setTracking(false);setIdle(false);setPose(values);
+    portraitAction.current=null;setTracking(false);setIdle(false);setPose(values);
     model?.parameters.forEach(p=>player.current?.setParameter(p.id,values[p.id]??p.default));
   }
   async function storeDraft(){
@@ -222,6 +293,12 @@ export default function AvatarStudio() {
   const selectPreset=(id:Look['preset'])=>{setChat(false);setExternal(null);setWarm(false);setLook(normalizeLook({preset:id}));setPose({});};
   const selectWarm=()=>{setExternal(null);setWarm(true);setLook(warmLook);setPose({});};
   const ready=!!model&&!loading&&!error;
+  const singlePortrait=model?.generator?.tool===SINGLE_PORTRAIT_TOOL;
+  function previewPortrait(kind:'blink'|'mouth'){
+    if(!ready||!model)return;
+    changeExpression({});
+    portraitAction.current={model,kind,start:performance.now()};
+  }
   const chatMood=(mood:ChatMood)=>{
     if(!ready)return;
     if(mood==='thoughtful')changeExpression({[P.AngleX]:-5,[P.AngleY]:-5,[P.EyeOpenLeft]:.84,[P.EyeOpenRight]:.84});
@@ -233,14 +310,29 @@ export default function AvatarStudio() {
   return <main className="av-studio" aria-label={t('数字人工作室','Avatar Studio')}>
     <Helmet><title>{t('数字人工作室 | 平行线工具箱','Avatar Studio | PingX Toolbox')}</title><meta name="description" content={t('浏览器本地制作、调整和导出可动二维角色。','Create, pose and export a live 2D avatar in your browser.')}/></Helmet>
     <header className="av-intro"><div><div className="av-kicker"><span/> PINGX TOOLBOX / AVATAR LAB</div><h1>{t('数字人工作室','Avatar Studio')}</h1><p>{t('一张可动的立绘，调到你喜欢的样子。','Pose, style and save a character of your own.')}</p></div><span className="av-private">◈ {t('本机处理 · 无需登录','On-device · No sign-in')}</span></header>
+    <section className="av-single-entry" aria-label={t('单图生成角色','Create from one image')}>
+      <div>
+        <h2>{t('一张立绘，生成可动角色','Make a character from one picture')}</h2>
+        <p>{t('选一张单人正脸立绘，眼睛和嘴清晰可见。图片只在本机处理。','Pick a front-facing illustration with one character and visible eyes and mouth. The image stays on this device.')}</p>
+        {portraitBusy&&<p role="status">{t('正在识别眼睛和嘴…','Finding the eyes and mouth…')}</p>}
+        {portraitIssue&&<p role="alert">{l(portraitIssue)}</p>}
+      </div>
+      <label className="av-file av-single-pick" aria-disabled={portraitBusy||importing}>
+        {t('选择一张立绘','Choose one picture')}
+        <input type="file" aria-label={t('选择一张立绘','Choose one picture')} accept=".png,.jpg,.jpeg,.webp" disabled={portraitBusy||importing}
+          onChange={event=>{void loadSinglePortrait(event.currentTarget.files?.[0]);event.currentTarget.value='';}}/>
+      </label>
+    </section>
     <div className={'av-layout'+(chat?' av-chat-active':'')}>
       <aside className="av-left" aria-label={t('模板与表情','Presets and expressions')}>
-        <section><h2>{t('形象模板','Character presets')}</h2><button type="button" className={'av-preset'+(!external&&warm?' active':'')} aria-pressed={!external&&warm} onClick={selectWarm}><i style={{background:'#9f6245',borderColor:'#efb04f'}}/>{t('小暖','Xiaonuan')}</button>{presets.map(p=><button key={p.id} type="button" className={'av-preset'+(!external&&!warm&&look.preset===p.id?' active':'')} aria-pressed={!external&&!warm&&look.preset===p.id} onClick={()=>selectPreset(p.id)}><i style={{background:p.hair,borderColor:p.accent}}/>{zh?p.zh:p.en}</button>)}</section>
-        <section><h2>{t('快速表情','Expressions')}</h2>{expressions.map(e=><button key={e.name[1]} type="button" className="av-expression" disabled={!ready} onClick={()=>changeExpression(e.values)}>{l(e.name)}</button>)}</section>
+        <section><h2>{t('形象模板','Character presets')}</h2><button type="button" className={'av-preset'+(!external&&warm?' active':'')} aria-pressed={!external&&warm} disabled={portraitBusy} onClick={selectWarm}><i style={{background:'#9f6245',borderColor:'#efb04f'}}/>{t('小暖','Xiaonuan')}</button>{presets.map(p=><button key={p.id} type="button" className={'av-preset'+(!external&&!warm&&look.preset===p.id?' active':'')} aria-pressed={!external&&!warm&&look.preset===p.id} disabled={portraitBusy} onClick={()=>selectPreset(p.id)}><i style={{background:p.hair,borderColor:p.accent}}/>{zh?p.zh:p.en}</button>)}</section>
+        {!singlePortrait&&<section><h2>{t('快速表情','Expressions')}</h2>{expressions.map(e=><button key={e.name[1]} type="button" className="av-expression" disabled={!ready} onClick={()=>changeExpression(e.values)}>{l(e.name)}</button>)}</section>}
         <section className="av-import"><h2>{t('导入自己的素材','Import your art')}</h2>
-          <label className="av-file">{t('分层 PNG','Layered PNGs')}<input type="file" aria-label={t('导入分层 PNG','Import layered PNGs')} accept=".png,image/png" multiple disabled={importing} onChange={event=>{void loadFiles(Array.from(event.currentTarget.files??[]),'png');event.currentTarget.value='';}}/></label>
-          <label className="av-file">{t('打开 .iki 模型','Open .iki model')}<input type="file" aria-label={t('打开 .iki 模型','Open .iki model')} accept=".iki,.json" disabled={importing} onChange={event=>{void loadFiles(Array.from(event.currentTarget.files??[]),'iki');event.currentTarget.value='';}}/></label>
-          <small>{t('PNG 需同尺寸，至少包含 face、eye_L、eye_R 和 mouth。','Layers share one canvas and include face, eye_L, eye_R and mouth.')}</small></section>
+          <label className="av-file">{t('导入分层图片','Import layered images')}<input type="file" aria-label={t('导入分层 PNG','Import layered PNGs')} accept=".png,image/png" multiple disabled={importing||portraitBusy} onChange={event=>{void loadFiles(Array.from(event.currentTarget.files??[]),'png');event.currentTarget.value='';}}/></label>
+          <small>{t('脸、左眼、右眼和嘴各一张。请从同尺寸画布导出透明 PNG，保留每个部位的位置，不用改文件名。','Start with a face, left eye, right eye and mouth. Export transparent PNGs on the same canvas, with each part in place. No renaming needed.')}</small>
+          {pngIssue&&<p className="av-import-error" role="alert">{pngIssue}</p>}
+          <label className="av-file">{t('打开 .iki 模型','Open .iki model')}<input type="file" aria-label={t('打开 .iki 模型','Open .iki model')} accept=".iki,.json" disabled={importing||portraitBusy} onChange={event=>{void loadFiles(Array.from(event.currentTarget.files??[]),'iki');event.currentTarget.value='';}}/></label>
+        </section>
       </aside>
       <section className="av-center" aria-label={t('实时预览','Live preview')}>
         <div className="av-stage" data-testid="avatar-stage"><div className="av-stage-label"><span/> {ready?'LIVE / IKI':'AVATAR PREVIEW'}</div>
@@ -248,7 +340,7 @@ export default function AvatarStudio() {
           {loading&&<div className="av-stage-status" role="status">{t('正在装配角色…','Preparing character…')}</div>}
           {error&&<div className="av-stage-status" role="alert">{error==='WebGL2'?t('当前浏览器无法启动 WebGL2。可试试新版 Edge 或 Chrome。','WebGL2 is unavailable. Try a recent Edge or Chrome.'):t('角色未能加载：','Could not load the avatar: ')+error}</div>}
         </div>
-        <div className="av-stage-actions">{warm&&!external&&<button type="button" className={chat?'':'av-primary'} disabled={!ready} aria-pressed={chat} onClick={()=>{setChat(!chat);if(chat)changeExpression({});}}>{chat?t('回到编辑','Back to editing'):t('和小暖聊聊','Chat with Xiaonuan')}</button>}<label><input type="checkbox" checked={idle} onChange={e=>setIdle(e.currentTarget.checked)}/>{t('待机动作','Idle motion')}</label><label><input type="checkbox" checked={tracking} onChange={e=>setTracking(e.currentTarget.checked)}/>{t('视线跟随','Follow pointer')}</label><button type="button" disabled={!ready} onClick={()=>changeExpression({})}>{t('重置姿势','Reset pose')}</button></div>
+        <div className="av-stage-actions">{warm&&!external&&<button type="button" className={chat?'':'av-primary'} disabled={!ready} aria-pressed={chat} onClick={()=>{setChat(!chat);if(chat)changeExpression({});}}>{chat?t('回到编辑','Back to editing'):t('和小暖聊聊','Chat with Xiaonuan')}</button>}{singlePortrait?<><button type="button" disabled={!ready} onClick={()=>previewPortrait('blink')}>{t('预览眨眼','Preview blink')}</button><button type="button" disabled={!ready} onClick={()=>previewPortrait('mouth')}>{t('预览张嘴','Preview mouth opening')}</button></>:<><label><input type="checkbox" checked={idle} onChange={e=>setIdle(e.currentTarget.checked)}/>{t('待机动作','Idle motion')}</label><label><input type="checkbox" checked={tracking} onChange={e=>setTracking(e.currentTarget.checked)}/>{t('视线跟随','Follow pointer')}</label></>}<button type="button" disabled={!ready} onClick={()=>changeExpression({})}>{t('重置姿势','Reset pose')}</button></div>
         <div className="av-save"><button className="av-primary" type="button" disabled={!ready} onClick={()=>void storeDraft()}>{t('保存到本机','Save locally')}</button><button type="button" disabled={!ready} onClick={()=>{capture.current=true;}}>{t('记录效果 · PNG','Capture PNG')}</button><button type="button" disabled={!ready} onClick={exportModel}>{t('导出 .iki','Export .iki')}</button></div>
         <p role="status" className="av-message">{status?l(status):importing?t('正在读取本机素材…','Reading local files…'):t('保存只在此浏览器。导出 .iki 可以带到另一台设备。','Your draft stays in this browser. Export an .iki file to move it.')}</p>
       </section>
@@ -265,5 +357,8 @@ export default function AvatarStudio() {
         </div></>}
       </aside>
     </div>
+    {layersToAssign&&<LayerImport files={layersToAssign} zh={zh}
+      onCreate={async (layers, roles)=>openImported(await importParts(layers,roles))}
+      onDismiss={()=>setLayersToAssign(null)}/>}
   </main>;
 }

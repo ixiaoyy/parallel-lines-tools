@@ -1,4 +1,4 @@
-import { createLayerSetMeasurer, EditorDocument, generateIkiFromLayerSet, packAtlas, parseLayerRoles, partIdsOfRole, uvRectFor } from '@ikijs/editor';
+import { createLayerSetMeasurer, EditorDocument, generateIkiFromLayerSet, packAtlas, parseLayerRoles, partIdsOfRole, ROLE_TABLE, uvRectFor } from '@ikijs/editor';
 import { loadIkiModel, type IkiModel } from '@ikijs/format';
 
 export const presets = [
@@ -10,6 +10,7 @@ export type PresetId = typeof presets[number]['id'];
 export type Palette = { hair: string; eyes: string; outfit: string; accent: string };
 export type Look = { preset: PresetId; palette: Palette; skin: number; hairLength: number; eyeWidth: number; faceWidth: number; collarWidth: number; accessory: boolean };
 export const BASE_FRAME = { width: 480, height: 560 };
+export const SINGLE_PORTRAIT_TOOL = 'pingx-single-portrait@0.1';
 export const defaultLook: Look = { preset: 'twilight', palette: presets[0], skin: 0, hairLength: 0, eyeWidth: 0, faceWidth: 0, collarWidth: 0, accessory: true };
 const hex = /^#[0-9a-f]{6}$/i;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -46,7 +47,7 @@ function artwork(look: Look): Record<string, string> {
   };
 }
 
-type LayerCanvas = { fileName: string; image: CanvasImageSource };
+type LayerCanvas = { role: string; fileName: string; image: CanvasImageSource };
 export async function templateModel(look: Look): Promise<IkiModel> {
   const layers: LayerCanvas[] = [];
   for (const [role, body] of Object.entries(artwork(look))) {
@@ -54,7 +55,7 @@ export async function templateModel(look: Look): Promise<IkiModel> {
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="560">'+body+'</svg>';
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
     await image.decode();
-    layers.push({fileName: role + '.png', image});
+    layers.push({role, fileName: role + '.png', image});
   }
   return rigLayers(layers, BASE_FRAME);
 }
@@ -66,20 +67,18 @@ function makeCanvas(width: number, height: number) {
 }
 
 function rigLayers(layers: LayerCanvas[], frame: { width: number; height: number }): IkiModel {
-  const roles = parseLayerRoles(layers.map(l => l.fileName));
+
   const measurer = createLayerSetMeasurer(frame);
   const work = makeCanvas(frame.width, frame.height);
   const ctx = work.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('Canvas unavailable');
   const crops = new Map<string, { canvas: HTMLCanvasElement; width: number; height: number }>();
-  for (const {role, fileName} of roles) {
-    const layer = layers.find(l => l.fileName === fileName);
-    if (!layer) throw new Error('Missing layer: ' + fileName);
+  for (const {role, fileName, image} of layers) {
     ctx.clearRect(0, 0, frame.width, frame.height);
-    ctx.drawImage(layer.image, 0, 0);
+    ctx.drawImage(image, 0, 0);
     const data = ctx.getImageData(0, 0, frame.width, frame.height);
     const measured = measurer.add({role, fileName, rgba: data.data});
-    if (!measured) throw new Error('Empty layer: ' + fileName);
+    if (!measured) throw new LayerPngError('empty', fileName);
     const {x, y, w, h} = measured.bbox;
     const crop = makeCanvas(w, h);
     crop.getContext('2d')!.drawImage(work, x, y, w, h, 0, 0, w, h);
@@ -101,24 +100,82 @@ function rigLayers(layers: LayerCanvas[], frame: { width: number; height: number
   return doc.toIkiModel();
 }
 
-export async function importParts(files: File[]): Promise<IkiModel> {
-  if (files.length < 4 || files.length > 24 || files.reduce((n, file) => n + file.size, 0) > 20 * 1024 * 1024 || files.some(file => !/\.png$/i.test(file.name))) throw new Error('Use 4–24 PNG layers, up to 20 MB');
-  parseLayerRoles(files.map(file => file.name));
-  const decoded: ImageBitmap[] = [];
-  try {
-    for (const file of files) {
-      const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
-      if ([137,80,78,71,13,10,26,10].some((v,i) => signature[i] !== v)) throw new Error('Not a PNG: ' + file.name);
-      const header = new DataView(await file.slice(0, 24).arrayBuffer());
-      if (header.byteLength < 24 || header.getUint32(16) > 1024 || header.getUint32(20) > 1024) throw new Error('Max 1024 × 1024');
-      decoded.push(await createImageBitmap(file));
-    }
-    const { width, height } = decoded[0];
-    if (decoded.some(image => image.width !== width || image.height !== height)) throw new Error('PNG layers need the same dimensions');
-    return rigLayers(files.map((file, i) => ({fileName: file.name, image: decoded[i]})), {width,height});
-  } finally { decoded.forEach(image => image.close()); }
+export const layerRoles = ROLE_TABLE.map(({role, required}) => ({role, required}));
+export const layerLimits = {count: 24, mb: 20, side: 1024};
+const layerRoleIds = new Set(layerRoles.map(({role}) => role));
+const roleAliases: ReadonlyMap<string, string> = new Map([
+  ['脸', 'face'], ['脸部', 'face'], ['左眼', 'eye_L'], ['右眼', 'eye_R'],
+  ['嘴', 'mouth'], ['嘴巴', 'mouth'], ['鼻子', 'nose'], ['身体', 'body'],
+  ['前发', 'hair_front'], ['刘海', 'hair_front'], ['后发', 'hair_back'],
+  ['左眉', 'brow_L'], ['右眉', 'brow_R'],
+  ['eye_white_L', 'eye_L'], ['eye_white_R', 'eye_R'], ['eyebrow_L', 'brow_L'], ['eyebrow_R', 'brow_R']
+]);
+export type LayerPng = { file: File; width: number; height: number };
+export class LayerPngError extends Error {
+  constructor(readonly reason: 'count' | 'size' | 'format' | 'dimensions' | 'mismatch' | 'decode' | 'empty', readonly fileName?: string) {
+    super(reason + (fileName ? ': ' + fileName : ''));
+  }
 }
 
+/** 仅按明确的文件名提示部位，不猜测图像内容或左右眼。 */
+export function suggestLayerRole(fileName: string): string {
+  const name = fileName.replace(/\.png$/i, '').trim().toLowerCase().replace(/[-\s]+/g, '_').replace(/_([lr])$/, (_, side: string) => '_' + side.toUpperCase());
+  return roleAliases.get(name) ?? (layerRoleIds.has(name) ? name : '');
+}
+
+/** 旧的标准命名素材仍可直接绑定；不完整的名称交给用户确认。 */
+export function namedLayerRoles(layers: readonly LayerPng[]): string[] | null {
+  try {
+    return parseLayerRoles(layers.map(({file}) => file.name)).map(({role}) => role);
+  } catch {
+    return null; // 缺失、重复或不认识的名称由分配界面提示和修正。
+  }
+}
+
+/** 创建前检查 Iki 支持的完整部位组合，输入是已分配的部位 ID。 */
+export function validateLayerRoles(roles: readonly string[]): void {
+  parseLayerRoles(roles.map(role => role + '.png'));
+}
+
+/** 读取 PNG 头部并检查整组限制，再允许预览或绑定；也用于向当前选择追加素材。 */
+export async function readLayerPngs(files: readonly File[], existing: readonly LayerPng[] = []): Promise<LayerPng[]> {
+  if (files.length + existing.length > layerLimits.count) throw new LayerPngError('count');
+  const bytes = files.reduce((size, file) => size + file.size, 0) + existing.reduce((size, {file}) => size + file.size, 0);
+  if (bytes > layerLimits.mb * 1024 * 1024) throw new LayerPngError('size');
+  const layers: LayerPng[] = [];
+  let frame = existing[0];
+  for (const file of files) {
+    const header = new Uint8Array(await file.slice(0, 24).arrayBuffer());
+    if (!/\.png$/i.test(file.name) || header.length !== 24 ||
+        [137,80,78,71,13,10,26,10].some((byte, i) => header[i] !== byte) ||
+        String.fromCharCode(...header.subarray(12, 16)) !== 'IHDR') throw new LayerPngError('format', file.name);
+    const dimensions = new DataView(header.buffer);
+    const width = dimensions.getUint32(16);
+    const height = dimensions.getUint32(20);
+    if (!width || !height || width > layerLimits.side || height > layerLimits.side) throw new LayerPngError('dimensions', file.name);
+    if (frame && (width !== frame.width || height !== frame.height)) throw new LayerPngError('mismatch', file.name);
+    const layer = {file, width, height};
+    layers.push(layer);
+    frame ??= layer;
+  }
+  return layers;
+}
+
+/** 将通过预检的等尺寸 PNG 按确认的部位生成 Iki，不修改原文件名或原图。 */
+export async function importParts(layers: readonly LayerPng[], roles: readonly string[]): Promise<IkiModel> {
+  validateLayerRoles(roles);
+  const decoded: ImageBitmap[] = [];
+  try {
+    for (const {file, width, height} of layers) {
+      const image = await createImageBitmap(file).catch(() => {
+        throw new LayerPngError('decode', file.name);
+      });
+      decoded.push(image);
+      if (image.width !== width || image.height !== height) throw new LayerPngError('decode', file.name);
+    }
+    return rigLayers(layers.map(({file}, i) => ({role: roles[i], fileName: file.name, image: decoded[i]})), layers[0]);
+  } finally { decoded.forEach(image => image.close()); }
+}
 export async function importIki(file: File): Promise<IkiModel> {
   if (file.size > 6 * 1024 * 1024) throw new Error('Max 6 MB');
   const model = loadIkiModel(await file.text());
