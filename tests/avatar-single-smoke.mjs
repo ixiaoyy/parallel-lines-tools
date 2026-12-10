@@ -125,13 +125,42 @@ try {
       assert.ok(!rest.equals(moved),key+': '+image+' pixels did not change');
     }
     await reset.click();
-    await page.getByRole('button',{name:'预览眨眼'}).click();
+    await settled();
     const mouth=page.getByRole('slider',{name:'嘴巴开合',exact:true});
-    await mouth.fill('0.25');
-    await mouth.fill('0');
-    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
-    const interrupted=await canvas.screenshot();
-    assert.ok(rest.equals(interrupted),key+': interrupted blink left an eye closed');
+    // 在同一帧来源里先确认眨眼已经画出来，再改嘴型。必须在眨眼
+    // 自然结束前恢复，避免整页截图恰好抓到过渡帧或把自然结束当打断。
+    const interrupt=await page.evaluate(({blink,slider})=>new Promise(resolve=>{
+      const scene=document.querySelector('.av-canvas');
+      const value=slider.closest('label').querySelector('output');
+      const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+      function adjust(next){
+        set.call(slider,next);
+        slider.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+      requestAnimationFrame(()=>{
+        const neutral=scene.toDataURL('image/png');
+        blink.click();
+        const start=performance.now();
+        let stage=0;
+        const frame=()=>{
+          const elapsed=performance.now()-start;
+          if(elapsed>=435)return resolve({restored:false,stage,elapsed,value:value.textContent});
+          const png=scene.toDataURL('image/png');
+          if(stage===0&&png!==neutral){
+            adjust('0.25');
+            stage=1;
+          }else if(stage===1&&value.textContent==='0.25'){
+            adjust('0');
+            stage=2;
+          }else if(stage===2&&value.textContent==='0'&&png===neutral){
+            return resolve({restored:true,stage,elapsed});
+          }
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      });
+    }),{blink:await page.getByRole('button',{name:'预览眨眼'}).elementHandle(),slider:await mouth.elementHandle()});
+    assert.ok(interrupt.restored,key+': changing the mouth did not interrupt a visible blink: '+JSON.stringify(interrupt));
     const turn=page.getByRole('slider',{name:'转头',exact:true});
     assert.equal(await turn.getAttribute('min'),'-10');
     assert.equal(await turn.getAttribute('max'),'10');
