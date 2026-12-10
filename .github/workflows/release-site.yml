@@ -1,8 +1,13 @@
 name: Release validated static toolbox
 
-# 仅手动执行；main 的普通更新不发布站点，更不会自动连接生产。
+# 仅手动执行；默认分支的普通更新不发布站点，也不会连接生产。
 on:
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Optional full commit SHA to guard against default branch movement'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -12,8 +17,95 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-site:
+  preflight:
     if: github.repository == 'ixiaoyy/parallel-lines-tools' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - name: Verify target and look for a complete existing release
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REVISION: ${{ github.sha }}
+          SITE_TAG: site-${{ github.sha }}
+          REQUESTED_SHA: ${{ inputs.expected_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = ixiaoyy/parallel-lines-tools
+          test -n "$DEFAULT_BRANCH"
+          test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ ]]
+          if [ -n "$REQUESTED_SHA" ] && [ "$REQUESTED_SHA" != "$REVISION" ]; then
+            echo 'Dispatch resolved to a different application revision; refusing to build.' >&2
+            exit 1
+          fi
+          test "$(gh api "repos/$GH_REPO" --jq '.private')" = false
+          SCRATCH=$(mktemp -d)
+          export SCRATCH
+          fetch_if_present() {
+            local endpoint=$1 output=$2
+            if gh api "repos/$GH_REPO/$endpoint" >"$output" 2>"$SCRATCH/api-error.log"; then
+              printf '%s' present
+            elif grep -q 'HTTP 404' "$SCRATCH/api-error.log"; then
+              printf '%s' absent
+            else
+              cat "$SCRATCH/api-error.log" >&2
+              return 1
+            fi
+          }
+          TAG_STATE=$(fetch_if_present "git/ref/tags/$SITE_TAG" "$SCRATCH/tag.json")
+          RELEASE_STATE=$(fetch_if_present "releases/tags/$SITE_TAG" "$SCRATCH/release.json")
+          if [ "$TAG_STATE:$RELEASE_STATE" = absent:absent ]; then
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$TAG_STATE:$RELEASE_STATE" != present:present ]; then
+            echo 'An incomplete tag or release already exists; investigate without overwriting it.' >&2
+            exit 1
+          fi
+          # Reuse only the same immutable commit with both published assets and a matching receipt.
+          # Do not download the bundle again or trigger a production deploy here.
+          gh release download "$SITE_TAG" --repo "$GH_REPO" --pattern deployment-receipt.json --dir "$SCRATCH"
+          python3 -I - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+
+          root = Path(os.environ["SCRATCH"])
+          repo, revision, tag = (os.environ[key] for key in ("GH_REPO", "REVISION", "SITE_TAG"))
+          ref = json.loads((root / "tag.json").read_text())
+          release = json.loads((root / "release.json").read_text())
+          assert ref["ref"] == f"refs/tags/{tag}"
+          assert ref["object"]["type"] == "commit" and ref["object"]["sha"] == revision
+          assert release["tag_name"] == tag and not release["draft"] and not release["prerelease"]
+          assets = {asset["name"]: asset for asset in release["assets"]}
+          receipt_name, bundle_name = "deployment-receipt.json", "toolbox-dist.tar.gz"
+          assert len(release["assets"]) == 2 and set(assets) == {receipt_name, bundle_name}
+          for asset in assets.values():
+              assert asset["state"] == "uploaded" and asset["size"] > 0
+              assert re.fullmatch(r"sha256:[a-f0-9]{64}", asset.get("digest") or "")
+          received = (root / receipt_name).read_bytes()
+          assert len(received) == assets[receipt_name]["size"]
+          assert "sha256:" + hashlib.sha256(received).hexdigest() == assets[receipt_name]["digest"]
+          receipt = json.loads(received)
+          assert receipt["schema"] == 1 and receipt["applicationRevision"] == revision
+          bundle = receipt["bundle"]
+          assert bundle["file"] == bundle_name
+          assert bundle["url"] == f"https://github.com/{repo}/releases/download/{tag}/{bundle_name}"
+          assert bundle["bytes"] == assets[bundle_name]["size"]
+          assert "sha256:" + bundle["sha256"] == assets[bundle_name]["digest"]
+          PY
+          echo 'build=false' >> "$GITHUB_OUTPUT"
+          printf 'Reused verified static release [%s](https://github.com/%s/releases/tag/%s); no build or production deploy ran.\n' \
+            "$SITE_TAG" "$GH_REPO" "$SITE_TAG" >> "$GITHUB_STEP_SUMMARY"
+
+  release-site:
+    needs: preflight
+    if: needs.preflight.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
@@ -34,25 +126,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Verify public target, lock and new immutable release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$GH_REPO" = ixiaoyy/parallel-lines-tools
-          test "$(gh api "repos/$GH_REPO" --jq '.private')" = false
-          [[ "$APPLICATION_REVISION" =~ ^[a-f0-9]{40}$ ]]
-          test -s media-core.lock.json
-          for ENDPOINT in "git/ref/tags/$SITE_TAG" "releases/tags/$SITE_TAG"; do
-            if gh api "repos/$GH_REPO/$ENDPOINT" --silent 2>"$RUNNER_TEMP/site-preflight-error.log"; then
-              echo 'Refusing to overwrite an existing site tag or release.' >&2
-              exit 1
-            elif ! grep -q 'HTTP 404' "$RUNNER_TEMP/site-preflight-error.log"; then
-              cat "$RUNNER_TEMP/site-preflight-error.log" >&2
-              exit 1
-            fi
-          done
+      - name: Require the pinned media core lock
+        run: test -s media-core.lock.json
 
       - uses: actions/setup-node@v4
         with:
