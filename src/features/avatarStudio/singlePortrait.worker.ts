@@ -5,15 +5,17 @@ import modelUrl from './vendor/face-detection-yunet-2026may.onnx?url';
 
 type Point = { x: number; y: number };
 type Box = Point & { w: number; h: number };
-export type LocatedPortrait = { face: Box; left: Point; right: Point; mouth: Point };
+export type LocatedPortrait = { face: Box; left: Point; right: Point; nose: Point; mouth: Point };
 export type LocateResult = { landmarks: LocatedPortrait } | { error: 'face' | 'eyes' | 'runtime' };
 type Detection = { face: Box; points: Point[]; score: number };
 
 const INPUT = 640;
 env.wasm.numThreads = 1;
 env.wasm.wasmPaths = {
-  mjs: new URL(wasmModuleUrl, self.location.origin).href,
-  wasm: new URL(wasmUrl, self.location.origin).href
+  // 工作树的 node_modules 可能是 Windows 目录联接。开发服务从站点根访问它，
+  // 避免 Vite 的外部文件 URL 回退成 HTML；构建仍使用指纹化的本站资源。
+  mjs: new URL(import.meta.env.DEV ? '/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs' : wasmModuleUrl, self.location.origin).href,
+  wasm: new URL(import.meta.env.DEV ? '/node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm' : wasmUrl, self.location.origin).href
 };
 
 function overlap(a: Box, b: Box): number {
@@ -95,7 +97,7 @@ async function locate(image: ImageBitmap): Promise<LocateResult> {
       nose.x < right.x + gap * .17 || nose.x > left.x - gap * .17 ||
       mouth.y <= eyeY + gap * .37 || mouth.y >= eyeY + gap * 1.34 ||
       [right,left,mouth].some(p=>p.x<=0||p.y<=0||p.x>=image.width||p.y>=image.height)) return {error:'eyes'};
-  return {landmarks: {face,left,right,mouth}};
+  return {landmarks: {face,left,right,nose,mouth}};
 }
 
 self.addEventListener('message', async (event: MessageEvent<ImageBitmap>) => {

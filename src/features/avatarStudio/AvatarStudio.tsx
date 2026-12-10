@@ -120,7 +120,7 @@ export default function AvatarStudio() {
   const gaze=useRef<{x:number;y:number}|null>(null);
   const capture=useRef(false);
   const portraitRequest=useRef<AbortController|null>(null);
-  const portraitAction=useRef<{model:IkiModel; kind:'blink'|'mouth'; start:number}|null>(null);
+  const portraitActions=useRef<Partial<Record<'blink'|'mouth',{model:IkiModel; start:number}>>>({});
 
   useEffect(()=>()=>portraitRequest.current?.abort(),[]);
 
@@ -165,18 +165,19 @@ export default function AvatarStudio() {
         for(const [id,value] of Object.entries(values)) if(valid.has(id))instance.setParameter(id,value);
       }
       if(follow&&gaze.current){ instance.setParameter(P.EyeballX,gaze.current.x*.68);instance.setParameter(P.EyeballY,gaze.current.y*.55); }
-      // 短动作只改预览帧；结束后恢复参数，不写入草稿或导出姿势。
-      const demo=portraitAction.current;
-      if(demo&&demo.model===model){
+      // 眨眼和张嘴各自覆盖预览帧，不动转头角度或写入草稿；可叠加两个动作。
+      for(const kind of ['blink','mouth'] as const){
+        const demo=portraitActions.current[kind];
+        if(demo?.model!==model)continue;
         const elapsed=time-demo.start;
-        const duration=demo.kind==='blink'?440:760;
+        const duration=kind==='blink'?440:760;
         const amount=Math.max(0,Math.min(1,elapsed/85,(duration-elapsed)/130));
-        const ids=demo.kind==='blink'?[P.EyeOpenLeft,P.EyeOpenRight]:[P.MouthOpen];
+        const ids=kind==='blink'?[P.EyeOpenLeft,P.EyeOpenRight]:[P.MouthOpen];
         for(const id of ids){
           const base=values[id]??valid.get(id)?.default??0;
-          instance.setParameter(id,base+((demo.kind==='blink'?0:1)-base)*amount);
+          instance.setParameter(id,base+((kind==='blink'?0:1)-base)*amount);
         }
-        if(elapsed>=duration)portraitAction.current=null;
+        if(elapsed>=duration)delete portraitActions.current[kind];
       }
       if(capture.current) {
         capture.current=false;
@@ -207,6 +208,7 @@ export default function AvatarStudio() {
 
   /** 成功绑定或读取后才替换当前预览；取消或失败保留正在编辑的角色。 */
   function openImported(next:IkiModel){
+    portraitActions.current={};
     setError(null);setChat(false);setExternal(next);setPose({});setIdle(next.generator?.tool!==SINGLE_PORTRAIT_TOOL);setTab('pose');
     setStatus(['导入成功。文件未上传。','Imported locally. No files were uploaded.']);
   }
@@ -222,7 +224,9 @@ export default function AvatarStudio() {
       if(request.signal.aborted)return;
       setTracking(false);
       openImported(portrait);
-      setStatus(['角色已生成。可以试试眨眼和张嘴。','Avatar ready. Try a blink or opening its mouth.']);
+      setStatus(portrait.parameters.some(param=>param.id===P.AngleX)
+        ? ['角色已生成。拖动「转头」滑杆，再试试眨眼或张嘴。','Avatar ready. Drag the head turn slider, then try blinking or opening its mouth.']
+        : ['角色已生成。当前图片暂不支持转头，可以预览眨眼和张嘴。','Avatar ready. This image cannot turn its head, but can blink and open its mouth.']);
     } catch(error) {
       if(request.signal.aborted)return;
       const issue=error instanceof Error?error.message:'';
@@ -263,10 +267,12 @@ export default function AvatarStudio() {
     }finally{setImporting(false);}
   }
   function updateParam(p:IkiParameter,value:number){
-    portraitAction.current=null;setIdle(false);setPose(values=>({...values,[p.id]:value}));player.current?.setParameter(p.id,value);
+    // 转头滑杆可在短动作播放时继续拖动；手动调眼睛或嘴时仍结束短动作。
+    if(p.id!==P.AngleX)portraitActions.current={};
+    setIdle(false);setPose(values=>({...values,[p.id]:value}));player.current?.setParameter(p.id,value);
   }
   function changeExpression(values:Record<string,number>){
-    portraitAction.current=null;setTracking(false);setIdle(false);setPose(values);
+    portraitActions.current={};setTracking(false);setIdle(false);setPose(values);
     model?.parameters.forEach(p=>player.current?.setParameter(p.id,values[p.id]??p.default));
   }
   async function storeDraft(){
@@ -294,10 +300,11 @@ export default function AvatarStudio() {
   const selectWarm=()=>{setExternal(null);setWarm(true);setLook(warmLook);setPose({});};
   const ready=!!model&&!loading&&!error;
   const singlePortrait=model?.generator?.tool===SINGLE_PORTRAIT_TOOL;
+  const portraitTurn=singlePortrait?byId.get(P.AngleX):undefined;
   function previewPortrait(kind:'blink'|'mouth'){
     if(!ready||!model)return;
-    changeExpression({});
-    portraitAction.current={model,kind,start:performance.now()};
+    setTracking(false);setIdle(false);
+    portraitActions.current[kind]={model,start:performance.now()};
   }
   const chatMood=(mood:ChatMood)=>{
     if(!ready)return;
@@ -340,18 +347,19 @@ export default function AvatarStudio() {
           {loading&&<div className="av-stage-status" role="status">{t('正在装配角色…','Preparing character…')}</div>}
           {error&&<div className="av-stage-status" role="alert">{error==='WebGL2'?t('当前浏览器无法启动 WebGL2。可试试新版 Edge 或 Chrome。','WebGL2 is unavailable. Try a recent Edge or Chrome.'):t('角色未能加载：','Could not load the avatar: ')+error}</div>}
         </div>
+        {ready&&portraitTurn&&<div className="av-single-turn">{slider(portraitTurn)}</div>}
         <div className="av-stage-actions">{warm&&!external&&<button type="button" className={chat?'':'av-primary'} disabled={!ready} aria-pressed={chat} onClick={()=>{setChat(!chat);if(chat)changeExpression({});}}>{chat?t('回到编辑','Back to editing'):t('和小暖聊聊','Chat with Xiaonuan')}</button>}{singlePortrait?<><button type="button" disabled={!ready} onClick={()=>previewPortrait('blink')}>{t('预览眨眼','Preview blink')}</button><button type="button" disabled={!ready} onClick={()=>previewPortrait('mouth')}>{t('预览张嘴','Preview mouth opening')}</button></>:<><label><input type="checkbox" checked={idle} onChange={e=>setIdle(e.currentTarget.checked)}/>{t('待机动作','Idle motion')}</label><label><input type="checkbox" checked={tracking} onChange={e=>setTracking(e.currentTarget.checked)}/>{t('视线跟随','Follow pointer')}</label></>}<button type="button" disabled={!ready} onClick={()=>changeExpression({})}>{t('重置姿势','Reset pose')}</button></div>
         <div className="av-save"><button className="av-primary" type="button" disabled={!ready} onClick={()=>void storeDraft()}>{t('保存到本机','Save locally')}</button><button type="button" disabled={!ready} onClick={()=>{capture.current=true;}}>{t('记录效果 · PNG','Capture PNG')}</button><button type="button" disabled={!ready} onClick={exportModel}>{t('导出 .iki','Export .iki')}</button></div>
         <p role="status" className="av-message">{status?l(status):importing?t('正在读取本机素材…','Reading local files…'):t('保存只在此浏览器。导出 .iki 可以带到另一台设备。','Your draft stays in this browser. Export an .iki file to move it.')}</p>
       </section>
       <aside className="av-right" aria-label={t('参数面板','Parameter panel')}>
-        {chat?<Suspense fallback={<p role="status">{t('正在打开聊天…','Opening chat…')}</p>}><AvatarChat zh={zh} onMood={chatMood}/></Suspense>:<><div className="av-panel-head"><h2>{t('参数控制','Parameters')}</h2><span>{model?.parameters.filter(p=>!springOutputs.has(p.id)).length??'–'} {t('项','knobs')}</span></div>
+        {chat?<Suspense fallback={<p role="status">{t('正在打开聊天…','Opening chat…')}</p>}><AvatarChat zh={zh} onMood={chatMood}/></Suspense>:<><div className="av-panel-head"><h2>{t('参数控制','Parameters')}</h2><span>{model?.parameters.filter(p=>!springOutputs.has(p.id)&&p.id!==portraitTurn?.id).length??'–'} {t('项','knobs')}</span></div>
         <div className="av-tabs"><button type="button" aria-pressed={tab==='pose'} onClick={()=>setTab('pose')}>{t('动作','Pose')}</button><button type="button" aria-pressed={tab==='look'} onClick={()=>setTab('look')}>{t('形象','Appearance')}</button></div>
         <div className="av-controls">
           {tab==='look' ? external?<p>{t('自带素材的外形由原图决定，可在「动作」里调节姿态。','Imported artwork keeps its own look. Adjust its motion in Pose.')}</p>:warm?<section><h3>{t('原画配色','Illustration colors')}</h3><div className="av-colors">{colors.slice(0,2).map(c=><label key={c.id}>{t(c.id==='hair'?'头发色调':'瞳孔色调',c.id==='hair'?'Hair tint':'Iris tint')}<input type="color" value={look.palette[c.id]} onChange={e=>{const color=e.currentTarget.value;setLook(v=>({...v,palette:{...v.palette,[c.id]:color}}));}}/></label>)}</div><Range name={t('面部亮度','Face brightness')} min={-30} max={0} step={1} value={look.skin} onChange={skin=>setLook(v=>({...v,skin}))}/><p>{t('保留原画线条与笔触；可切换其他预设调整脸型和发长。','Keeps the original artwork; switch presets for face shape and hair length.')}</p></section>:<>
             <section><h3>{t('配色','Palette')}</h3><div className="av-colors">{colors.map(c=><label key={c.id}>{l(c.name)}<input aria-label={l(c.name)} type="color" value={look.palette[c.id]} onChange={e=>{const color=e.currentTarget.value;setLook(v=>({...v,palette:{...v.palette,[c.id]:color}}));}}/></label>)}</div></section>
             <section><h3>{t('轮廓尺寸','Shape')}</h3>{lookSliders.map(s=><Range key={s.id} name={l(s.name)} min={-30} max={30} step={1} value={look[s.id]} onChange={value=>setLook(v=>({...v,[s.id]:value}))}/>)}<label className="av-accessory"><input type="checkbox" checked={look.accessory} onChange={e=>{const accessory=e.currentTarget.checked;setLook(v=>({...v,accessory}));}}/>{t('星形配饰','Star accessories')}</label></section></>:<>
-           {groups.map(g=>{const list=g.ids.flatMap(id=>byId.get(id)??[]);return list.length?<section key={g.name[1]}><h3>{l(g.name)}</h3>{list.map(slider)}</section>:null;})}
+           {groups.map(g=>{const list=g.ids.flatMap(id=>id===portraitTurn?.id?[]:byId.get(id)??[]);return list.length?<section key={g.name[1]}><h3>{l(g.name)}</h3>{list.map(slider)}</section>:null;})}
            {advanced.length>0&&<section><h3>{t('更多参数','More parameters')}</h3>{advanced.map(slider)}</section>}
           </>}
         </div></>}

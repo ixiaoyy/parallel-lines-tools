@@ -106,7 +106,8 @@ export default defineConfig({
   },
   optimizeDeps: {
     // Worker 按需直接加载 WASM 模块，避免第一次选图时触发共享预构建缓存重载。
-    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web/wasm']
+    // 这个 .mjs 取的是资源 URL；开发环境不能把它预打包成依赖模块。
+    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web/wasm', '@avatar-ort-module?url']
   },
   test: {
     globals: true,

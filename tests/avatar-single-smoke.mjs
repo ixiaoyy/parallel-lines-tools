@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const out=process.env.AVATAR_PROOFS || 'test-results/avatar-single';
-const extra=process.argv[2];
+let extra=process.argv[2];
 const external=process.env.AVATAR_STUDIO_BASE_URL;
 await fs.mkdir(out,{recursive:true});
 const app=external?null:await createServer({server:{host:'127.0.0.1',port:0,strictPort:true},clearScreen:false});
@@ -45,10 +45,48 @@ try {
   const [flat]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'记录效果 · PNG'}).click()]);
   const fixture=path.join(out,'xiaonuan-flat.png');
   await flat.saveAs(fixture); // 真正传入的是合成后的单张位图，不传入贴图、坐标或 Iki 模型。
+  if(!extra){
+    await page.getByRole('button',{name:'暮蓝',exact:true}).click();
+    await page.getByText('正在装配角色…',{exact:true}).waitFor();
+    await live.waitFor();
+    await page.getByRole('button',{name:'重置姿势'}).click();
+    const [second]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'记录效果 · PNG'}).click()]);
+    extra=path.join(out,'twilight-flat.png');
+    await second.saveAs(extra);
+  }
   const canvas=page.getByLabel('数字人预览画布',{exact:true});
+  const settled=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
+  const poseShot=async (key,suffix)=>{
+    await settled();
+    return canvas.screenshot({path:path.join(out,key+'-'+suffix+'.png')});
+  };
+  async function fixedBackground(a,b){
+    return page.evaluate(async (images)=>{
+      const pixels=await Promise.all(images.map(async source=>{
+        const img=new Image();
+        img.src='data:image/png;base64,'+source;
+        await img.decode();
+        const pixels=document.createElement('canvas');
+        pixels.width=img.width;pixels.height=img.height;
+        const ctx=pixels.getContext('2d');
+        ctx.drawImage(img,0,0);
+        return ctx.getImageData(0,0,img.width,img.height);
+      }));
+      const [left,right]=pixels;
+      if(left.width!==right.width||left.height!==right.height)return false;
+      for(let y=0;y<left.height;y++){
+        if(y>=left.height*.11&&y<left.height*.79)continue;
+        for(let x=0;x<left.width*4;x++){
+          const p=y*left.width*4+x;
+          if(left.data[p]!==right.data[p])return false;
+        }
+      }
+      return true;
+    },[a.toString('base64'),b.toString('base64')]);
+  }
   const select=page.getByLabel('选择一张立绘',{exact:true});
   const failure=page.getByRole('region',{name:'单图生成角色'}).getByRole('alert');
-  const generated=page.getByText('角色已生成。可以试试眨眼和张嘴。',{exact:true});
+  const generated=page.getByText(/^角色已生成。/);
   const make=async (file, key)=>{
     const since=performance.now();
     await select.setInputFiles(file);
@@ -94,11 +132,74 @@ try {
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
     const interrupted=await canvas.screenshot();
     assert.ok(rest.equals(interrupted),key+': interrupted blink left an eye closed');
+    const turn=page.getByRole('slider',{name:'转头',exact:true});
+    assert.equal(await turn.getAttribute('min'),'-10');
+    assert.equal(await turn.getAttribute('max'),'10');
+    const closed=page.getByRole('slider',{name:'左眼开合',exact:true});
+    const closedRight=page.getByRole('slider',{name:'右眼开合',exact:true});
+    await turn.fill('-10');
+    const left=await poseShot(key,'turn-left');
+    await turn.fill('10');
+    const right=await poseShot(key,'turn-right');
+    assert.ok(!left.equals(right)&&!left.equals(rest)&&!right.equals(rest),key+': both turn directions must visibly differ from neutral');
+    assert.ok(await fixedBackground(left,right),key+': turning moved stationary background or shoulders');
+    await turn.fill('0');
+    assert.ok(rest.equals(await poseShot(key,'turn-neutral')),key+': returning the turn slider to zero changed the original pose');
+    for(const [direction,value] of [['left','-10'],['right','10']]){
+      await turn.fill(value);
+      const baseline=direction==='left'?left:right;
+      await closed.fill('0'); await closedRight.fill('0');
+      const withBlink=await poseShot(key,'turn-'+direction+'-blink');
+      await mouth.fill('1');
+      const withBoth=await poseShot(key,'turn-'+direction+'-blink-mouth');
+      assert.ok(!baseline.equals(withBlink)&&!withBlink.equals(withBoth),key+': blink and mouth did not both change the turned preview');
+      assert.equal(await turn.inputValue(),value);
+      await closed.fill('1'); await closedRight.fill('1'); await mouth.fill('0');
+    }
+    // 在两个短动作还在播放时拖动转头；完成后动作应恢复，角度仍由滑杆保持。
+    const blinkButton=await page.getByRole('button',{name:'预览眨眼'}).elementHandle();
+    const mouthButton=await page.getByRole('button',{name:'预览张嘴'}).elementHandle();
+    const turnInput=await turn.elementHandle();
+    const moving=await page.evaluate(({blink,mouth,head})=>new Promise(resolve=>{
+      const scene=document.querySelector('.av-canvas');
+      const samples=new Set();
+      const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+      blink.click();mouth.click();
+      const start=performance.now();
+      let turned=false;
+      const frame=()=>{
+        const elapsed=performance.now()-start;
+        if(elapsed>=105&&!turned){
+          set.call(head,'-10');
+          head.dispatchEvent(new Event('input',{bubbles:true}));
+          turned=true;
+        }
+        samples.add(scene.toDataURL('image/png'));
+        if(elapsed<900)requestAnimationFrame(frame);
+        else resolve(samples.size);
+      };
+      requestAnimationFrame(frame);
+    }),{blink:blinkButton,mouth:mouthButton,head:turnInput});
+    assert.ok(moving>=4,key+': turning during blink and mouth preview did not render intermediate poses');
+    assert.equal(await turn.inputValue(),'-10');
+    assert.ok(left.equals(await poseShot(key,'turn-after-preview')),key+': preview changed the selected angle or left an expression applied');
+
     const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'导出 .iki'}).click()]);
     const model=JSON.parse(await fs.readFile(await download.path(),'utf8'));
     assert.equal(model.generator.tool,'pingx-single-portrait@0.1');
     assert.equal(model.parts.length,4);
     assert.ok(model.parts.slice(1).every(part=>part.bindings.length===1));
+    assert.ok(model.parts.every(part=>part.mesh&&part.warps.some(warp=>warp.parameter==='ParamAngleX')));
+    assert.equal(model.parameters.find(param=>param.id==='ParamAngleX').default,-10);
+    if(key==='xiaonuan'){
+      await page.getByLabel('打开 .iki 模型',{exact:true}).setInputFiles({
+        name:'single-turn.iki',mimeType:'application/json',buffer:await fs.readFile(await download.path())
+      });
+      await page.getByText('导入成功。文件未上传。',{exact:true}).waitFor();
+      await live.waitFor();
+      assert.equal(await turn.inputValue(),'-10');
+      assert.ok(left.equals(await poseShot(key,'turn-reopened')),key+': exported turn did not reopen at the same pose');
+    }
     stats.push({input:key,ms,width:model.canvas.width,height:model.canvas.height});
   };
   await make(fixture,'xiaonuan');
@@ -115,14 +216,41 @@ try {
   await select.setInputFiles({name:'no-person.png',mimeType:'image/png',buffer:Buffer.from(invalid,'base64')});
   await failure.filter({hasText:'没有找到一张清楚的正脸'}).waitFor({timeout:40_000});
   await page.getByRole('button',{name:'预览张嘴'}).waitFor();
+  assert.equal(await page.getByRole('slider',{name:'转头',exact:true}).inputValue(),'-10');
+  // 偏斜原图仍能做表情时，只不提供转头。测试素材也只传一张 PNG。
+  const tilted=await page.evaluate(async encoded=>{
+    const img=new Image();
+    img.src='data:image/png;base64,'+encoded;
+    await img.decode();
+    const flat=document.createElement('canvas');
+    flat.width=img.width;flat.height=img.height;
+    const ctx=flat.getContext('2d');
+    ctx.translate(flat.width/2,flat.height/2);
+    ctx.rotate(.16);
+    ctx.drawImage(img,-flat.width/2,-flat.height/2);
+    return flat.toDataURL().split(',')[1];
+  },(await fs.readFile(fixture)).toString('base64'));
+  await select.setInputFiles({name:'tilted.png',mimeType:'image/png',buffer:Buffer.from(tilted,'base64')});
+  await page.getByText(/当前图片暂不支持转头/).waitFor({timeout:40_000});
+  await live.waitFor();
+  await page.getByRole('slider',{name:'转头',exact:true}).waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'预览张嘴'}).waitFor();
   const mobile=await browser.newPage({viewport:{width:390,height:844},locale:'zh-CN',isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce'});
   await monitor(mobile);
   await mobile.goto(route,{waitUntil:'domcontentloaded'});
   const mobileFile=mobile.getByLabel('选择一张立绘',{exact:true});
   await mobileFile.setInputFiles(extra||fixture);
-  await mobile.getByText('角色已生成。可以试试眨眼和张嘴。',{exact:true}).waitFor({timeout:40_000});
+  await mobile.getByText(/^角色已生成。/).waitFor({timeout:40_000});
   await mobile.getByRole('button',{name:'预览张嘴'}).waitFor({timeout:10_000});
   await mobile.getByText('LIVE / IKI',{exact:true}).waitFor();
+  const mobileTurn=mobile.getByRole('slider',{name:'转头',exact:true});
+  await mobileTurn.fill('10');
+  await mobile.getByRole('button',{name:'预览张嘴'}).click();
+  assert.equal(await mobileTurn.inputValue(),'10');
+  const sliderBox=await mobileTurn.boundingBox();
+  const blinkBox=await mobile.getByRole('button',{name:'预览眨眼'}).boundingBox();
+  assert.ok(sliderBox&&blinkBox&&sliderBox.y>=0&&blinkBox.y+blinkBox.height<=844,
+    'Mobile turn and expression controls cannot be used together in the viewport');
   assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
   await mobile.screenshot({path:path.join(out,'mobile.png')});
   assert.deepEqual(unexpected,[]);
