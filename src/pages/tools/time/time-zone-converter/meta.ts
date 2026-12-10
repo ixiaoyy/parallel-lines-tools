@@ -3,7 +3,16 @@ import { lazy } from 'react';
 
 export const tool = defineTool('time', {
   path: 'time-zone-converter',
-  icon: 'material-symbols:public',
+  addedAt: '2026-12-08T16:30:18+08:00',
+  // 随目录提供地球图标，首页与分类页无需在线加载图标。
+  icon: {
+    width: 24,
+    height: 24,
+    body:
+      '<g fill="none" stroke="currentColor" stroke-width="1.8">' +
+      '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/>' +
+      '<path d="M3 12h18"/></g>'
+  },
   keywords: [
     'time zone converter',
     'timezone converter',

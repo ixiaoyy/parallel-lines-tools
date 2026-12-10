@@ -7,6 +7,7 @@ export const avatarStudioTool: DefinedTool = {
   type: 'ai-creative',
   alternativeCategories: ['design'],
   path: 'ai-creative/avatar-studio',
+  addedAt: '2026-12-10T10:02:37+08:00',
   name: 'translation:avatarStudio.title',
   description: 'translation:avatarStudio.description',
   shortDescription: 'translation:avatarStudio.shortDescription',

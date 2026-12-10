@@ -7,6 +7,7 @@ const resumeApps: DefinedTool[] = import.meta.env.VITE_RESUME_ENTRY_ENABLED === 
   {
     type: 'office',
     path: 'office/resume',
+    addedAt: '2026-12-02T16:31:53+08:00',
     externalUrl: 'https://pingxingxian.space/resume/dashboard/documents/import',
     name: 'translation:externalApps.resume.title',
     description: 'translation:externalApps.resume.description',
@@ -22,6 +23,7 @@ export const externalApps: DefinedTool[] = [
   {
     type: 'developer',
     path: 'developer/cc-switch',
+    addedAt: '2026-12-04T11:23:21+08:00',
     // 直链固定到已核验的官方 Windows x64 便携包；工具箱不托管二进制。
     externalUrl:
       'https://github.com/farion1231/cc-switch/releases/download/v4.0.47/CC-Switch-v4.0.47-Windows-Portable.zip',

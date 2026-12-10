@@ -11,6 +11,7 @@ import { ThemeProvider } from '@mui/material';
 import { lightTheme } from '../config/muiConfig';
 import Hero from './Hero';
 import {
+  getRecentTools,
   pickWorkbenchTools,
   untilWorkbenchDayChanges,
   workbenchDay
@@ -209,6 +210,74 @@ it('keeps the same shortlist for a Beijing date and changes it at midnight', () 
   expect(pickWorkbenchTools([one], workbenchDay(before))).toEqual([one]);
 });
 
+it('lists at most three tools in descending order of addition, including on the same day', () => {
+  const [undated, ...entries] = catalogTools.slice(0, 5);
+  const dates = [
+    '2026-12-02T16:01:11+08:00',
+    '2026-12-09T16:00:00+08:00',
+    '2026-12-01T00:00:00Z',
+    '2026-12-02T08:31:53Z'
+  ];
+  const dated = entries.map((tool, index) => ({
+    ...tool,
+    addedAt: dates[index]
+  }));
+  expect(getRecentTools([{ ...undated, addedAt: undefined }, ...dated])).toEqual([
+    dated[1],
+    dated[3],
+    dated[0]
+  ]);
+});
+
+it('shows the latest tools between samples and creative tools, scoped to the current format', () => {
+  render(
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter>
+        <Hero />
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+  const row = { name: 'hero.newTools' };
+  expect(screen.getAllByRole('region')).toEqual([
+    screen.getByRole('region', { name: 'hero.workbench.label' }),
+    screen.getByRole('region', row),
+    screen.getByRole('region', { name: 'hero.workbench.creative' })
+  ]);
+  const recentLinks = () =>
+    within(screen.getByRole('region', row)).getAllByRole('link');
+  const avatar = 'translation:avatarStudio.title';
+  const timeZone = 'time:timeZoneConverter.title';
+  const ccSwitch = 'translation:externalApps.ccSwitch.title';
+  const titles = () => recentLinks().map((link) => link.textContent);
+  expect(titles()).toEqual([avatar, timeZone, ccSwitch]);
+  expect(recentLinks()[0]).toHaveAttribute('href', '/ai-creative/avatar-studio');
+  expect(recentLinks()[1]).toHaveAttribute('href', '/time/time-zone-converter');
+  expect(recentLinks()[2]).toHaveAttribute('target', '_blank');
+  expect(recentLinks()[2]).toHaveAttribute('rel', 'noopener noreferrer');
+  const creative = within(
+    screen.getByRole('region', { name: 'hero.workbench.creative' })
+  );
+  expect(
+    creative.getByRole('link', { name: 'translation:externalApps.jimeng.title' })
+  ).toHaveAttribute('href', 'https://jimeng.jianying.com/ai-tool/tools');
+
+  fireEvent.click(screen.getByRole('button', { name: 'catalog.formats.online' }));
+  const newestOtherOnline = catalogTools.some(
+    ({ path }) => path === 'office/resume'
+  )
+    ? 'translation:externalApps.resume.title'
+    : 'translation:excelMerge.title';
+  expect(titles()).toEqual([avatar, timeZone, newestOtherOnline]);
+  fireEvent.click(
+    screen.getByRole('button', { name: 'catalog.formats.desktop' })
+  );
+  expect(titles()).toEqual([ccSwitch]);
+  fireEvent.click(
+    screen.getByRole('button', { name: 'catalog.formats.extension' })
+  );
+  expect(screen.queryByRole('region', row)).not.toBeInTheDocument();
+});
+
 it('lets users switch the first display between two tools without navigating', () => {
   vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-26T09:00:00Z'));
   render(
@@ -244,7 +313,7 @@ it('lets users switch the first display between two tools without navigating', (
   expect(beadLink).not.toBeInTheDocument();
 });
 
-it('shows neither home samples nor task shortcuts when viewing a category', () => {
+it('omits home discovery sections when viewing a category', () => {
   render(
     <ThemeProvider theme={lightTheme}>
       <MemoryRouter>
@@ -257,5 +326,8 @@ it('shows neither home samples nor task shortcuts when viewing a category', () =
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole('region', { name: 'hero.workbench.creative' })
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('region', { name: 'hero.newTools' })
   ).not.toBeInTheDocument();
 });

@@ -27,6 +27,16 @@ const byPaths = (catalog: DefinedTool[], paths: readonly string[]) =>
 export const getCreativeHighlights = (catalog: DefinedTool[]) =>
   byPaths(catalog, creativePaths);
 
+/** 从已按使用形式筛选的公开目录中取最近添加的三项，不为未登记时间的工具补位。 */
+export function getRecentTools(catalog: DefinedTool[]): DefinedTool[] {
+  return catalog
+    .filter(
+      (tool): tool is DefinedTool & { addedAt: string } => !!tool.addedAt
+    )
+    .sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt))
+    .slice(0, 3);
+}
+
 /** 返回北京时间自然日编号。同一候选目录当天刷新结果不变。 */
 export const workbenchDay = (now = Date.now()) =>
   Math.floor((now + shanghaiOffsetMs) / dayMs);

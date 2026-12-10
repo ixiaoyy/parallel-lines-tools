@@ -13,7 +13,14 @@ import Typography from '@mui/material/Typography';
 import SearchIcon from '@mui/icons-material/Search';
 import KeyboardArrowDownRoundedIcon from '@mui/icons-material/KeyboardArrowDownRounded';
 import Grid from '@mui/material/Grid';
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react';
+import {
+  Fragment,
+  Suspense,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useState
+} from 'react';
 import {
   catalogTools,
   filterTools,
@@ -43,7 +50,7 @@ import ToolFormatFilter from './ToolFormatFilter';
 import ToolCatalogMeta from './ToolCatalogMeta';
 import CatalogToolCard from './CatalogToolCard';
 import WorkbenchPreview from './WorkbenchPreview';
-import { getCreativeHighlights } from '@tools/homeDiscovery';
+import { getCreativeHighlights, getRecentTools } from '@tools/homeDiscovery';
 
 const installationPreviewSize = 6;
 
@@ -62,7 +69,7 @@ const GroupItems = styled('ul')({
   padding: 0
 });
 
-function CreativeToolIcon({ tool }: { tool: DefinedTool }) {
+function HomeToolIcon({ tool }: { tool: DefinedTool }) {
   if (tool.path === 'ai-creative/jimeng') {
     return (
       <svg
@@ -166,6 +173,100 @@ function CreativeToolIcon({ tool }: { tool: DefinedTool }) {
       fontSize={20}
       color="#2575d6"
     />
+  );
+}
+
+/** 首页工具链接只加载名称所需的词条，站内直达、外部工具另页打开。 */
+function HomeToolLink({ tool }: { tool: DefinedTool }) {
+  const { t } = useTranslation([tool.name.split(':')[0] as I18nNamespaces]);
+  const url = getToolHref(tool);
+  return (
+    <Box
+      {...(tool.externalUrl
+        ? {
+            component: 'a' as const,
+            href: url,
+            target: '_blank',
+            rel: 'noopener noreferrer'
+          }
+        : { component: Link, to: url })}
+      sx={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        minHeight: 44,
+        gap: 1,
+        pr: { xs: 2.5, sm: 0 },
+        color: 'var(--home-ink)',
+        textDecoration: 'none',
+        fontSize: { xs: 14.5, md: 15.5 },
+        fontWeight: 500,
+        overflowWrap: 'anywhere',
+        '&:hover, &:focus-visible': {
+          color: 'primary.main',
+          textDecoration: 'underline'
+        }
+      }}
+    >
+      <HomeToolIcon tool={tool} />
+      {t(tool.name)}
+    </Box>
+  );
+}
+
+/** 首页两组工具入口共用标题与链接行；窄屏换行时不显示分隔线。 */
+function HomeToolRow({
+  titleId,
+  title,
+  entries
+}: {
+  titleId: string;
+  title: string;
+  entries: DefinedTool[];
+}) {
+  return (
+    <Box
+      component="section"
+      aria-labelledby={titleId}
+      sx={{ mt: { xs: 2.25, md: 2.5 } }}
+    >
+      <Typography
+        id={titleId}
+        component="h2"
+        sx={{
+          fontSize: { xs: 16, md: 17.5 },
+          fontWeight: 700,
+          color: 'var(--home-ink)',
+          mb: 0.75
+        }}
+      >
+        {title}
+      </Typography>
+      <Stack
+        direction="row"
+        alignItems="center"
+        useFlexGap
+        flexWrap="wrap"
+        rowGap={0.5}
+      >
+        {entries.map((tool, index) => (
+          <Fragment key={tool.path}>
+            {index > 0 && (
+              <Box
+                aria-hidden="true"
+                sx={{
+                  display: { xs: 'none', sm: 'block' },
+                  width: '1px',
+                  height: 15,
+                  bgcolor: 'var(--home-pipe)',
+                  mx: { sm: 2.5, md: 3.5 }
+                }}
+              />
+            )}
+            <HomeToolLink tool={tool} />
+          </Fragment>
+        ))}
+      </Stack>
+    </Box>
   );
 }
 
@@ -292,6 +393,7 @@ export default function Hero({
   const shortlist = filterToolsByFormat(catalogTools, format);
   const editorial = showShortcuts && !hasBookmarks && !installationFormat;
   const creative = editorial ? getCreativeHighlights(shortlist) : [];
+  const recent = showShortcuts ? getRecentTools(shortlist) : [];
 
   const searchControl = (
     <Autocomplete
@@ -480,77 +582,22 @@ export default function Hero({
         </>
       )}
 
+      {recent.length > 0 && (
+        <Suspense fallback={null}>
+          <HomeToolRow
+            titleId="home-recent-title"
+            title={t('hero.newTools')}
+            entries={recent}
+          />
+        </Suspense>
+      )}
+
       {creative.length > 0 && (
-        <Box
-          component="section"
-          aria-labelledby="home-creative-title"
-          sx={{ mt: { xs: 2.25, md: 2.5 } }}
-        >
-          <Typography
-            id="home-creative-title"
-            component="h2"
-            sx={{
-              fontSize: { xs: 16, md: 17.5 },
-              fontWeight: 700,
-              color: 'var(--home-ink)',
-              mb: 0.75
-            }}
-          >
-            {t('hero.workbench.creative')}
-          </Typography>
-          <Stack
-            direction="row"
-            alignItems="center"
-            useFlexGap
-            flexWrap="wrap"
-            rowGap={0.5}
-          >
-            {creative.map((tool, index) => (
-              <Fragment key={tool.path}>
-                {index > 0 && (
-                  <Box
-                    aria-hidden="true"
-                    sx={{
-                      display: { xs: 'none', sm: 'block' },
-                      width: '1px',
-                      height: 15,
-                      bgcolor: 'var(--home-pipe)',
-                      mx: { sm: 2.5, md: 3.5 }
-                    }}
-                  />
-                )}
-                <Box
-                  {...(tool.externalUrl
-                    ? {
-                        component: 'a' as const,
-                        href: getToolHref(tool),
-                        target: '_blank',
-                        rel: 'noopener noreferrer'
-                      }
-                    : { component: Link, to: getToolHref(tool) })}
-                  sx={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    minHeight: 38,
-                    gap: 1,
-                    pr: { xs: 2.5, sm: 0 },
-                    color: 'var(--home-ink)',
-                    textDecoration: 'none',
-                    fontSize: { xs: 14.5, md: 15.5 },
-                    fontWeight: 500,
-                    '&:hover': {
-                      color: 'primary.main',
-                      textDecoration: 'underline'
-                    }
-                  }}
-                >
-                  <CreativeToolIcon tool={tool} />
-                  {t(tool.name)}
-                </Box>
-              </Fragment>
-            ))}
-          </Stack>
-        </Box>
+        <HomeToolRow
+          titleId="home-creative-title"
+          title={t('hero.workbench.creative')}
+          entries={creative}
+        />
       )}
 
       {showShortcuts && children}

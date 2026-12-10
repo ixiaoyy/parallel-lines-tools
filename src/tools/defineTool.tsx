@@ -26,6 +26,8 @@ export interface ToolMeta {
   path: string;
   /** 仅合并普通目录入口；旧 path、路由和收藏仍使用完整库存。 */
   catalogParent?: string;
+  /** 首次加入工具箱目录的时间（含时区的 ISO 8601），供首页上新排序。 */
+  addedAt?: string;
   component: LazyExoticComponent<JSXElementConstructor<ToolComponentProps>>;
   keywords: string[];
   icon: IconifyIcon | string;
@@ -70,6 +72,7 @@ interface ToolDefinition {
   alternativeCategories?: ToolCategory[];
   path: string;
   catalogParent?: string;
+  addedAt?: ToolMeta['addedAt'];
   name: FullI18nKey;
   description: FullI18nKey;
   shortDescription: FullI18nKey;
@@ -135,6 +138,7 @@ export const defineTool = (
     i18n,
     alternativeCategories,
     catalogParent,
+    addedAt,
     pageActions
   } = options;
   const Component = component;
@@ -158,6 +162,7 @@ export const defineTool = (
     alternativeCategories,
     path: `${basePath}/${path}`,
     ...(catalogParent ? { catalogParent } : {}),
+    ...(addedAt ? { addedAt } : {}),
     name: i18n.name,
     icon,
     description: i18n.description,
