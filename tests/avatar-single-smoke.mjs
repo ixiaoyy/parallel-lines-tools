@@ -22,13 +22,22 @@ try {
   page.on('console',message=>{if(message.type()==='error'||message.text().startsWith('avatar_portrait_'))console.log(message.text());});
   page.on('response',response=>{if(response.status()>=400)console.log(response.status(),response.url());});
   page.on('requestfailed',request=>console.log(request.failure()?.errorText,request.url()));
-  await page.route('**/*',request=>{
-    if(!request.request().url().startsWith(base+'/')||request.request().method()!=='GET'){
-      unexpected.push(request.request().method()+' '+request.request().url());
-      return request.abort();
-    }
-    return request.continue();
-  });
+  async function monitor(target) {
+    await target.route('**/*',request=>{
+      const pending=request.request();
+      const url=pending.url(), method=pending.method();
+      // 生产已启用首屏统计。仅替换这个既有脚本的 GET，不提交测试浏览量，也不放行任何上传。
+      if(method==='GET' && url==='https://pingxingxian.space/traffic-collector.v1.js'){
+        return request.fulfill({contentType:'application/javascript',body:''});
+      }
+      if(!url.startsWith(base+'/')||method!=='GET'){
+        unexpected.push(method+' '+url);
+        return request.abort();
+      }
+      return request.continue();
+    });
+  }
+  await monitor(page);
   await page.goto(route,{waitUntil:'domcontentloaded'});
   const live=page.getByText('LIVE / IKI',{exact:true});
   await live.waitFor({timeout:60_000});
@@ -107,6 +116,7 @@ try {
   await failure.filter({hasText:'没有找到一张清楚的正脸'}).waitFor({timeout:40_000});
   await page.getByRole('button',{name:'预览张嘴'}).waitFor();
   const mobile=await browser.newPage({viewport:{width:390,height:844},locale:'zh-CN',isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce'});
+  await monitor(mobile);
   await mobile.goto(route,{waitUntil:'domcontentloaded'});
   const mobileFile=mobile.getByLabel('选择一张立绘',{exact:true});
   await mobileFile.setInputFiles(extra||fixture);
