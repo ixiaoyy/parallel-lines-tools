@@ -120,16 +120,6 @@ try{
   await expect(stage).toHaveAttribute('data-background','clear');
   const transparent=await inspectVideo(await download('录制 WebM','avatar-transparent.webm'));
   assert.ok(transparent.corner[3]<20&&transparent.center[3]>230,JSON.stringify(transparent));
-  const gif=new GifReader(await download('录制 GIF','avatar.gif'));
-  assert.equal(gif.numFrames(),30);
-  assert.equal(gif.loopCount(),0);
-  const frame=gif.frameInfo(0);
-  assert.equal(frame.transparent_index,0);
-  assert.equal(frame.delay,10);
-  const decoded=new Uint8Array(gif.width*gif.height*4);
-  gif.decodeAndBlitFrameRGBA(0,decoded);
-  assert.equal(decoded[3],0);
-  assert.ok(decoded.some((value,i)=>i%4===3&&value===255));
 
   await page.getByText('舞台工具',{exact:true}).click();
   await page.getByLabel('选择一张立绘',{exact:true}).setInputFiles({name:'portrait.png',mimeType:'image/png',buffer:original});
@@ -139,6 +129,13 @@ try{
   await button('手动微调五官').click();
   const dialog=page.getByRole('dialog',{name:'手动微调五官'});
   await expect(dialog).toBeVisible();
+  async function placeMarks(points){
+    for(const [index,part] of ['画面左眼','画面右眼','嘴'].entries()){
+      await dialog.getByRole('button',{name:(index+1)+'. '+part,exact:true}).click();
+      await dialog.getByRole('slider',{name:part+' · X',exact:true}).fill(String(points[index].x));
+      await dialog.getByRole('slider',{name:part+' · Y',exact:true}).fill(String(points[index].y));
+    }
+  }
   const geometry=await dialog.locator('.av-landmark-preview').evaluate(svg=>({
     width:svg.viewBox.baseVal.width,height:svg.viewBox.baseVal.height,
     points:Array.from(svg.querySelectorAll('g')).map(group=>{
@@ -147,9 +144,10 @@ try{
   }));
   const marker=dialog.getByRole('slider',{name:'画面左眼 · X'});
   const old=Number(await marker.inputValue());
-  await marker.fill('5');
+  // 让画面左眼越过右眼，直接触发眼序校验；靠边不一定是非法点位。
+  await marker.fill(String(Math.ceil(geometry.points[1].x)));
   await dialog.getByRole('button',{name:'应用标点'}).click();
-  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByRole('alert')).toHaveText('请检查左右眼顺序，以及嘴是否在双眼下方。');
   await marker.fill(String(old));
   await marker.press('ArrowRight');
   await expect(marker).toHaveValue(String(old+1));
@@ -181,18 +179,77 @@ try{
   await expect(live).toBeVisible();
   await button('手动微调五官').click();
   const x0=geometry.width/2,y0=geometry.height/2;
-  for(const [index,part] of ['画面左眼','画面右眼','嘴'].entries()){
-    const {x,y}=geometry.points[index];
-    const newX=Math.round(x0+Math.cos(angle)*(x-x0)-Math.sin(angle)*(y-y0));
-    const newY=Math.round(y0+Math.sin(angle)*(x-x0)+Math.cos(angle)*(y-y0));
-    await dialog.getByRole('button',{name:(index+1)+'. '+part,exact:true}).click();
-    await dialog.getByRole('slider',{name:part+' · X',exact:true}).fill(String(newX));
-    await dialog.getByRole('slider',{name:part+' · Y',exact:true}).fill(String(newY));
-  }
+  await placeMarks(geometry.points.map(({x,y})=>({
+    x:Math.round(x0+Math.cos(angle)*(x-x0)-Math.sin(angle)*(y-y0)),
+    y:Math.round(y0+Math.sin(angle)*(x-x0)+Math.cos(angle)*(y-y0))
+  })));
   await dialog.getByRole('button',{name:'应用标点'}).click();
   await expect(dialog).toBeHidden();
   await page.getByText(/当前图片暂不支持转头/).waitFor();
   await expect(page.getByRole('button',{name:'预览眨眼',exact:true})).toBeVisible();
+
+  // 两像素的嘴低于自动识别阈值；眼睛和衣领保留可精确检查的黑色、深蓝色像素。
+  const dotted=await page.evaluate(()=>{
+    const image=document.createElement('canvas');image.width=image.height=256;
+    const ctx=image.getContext('2d');
+    ctx.fillStyle='#000055';ctx.fillRect(71,184,114,50);
+    ctx.fillStyle='#240000';ctx.fillRect(123,213,10,10);
+    ctx.fillStyle='#e8c2a2';ctx.beginPath();ctx.ellipse(128,115,77,88,0,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#000000';
+    for(const x of [97,159]){ctx.beginPath();ctx.ellipse(x,100,8,12,0,0,Math.PI*2);ctx.fill();}
+    ctx.fillRect(127,151,2,2);
+    return image.toDataURL().split(',')[1];
+  });
+  await choosePicture.setInputFiles({name:'point-mouth.png',mimeType:'image/png',buffer:Buffer.from(dotted,'base64')});
+  await rejection.waitFor({timeout:40000});
+  await button('手动微调五官').click();
+  await placeMarks([{x:97,y:100},{x:159,y:100},{x:128,y:152}]);
+  const previous=await pixels();
+  // 模拟一次读取当前原图失败，验证合法标点不会被报成位置有误，并且可以直接重试。
+  await page.evaluate(()=>{
+    const prototype=CanvasRenderingContext2D.prototype, read=prototype.getImageData;
+    prototype.getImageData=function(...args){
+      if(this.canvas.width===256&&this.canvas.height===256&&args[2]===256&&args[3]===256){
+        prototype.getImageData=read;
+        throw new Error('Test: could not read the source image');
+      }
+      return read.apply(this,args);
+    };
+  });
+  await dialog.getByRole('button',{name:'应用标点'}).click();
+  await expect(dialog.getByRole('alert')).toHaveText('未能应用标点，当前角色未更改。请重试。');
+  assert.equal(await pixels(),previous,'A failed correction replaced the current avatar');
+  await page.screenshot({path:path.join(out,'point-mouth-landmarks.png')});
+  await dialog.getByRole('button',{name:'应用标点'}).click();
+  await expect(dialog).toBeHidden();
+  const previewMouth=button('预览张嘴');
+  await expect(previewMouth).toBeEnabled();
+  const closed=await pixels();
+  await previewMouth.click();
+  await expect.poll(pixels).not.toBe(closed);
+
+  await page.getByText('舞台工具',{exact:true}).click();
+  const gif=new GifReader(await download('录制 GIF','avatar.gif'));
+  assert.equal(gif.numFrames(),30);
+  assert.equal(gif.loopCount(),0);
+  const frame=gif.frameInfo(0);
+  assert.equal(frame.transparent_index,0);
+  assert.equal(frame.delay,10);
+  const decoded=new Uint8Array(gif.width*gif.height*4);
+  gif.decodeAndBlitFrameRGBA(0,decoded);
+  assert.equal(decoded[3],0);
+  for(const blue of [0,85]){
+    assert.ok(decoded.some((alpha,i)=>i%4===3&&alpha===255&&decoded[i-3]===0&&decoded[i-2]===0&&decoded[i-1]===blue),
+      'The transparent GIF lost opaque '+(blue?'deep blue':'black'));
+  }
+  await background.selectOption('green');
+  const opaqueGif=new GifReader(await download('录制 GIF'));
+  assert.equal(opaqueGif.frameInfo(0).transparent_index,null);
+  const opaque=new Uint8Array(opaqueGif.width*opaqueGif.height*4);
+  opaqueGif.decodeAndBlitFrameRGBA(0,opaque);
+  assert.deepEqual(Array.from(opaque.subarray(0,4)),[0,255,0,255]);
+  assert.ok(opaque.some((red,i)=>i%4===0&&red===36&&opaque[i+1]===0&&opaque[i+2]===0&&opaque[i+3]===255),
+    'The opaque GIF should retain the original dark red palette entry');
 
   const mobile=await browser.newPage({locale:'zh-CN',viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
   await watchMicrophone(mobile);

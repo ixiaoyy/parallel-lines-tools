@@ -17,12 +17,12 @@ export default function PortraitLandmarks({source,zh,onApply,onDismiss}:{
   const [image]=useState(()=>source.canvas.toDataURL('image/png'));
   const [selected,setSelected]=useState<Mark>('right');
   const [busy,setBusy]=useState(false);
-  const [issue,setIssue]=useState(false);
+  const [issue,setIssue]=useState<'marks'|'generation'|null>(null);
   const dialog=useRef<HTMLDialogElement|null>(null);
   const dragging=useRef<Mark|null>(null);
   useEffect(()=>{dialog.current?.showModal();},[]);
   function update(mark:Mark,x:number,y:number){
-    setIssue(false);
+    setIssue(null);
     setMarks(current=>({...current,[mark]:{x:Math.max(0,Math.min(width-1,x)),y:Math.max(0,Math.min(height-1,y))}}));
   }
   function place(event:PointerEvent<SVGSVGElement>,mark:Mark){
@@ -33,7 +33,11 @@ export default function PortraitLandmarks({source,zh,onApply,onDismiss}:{
     if(busy)return;
     setBusy(true);
     try{await onApply(marks);}
-    catch{setIssue(true);setBusy(false);}
+    catch(error){
+      // 只有点位校验错误才提示重新标点；生成失败时保留当前角色。
+      setIssue(error instanceof Error&&error.message==='marks'?'marks':'generation');
+      setBusy(false);
+    }
   }
   return <dialog className="av-layer-dialog av-landmark-dialog" ref={dialog} aria-label={label('手动微调五官','Adjust facial points')}
     onCancel={event=>{event.preventDefault();if(!busy)onDismiss();}}>
@@ -66,7 +70,9 @@ export default function PortraitLandmarks({source,zh,onApply,onDismiss}:{
         </div>
       </div>
       <footer className="av-layer-footer"><div className="av-layer-feedback">
-        {issue?<p role="alert">{label('请检查左右眼顺序，以及嘴是否在双眼下方。','Check the eye order and place the mouth below the eyes.')}</p>:
+        {issue?<p role="alert">{issue==='marks'
+          ?label('请检查左右眼顺序，以及嘴是否在双眼下方。','Check the eye order and place the mouth below the eyes.')
+          :label('未能应用标点，当前角色未更改。请重试。','Could not apply the points. The current avatar is unchanged. Try again.')}</p>:
           <p>{source.landmarks?label('位置可靠时可保留转头。','Head poses remain when the landmarks are reliable.'):
             label('手动标点生成眨眼和张嘴，不推算转头。','Manual points enable blinks and mouth opening, not head turns.')}</p>}
       </div><div className="av-layer-buttons">

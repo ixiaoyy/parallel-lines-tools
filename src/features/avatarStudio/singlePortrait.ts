@@ -68,8 +68,8 @@ const mix = (a: RGB, b: RGB, t: number): RGB => [
 ];
 const cssColor = (c: RGB) => 'rgb(' + c.map(Math.round).join(' ') + ')';
 
-/** 在双眼下方寻找实际嘴部笔触，用邻近肤色估计对比；没有有效横向轮廓则拒绝。 */
-function findMouth(image: ImageData, {face, left, right, mouth}: LocatedPortrait): Rect {
+/** 在双眼下方寻找实际嘴部笔触，用邻近肤色估计对比；没有可靠轮廓时返回空。 */
+function findMouth(image: ImageData, {face, left, right, mouth}: LocatedPortrait): Rect|null {
   const distance = left.x - right.x;
   const midX = mouth.x;
   const eyeY = (left.y + right.y) / 2;
@@ -103,17 +103,17 @@ function findMouth(image: ImageData, {face, left, right, mouth}: LocatedPortrait
       * (1 - Math.min(.38, relative));
     if (score > best) { best = score; winner = y; }
   }
-  if (best < 10) throw new PortraitError('mouth');
+  if (best < 10) return null;
   const lipColumns: number[] = [];
   for (let x = xStart; x <= xEnd; x++) {
     if (column(x, winner) > Math.max(9, best * .34)) lipColumns.push(x);
   }
-  if (lipColumns.length < distance * .1) throw new PortraitError('mouth');
+  if (lipColumns.length < distance * .1) return null;
   const minX = lipColumns[Math.floor(lipColumns.length * .05)];
   const maxX = lipColumns[Math.ceil(lipColumns.length * .95) - 1];
   const width = maxX - minX + 1;
   if (width < distance * .14 || width > distance * .83 || Math.abs((minX + maxX) / 2 - midX) > distance * .14) {
-    throw new PortraitError('mouth');
+    return null;
   }
   // 画里原本已露出嘴唇或口腔时要盖住整个旧轮廓，不能只按中心线生成窄贴片。
   let top = winner;
@@ -285,12 +285,15 @@ export function adjustSinglePortrait(source:PortraitSource,marks:PortraitMarks):
     ...marks,face:{x:eyeX-gap,y:eyeY-gap*.65,w:gap*2,h:mouth.y-eyeY+gap*1.25},
     nose:{x:eyeX,y:(eyeY+mouth.y)/2}
   };
-  return buildPortrait(source,landmarks,!!source.landmarks);
+  // 点位合法但嘴部笔触太弱时，才用以手动嘴点为中心的比例框。
+  const w=gap*.28, h=Math.max(4,gap*.09);
+  return buildPortrait(source,landmarks,!!source.landmarks,{x:mouth.x-w/2,y:mouth.y-h/2,w,h});
 }
 
-function buildPortrait({name,canvas}:PortraitSource,landmarks:LocatedPortrait,supportsTurn:boolean):IkiModel{
+function buildPortrait({name,canvas}:PortraitSource,landmarks:LocatedPortrait,supportsTurn:boolean,manualMouth?:Rect):IkiModel{
   const image = context(canvas).getImageData(0, 0, canvas.width, canvas.height);
-  const mouth = findMouth(image, landmarks);
+  const mouth = findMouth(image, landmarks) ?? manualMouth;
+  if (!mouth) throw new PortraitError('mouth');
   const gap = landmarks.left.x - landmarks.right.x;
   const patches = [
     {...makePatch(image, eyeBounds(image,landmarks.left,gap),false), id: 'ClosedEyeLeft', parameter: P.EyeOpenLeft, from: 1, to: 0},

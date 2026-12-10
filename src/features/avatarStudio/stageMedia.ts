@@ -23,6 +23,9 @@ export async function openStageRecording(source:HTMLCanvasElement, format:StageF
   const rate=gif?10:30, frameLimit=CLIP_SECONDS*rate;
   const colors=Array.from({length:256},(_,i)=>
     Math.round((i>>5)*255/7)*65536+Math.round(((i>>2)&7)*255/7)*256+(i&3)*85);
+  // 透明 GIF 的 0 号索引留给透明；用更接近黑色的 #240000 色格承载不透明黑色，保留深蓝。
+  const opaqueBlackIndex=0x20;
+  if(gif&&transparent)colors[opaqueBlackIndex]=0x000000;
   const buffer=gif?new Uint8Array(width*height*frameLimit*2+4096):null;
   const writer=gif&&buffer?new gif.GifWriter(buffer,width,height,{loop:0,palette:colors}):null;
   const indexed=writer?new Array<number>(width*height):null;
@@ -89,7 +92,7 @@ export async function openStageRecording(source:HTMLCanvasElement, format:StageF
         const rgba=ctx!.getImageData(0,0,width,height).data;
         for(let i=0,j=0;i<rgba.length;i+=4,j++){
           const color=(rgba[i]&224)|((rgba[i+1]&224)>>3)|(rgba[i+2]>>6);
-          indexed[j]=transparent?(rgba[i+3]<100?0:Math.max(1,color)):color;
+          indexed[j]=transparent?(rgba[i+3]<100?0:color||opaqueBlackIndex):color;
         }
         appendGifFrame();
       }else count++;
