@@ -30,8 +30,8 @@ async function sandbox(status = 'passed', badHash = false, badUrl = false): Prom
   return root;
 }
 
-function run(root: string, cached = false, options: string[] = [], prepared = false) {
-  return spawnSync(process.execPath, ['--import', pathToFileURL(path.join(root, 'mock.mjs')).href, path.join(root, 'scripts/install-media-core.mjs'), ...options], { cwd: root, env: { ...process.env, FAIL_ON_FETCH: cached ? '1' : '0', ...(prepared ? { TOOLBOX_MEDIA_CORE_DIR: 'prepared-core' } : {}) }, encoding: 'utf8', timeout: 20000 });
+function run(root: string, cached = false, options: string[] = [], prepared = false, token = '') {
+  return spawnSync(process.execPath, ['--import', pathToFileURL(path.join(root, 'mock.mjs')).href, path.join(root, 'scripts/install-media-core.mjs'), ...options], { cwd: root, env: { ...process.env, FAIL_ON_FETCH: cached ? '1' : '0', TOOLBOX_MEDIA_ASSET_TOKEN: token, ...(prepared ? { TOOLBOX_MEDIA_CORE_DIR: 'prepared-core' } : {}) }, encoding: 'utf8', timeout: 20000 });
 }
 
 afterEach(async () => {
@@ -55,7 +55,45 @@ describe('locked media installation', () => {
   it('verifies all assets and reuses a correct cache without downloading again', async () => {
     const root = await sandbox(); const first = run(root);
     expect(first.status, first.stderr).toBe(0); expect(JSON.parse(first.stdout).verifiedAssets).toBe(4);
-    expect(run(root, true).status).toBe(0);
+    expect(JSON.parse(first.stdout).downloadedAssets).toBe(4);
+    expect(JSON.parse(run(root, true).stdout).downloadedAssets).toBe(0);
+    await fs.writeFile(path.join(root, '.media-core/runtime/media-core-NOTICES.txt'), 'damaged');
+    expect(JSON.parse(run(root).stdout).downloadedAssets).toBe(1);
+  });
+
+  it('uses the workflow token only on the same-repo API and not across redirects', async () => {
+    const root = await sandbox();
+    const lockPath = path.join(root, 'media-core.lock.json');
+    const lock = JSON.parse(await fs.readFile(lockPath, 'utf8'));
+    const apiUrl = 'https://api.github.com/repos/ixiaoyy/parallel-lines-tools/releases/assets/1001';
+    lock.assets['core-receipt.json'].url = apiUrl;
+    await fs.writeFile(lockPath, JSON.stringify(lock));
+    const cdnUrl = 'https://release-assets.githubusercontent.com/download/core-receipt.json';
+    await fs.appendFile(path.join(root, 'mock.mjs'), `
+const anonymous=globalThis.fetch;
+globalThis.fetch=async (url,init)=>{
+  const headers=new Headers(init.headers);
+  if(url===${JSON.stringify(apiUrl)}){
+    if(headers.get('authorization')!=='Bearer local-test-token'||init.redirect!=='manual')
+      return new Response('denied',{status:403});
+    return new Response(null,{status:302,headers:{location:process.env.FIXTURE_REDIRECT||${JSON.stringify(cdnUrl)}}});
+  }
+  if(headers.has('authorization')) throw new Error('API token leaked across origins');
+  return anonymous(url,init);
+};
+`);
+    const previous = process.env.FIXTURE_REDIRECT;
+    try {
+      process.env.FIXTURE_REDIRECT = 'https://outside.invalid/core-receipt.json';
+      expect(run(root, false, [], false, 'local-test-token').stderr).toContain('Unapproved media asset redirect');
+      delete process.env.FIXTURE_REDIRECT;
+      const cold = run(root, false, [], false, 'local-test-token');
+      expect(cold.status, cold.stderr).toBe(0);
+      expect(JSON.parse(run(root, true, [], false, 'local-test-token').stdout).downloadedAssets).toBe(0);
+    } finally {
+      if (previous === undefined) delete process.env.FIXTURE_REDIRECT;
+      else process.env.FIXTURE_REDIRECT = previous;
+    }
   });
   it('downloads fixed public API assets as anonymous octet-stream GET and reuses the same verified cache', async () => {
     const root = await sandbox();

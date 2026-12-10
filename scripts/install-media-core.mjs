@@ -14,6 +14,43 @@ const names = [
 const transient = new Set([429, 500, 502, 503, 504]);
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+const apiAssetPath = /^\/repos\/ixiaoyy\/parallel-lines-tools\/releases\/assets\/[1-9]\d*$/;
+
+function isAssetAPI(url) {
+  return url.origin === 'https://api.github.com' &&
+    apiAssetPath.test(url.pathname) && !url.search && !url.hash &&
+    !url.username && !url.password;
+}
+
+async function fetchAsset(value, signal) {
+  const token = process.env.TOOLBOX_MEDIA_ASSET_TOKEN;
+  const headers = { Accept: 'application/octet-stream' };
+  if (!token || !isAssetAPI(new URL(value))) {
+    return fetch(value, { method: 'GET', headers, signal, redirect: 'follow' });
+  }
+  const response = await fetch(value, {
+    method: 'GET',
+    headers: { ...headers, Authorization: `Bearer ${token}` },
+    signal, redirect: 'manual'
+  });
+  if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+  const location = response.headers.get('location');
+  await response.body?.cancel();
+  let redirect;
+  try {
+    redirect = new URL(location);
+  } catch {
+    throw new Error('Invalid media asset redirect');
+  }
+  if (!['https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'].includes(redirect.origin)
+      || redirect.username || redirect.password) {
+    throw new Error('Unapproved media asset redirect');
+  }
+  // GitHub issues a signed asset URL. Never pass the API token to the CDN.
+  return fetch(redirect.href, { method: 'GET', headers, signal, redirect: 'error' });
+}
+
+
 /** 校验公开发行资产描述；下载目标不允许任意主机、认证信息或工作区外路径。 */
 function asset(value, filename) {
   if (
@@ -30,14 +67,7 @@ function asset(value, filename) {
     url.hostname === 'github.com' &&
     url.pathname.startsWith('/ixiaoyy/parallel-lines-tools/releases/download/');
   // 仅新增同仓公开资产 API 的整数 ID 地址；不放行其他仓库/端点、查询参数或认证信息。
-  const publicAssetAPI =
-    url.hostname === 'api.github.com' &&
-    /^\/repos\/ixiaoyy\/parallel-lines-tools\/releases\/assets\/[1-9]\d*$/.test(
-      url.pathname
-    ) &&
-    !url.port &&
-    !url.search &&
-    !url.hash;
+  const publicAssetAPI = isAssetAPI(url);
   if (
     url.protocol !== 'https:' ||
     url.username ||
@@ -93,13 +123,7 @@ async function download(info, target) {
     );
     let file;
     try {
-      const response = await fetch(info.url, {
-        method: 'GET',
-        // 公开 API 必须请求原资产字节，不用 token，也不能把资产 JSON 元数据当二进制缓存。
-        headers: { Accept: 'application/octet-stream' },
-        signal: controller.signal,
-        redirect: 'follow'
-      });
+      const response = await fetchAsset(info.url, controller.signal);
       clearTimeout(phase);
       if (!response.ok) {
         const error = new Error(
@@ -187,6 +211,7 @@ async function install() {
     throw new Error('Invalid media-core.lock.json');
   const descriptors = names.map((name) => asset(lock.assets?.[name], name));
   const destination = await directory();
+  let downloadedAssets = 0;
   for (const item of descriptors) {
     const target = path.join(destination, item.file);
     let cached = false;
@@ -200,7 +225,10 @@ async function install() {
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
-    if (!cached) await download(item, target);
+    if (!cached) {
+      await download(item, target);
+      downloadedAssets++;
+    }
   }
   const receipt = JSON.parse(
     await fs.readFile(path.join(destination, 'core-receipt.json'), 'utf8')
@@ -232,6 +260,7 @@ async function install() {
     JSON.stringify({
       mediaCore: lock.version,
       verifiedAssets: descriptors.length,
+      downloadedAssets,
       source: receipt.source.url
     })
   );

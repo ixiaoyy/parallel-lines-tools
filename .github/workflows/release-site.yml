@@ -109,7 +109,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      nginx_image: ${{ steps.nginx.outputs.image }}
+      release_artifact: ${{ steps.verified.outputs.artifact-id }}
     env:
       GH_REPO: ${{ github.repository }}
       APPLICATION_REVISION: ${{ github.sha }}
@@ -142,9 +145,25 @@ jobs:
         timeout-minutes: 5
         run: python3 scripts/package-library-sources.py
 
+      - name: Restore the verified media core for this lockfile
+        id: media-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .media-core/runtime
+          key: toolbox-media-core-v1-${{ hashFiles('media-core.lock.json') }}
+
       - name: Install the verified self-built core without a legacy fallback
         timeout-minutes: 9
+        env:
+          TOOLBOX_MEDIA_ASSET_TOKEN: ${{ github.token }}
         run: node scripts/install-media-core.mjs
+
+      - name: Save only the verified media core
+        if: steps.media-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .media-core/runtime
+          key: toolbox-media-core-v1-${{ hashFiles('media-core.lock.json') }}
 
       - name: Build the exact application revision with the required core
         timeout-minutes: 6
@@ -154,6 +173,7 @@ jobs:
         run: npm run build
 
       - name: Resolve official Nginx base to its actual immutable digest
+        id: nginx
         timeout-minutes: 4
         shell: bash
         run: |
@@ -161,6 +181,7 @@ jobs:
           timeout 180s docker pull nginx:1.30.6-alpine
           NGINX_IMAGE=$(docker image inspect nginx:1.30.6-alpine --format '{{json .RepoDigests}}' | python3 -c 'import json,re,sys; values=json.load(sys.stdin); found=[v for v in values if re.fullmatch(r"(?:docker\.io/library/)?nginx@sha256:[a-f0-9]{64}",v)]; assert found, "No verified official Nginx RepoDigest"; assert len({v.rsplit(":",1)[1] for v in found})==1, "Ambiguous Nginx RepoDigest"; print(sorted(found)[0])')
           printf 'NGINX_IMAGE=%s\n' "$NGINX_IMAGE" >> "$GITHUB_ENV"
+          printf 'image=%s\n' "$NGINX_IMAGE" >> "$GITHUB_OUTPUT"
 
       - name: Package a CI-only static image from the built dist
         timeout-minutes: 4
@@ -236,6 +257,37 @@ jobs:
           if [ "$JOB_STATUS" != success ]; then docker logs --tail 100 "$CID"; fi
           docker rm --force "$CID"
 
+      - name: Hand off only the tested release files
+        id: verified
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-tools-site-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            .deployment/toolbox-dist.tar.gz
+            .deployment/deployment-receipt.json
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: release-site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      APPLICATION_REVISION: ${{ github.sha }}
+      SITE_TAG: site-${{ github.sha }}
+      NGINX_IMAGE: ${{ needs.release-site.outputs.nginx_image }}
+    steps:
+      - name: Receive the verified files from this run
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.release-site.outputs.release_artifact }}
+          path: .deployment
+
       - name: Publish only the new validated static bundle and receipt
         timeout-minutes: 3
         shell: bash
@@ -244,7 +296,19 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO" --jq '.private')" = false
-          node --input-type=module -e 'import fs from "node:fs"; const receipt=JSON.parse(fs.readFileSync(".deployment/deployment-receipt.json","utf8")); if(receipt.applicationRevision!==process.env.APPLICATION_REVISION || receipt.nginxImage!==process.env.NGINX_IMAGE || receipt.bundle.file!=="toolbox-dist.tar.gz") throw new Error("Deployment receipt does not match this verified run");'
+          python3 -I - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path(".deployment")
+          receipt = json.loads((root / "deployment-receipt.json").read_bytes())
+          package = root / "toolbox-dist.tar.gz"
+          assert receipt["schema"] == 1 and receipt["applicationRevision"] == os.environ["APPLICATION_REVISION"]
+          assert receipt["nginxImage"] == os.environ["NGINX_IMAGE"]
+          assert receipt["bundle"]["file"] == package.name
+          assert receipt["bundle"]["bytes"] == package.stat().st_size
+          with package.open("rb") as stream:
+              assert receipt["bundle"]["sha256"] == hashlib.file_digest(stream, "sha256").hexdigest()
+          PY
           # 构建与测试期间远端可能改变，写入前重新核实，连无 tag 的已有草稿也不能复用。
           for ENDPOINT in "git/ref/tags/$SITE_TAG" "releases/tags/$SITE_TAG"; do
             if gh api "repos/$GH_REPO/$ENDPOINT" --silent 2>"$RUNNER_TEMP/site-publish-preflight-error.log"; then
