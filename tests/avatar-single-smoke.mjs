@@ -156,15 +156,31 @@ try {
       assert.equal(await turn.inputValue(),value);
       await closed.fill('1'); await closedRight.fill('1'); await mouth.fill('0');
     }
-    // 在两个短动作还在播放时拖动转头；完成后动作应恢复，角度仍由滑杆保持。
+    const tilt=page.getByRole('slider',{name:'歪头',exact:true});
+    assert.equal(await tilt.getAttribute('min'),'-6');
+    assert.equal(await tilt.getAttribute('max'),'6');
+    await tilt.fill('-6');
+    const tiltLeft=await poseShot(key,'tilt-left');
+    await tilt.fill('6');
+    const tiltRight=await poseShot(key,'tilt-right');
+    assert.ok(!tiltLeft.equals(tiltRight)&&!tiltLeft.equals(right)&&!tiltRight.equals(right),
+      key+': both tilt directions must visibly differ from zero while turned');
+    assert.ok(await fixedBackground(tiltLeft,tiltRight),key+': tilt moved stationary background or shoulders');
+    await turn.fill('-10'); await tilt.fill('-6');
+    const held=await poseShot(key,'head-held');
+    await turn.fill('10'); await tilt.fill('6');
+
+    // 点头、眨眼和张嘴同时播放时拖动两个头部滑杆；结束后回到用户选定的组合。
     const blinkButton=await page.getByRole('button',{name:'预览眨眼'}).elementHandle();
     const mouthButton=await page.getByRole('button',{name:'预览张嘴'}).elementHandle();
+    const nodButton=await page.getByRole('button',{name:'预览点头'}).elementHandle();
     const turnInput=await turn.elementHandle();
-    const moving=await page.evaluate(({blink,mouth,head})=>new Promise(resolve=>{
+    const tiltInput=await tilt.elementHandle();
+    const moving=await page.evaluate(({blink,mouth,nod,head,roll})=>new Promise(resolve=>{
       const scene=document.querySelector('.av-canvas');
       const samples=new Set();
       const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
-      blink.click();mouth.click();
+      blink.click();mouth.click();nod.click();
       const start=performance.now();
       let turned=false;
       const frame=()=>{
@@ -172,6 +188,8 @@ try {
         if(elapsed>=105&&!turned){
           set.call(head,'-10');
           head.dispatchEvent(new Event('input',{bubbles:true}));
+          set.call(roll,'-6');
+          roll.dispatchEvent(new Event('input',{bubbles:true}));
           turned=true;
         }
         samples.add(scene.toDataURL('image/png'));
@@ -179,17 +197,45 @@ try {
         else resolve(samples.size);
       };
       requestAnimationFrame(frame);
-    }),{blink:blinkButton,mouth:mouthButton,head:turnInput});
-    assert.ok(moving>=4,key+': turning during blink and mouth preview did not render intermediate poses');
+    }),{blink:blinkButton,mouth:mouthButton,nod:nodButton,head:turnInput,roll:tiltInput});
+    assert.ok(moving>=4,key+': concurrent head and expression actions did not render intermediate poses');
     assert.equal(await turn.inputValue(),'-10');
-    assert.ok(left.equals(await poseShot(key,'turn-after-preview')),key+': preview changed the selected angle or left an expression applied');
+    assert.equal(await tilt.inputValue(),'-6');
+    assert.ok(held.equals(await poseShot(key,'head-after-preview')),key+': overlapping previews did not return to the selected head pose');
 
+    // 保持已调好的闭眼和张嘴，再单独点头，验证它在组合姿势上生效而非把其他值清零。
+    await closed.fill('0'); await closedRight.fill('0'); await mouth.fill('1');
+    const expressive=await poseShot(key,'head-held-expression');
+    const distinctNod=await nodButton.evaluate(button=>new Promise(resolve=>{
+      const scene=document.querySelector('.av-canvas');
+      requestAnimationFrame(()=>{
+        const pose=scene.toDataURL('image/png');
+        let middle='';
+        const start=performance.now();
+        button.click();
+        const frame=()=>{
+          const elapsed=performance.now()-start;
+          if(elapsed>=350&&!middle)middle=scene.toDataURL('image/png');
+          if(elapsed<900)requestAnimationFrame(frame);
+          else resolve(Boolean(middle&&middle!==pose));
+        };
+        requestAnimationFrame(frame);
+      });
+    }));
+    assert.ok(distinctNod,key+': nod did not move the portrait while its expressions were held');
+    assert.ok(expressive.equals(await poseShot(key,'head-after-nod')),key+': nod changed the held expression or head pose');
+    await closed.fill('1'); await closedRight.fill('1'); await mouth.fill('0');
+    await page.getByRole('button',{name:'预览点头'}).click();
     const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'导出 .iki'}).click()]);
     const model=JSON.parse(await fs.readFile(await download.path(),'utf8'));
     assert.equal(model.generator.tool,'pingx-single-portrait@0.1');
     assert.equal(model.parts.length,4);
     assert.ok(model.parts.slice(1).every(part=>part.bindings.length===1));
-    assert.ok(model.parts.every(part=>part.mesh&&part.warps.some(warp=>warp.parameter==='ParamAngleX')));
+    assert.ok(model.parts.every(part=>part.mesh&&['ParamAngleX','ParamAngleY','ParamAngleZ']
+      .every(id=>part.warps.some(warp=>warp.parameter===id))));
+    assert.equal(model.parameters.find(param=>param.id==='ParamAngleY').default,0,
+      'The transient nod was written as an exported pose');
+    assert.equal(model.parameters.find(param=>param.id==='ParamAngleZ').default,-6);
     assert.equal(model.parameters.find(param=>param.id==='ParamAngleX').default,-10);
     if(key==='xiaonuan'){
       await page.getByLabel('打开 .iki 模型',{exact:true}).setInputFiles({
@@ -198,7 +244,21 @@ try {
       await page.getByText('导入成功。文件未上传。',{exact:true}).waitFor();
       await live.waitFor();
       assert.equal(await turn.inputValue(),'-10');
-      assert.ok(left.equals(await poseShot(key,'turn-reopened')),key+': exported turn did not reopen at the same pose');
+      assert.equal(await tilt.inputValue(),'-6');
+      assert.ok(held.equals(await poseShot(key,'head-reopened')),key+': exported head pose did not reopen at the same pose');
+
+      // 已有只支持左右转的单图 .iki 仍可打开，不虚构点头或歪头按钮。
+      const legacy=JSON.parse(JSON.stringify(model));
+      const legacyHead=id=>id==='ParamAngleY'||id==='ParamAngleZ';
+      legacy.parameters=legacy.parameters.filter(param=>!legacyHead(param.id));
+      legacy.parts.forEach(part=>{part.warps=part.warps.filter(warp=>!legacyHead(warp.parameter));});
+      await page.getByLabel('打开 .iki 模型',{exact:true}).setInputFiles({
+        name:'single-turn-legacy.iki',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(legacy))
+      });
+      await live.waitFor();
+      await tilt.waitFor({state:'hidden'});
+      assert.equal(await turn.inputValue(),'-10');
+      assert.equal(await page.getByRole('button',{name:'预览点头',exact:true}).count(),0);
     }
     stats.push({input:key,ms,width:model.canvas.width,height:model.canvas.height});
   };
@@ -234,6 +294,8 @@ try {
   await page.getByText(/当前图片暂不支持转头/).waitFor({timeout:40_000});
   await live.waitFor();
   await page.getByRole('slider',{name:'转头',exact:true}).waitFor({state:'hidden'});
+  assert.equal(await page.getByRole('slider',{name:'歪头',exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'预览点头',exact:true}).count(),0);
   await page.getByRole('button',{name:'预览张嘴'}).waitFor();
   const mobile=await browser.newPage({viewport:{width:390,height:844},locale:'zh-CN',isMobile:true,hasTouch:true,deviceScaleFactor:1,reducedMotion:'reduce'});
   await monitor(mobile);
@@ -244,13 +306,17 @@ try {
   await mobile.getByRole('button',{name:'预览张嘴'}).waitFor({timeout:10_000});
   await mobile.getByText('LIVE / IKI',{exact:true}).waitFor();
   const mobileTurn=mobile.getByRole('slider',{name:'转头',exact:true});
-  await mobileTurn.fill('10');
-  await mobile.getByRole('button',{name:'预览张嘴'}).click();
+  const mobileTilt=mobile.getByRole('slider',{name:'歪头',exact:true});
+  await mobileTurn.fill('10'); await mobileTilt.fill('-6');
+  await mobile.getByRole('button',{name:'预览点头'}).click();
   assert.equal(await mobileTurn.inputValue(),'10');
+  assert.equal(await mobileTilt.inputValue(),'-6');
   const sliderBox=await mobileTurn.boundingBox();
-  const blinkBox=await mobile.getByRole('button',{name:'预览眨眼'}).boundingBox();
-  assert.ok(sliderBox&&blinkBox&&sliderBox.y>=0&&blinkBox.y+blinkBox.height<=844,
-    'Mobile turn and expression controls cannot be used together in the viewport');
+  const tiltBox=await mobileTilt.boundingBox();
+  const nodBox=await mobile.getByRole('button',{name:'预览点头'}).boundingBox();
+  const mouthBox=await mobile.getByRole('button',{name:'预览张嘴'}).boundingBox();
+  assert.ok(sliderBox&&tiltBox&&nodBox&&mouthBox&&sliderBox.y>=0&&tiltBox.y>=0&&mouthBox.y+mouthBox.height<=844,
+    'Mobile head and expression controls cannot be used together in the viewport');
   assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
   await mobile.screenshot({path:path.join(out,'mobile.png')});
   assert.deepEqual(unexpected,[]);

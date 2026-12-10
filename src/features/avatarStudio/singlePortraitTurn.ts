@@ -3,6 +3,8 @@ import type { LocatedPortrait } from './singlePortrait.worker';
 
 type Tile = {canvas: HTMLCanvasElement; x: number; y: number};
 export const SINGLE_TURN_LIMIT = 10;
+export const SINGLE_NOD_LIMIT = 8;
+export const SINGLE_TILT_LIMIT = 6;
 const GRID_STEPS = 18;
 
 function ease(value: number) {
@@ -10,7 +12,7 @@ function ease(value: number) {
   return t * t * (3 - 2 * t);
 }
 
-/** 用原图坐标建立一张共用网格。脸部几何不可靠时不生成转头参数，保留原有两种动作。 */
+/** 用原图坐标建立一张共用网格。脸部几何不可靠时不生成头部角度，保留眨眼和张嘴。 */
 export function buildPortraitTurn(image: ImageData, points: LocatedPortrait, tiles: readonly Tile[]) {
   const { face, left, right, nose, mouth } = points;
   const gap = left.x - right.x;
@@ -51,19 +53,43 @@ export function buildPortraitTurn(image: ImageData, points: LocatedPortrait, til
     return gap * .19 * Math.max(0, 1 - u * u) ** 2 * vertical;
   }
 
-  /** 底图和三块动作贴片使用相同节点与三角剖分，叠加时不会各自移动。 */
+  // 以面部可形变区域的中心为歪头支点，不绕整图中心倾斜肩膀或背景。
+  let weightSum = 0, weightedX = 0, weightedY = 0, peak = 0;
+  for (const y of ys) for (const x of xs) {
+    const weight = shift(x,y);
+    weightSum += weight;
+    weightedX += x * weight;
+    weightedY += y * weight;
+    peak = Math.max(peak, weight);
+  }
+  if (!weightSum) return null;
+  const pivotX = weightedX / weightSum;
+  const pivotY = weightedY / weightSum;
+  const radians = SINGLE_TILT_LIMIT * Math.PI / 180;
+  const cosineOffset = Math.cos(radians) - 1;
+  const sine = Math.sin(radians);
+
+  /** 底图和表情贴片共享转头、点头和歪头的节点；叠加时保持五官对齐。 */
   return (tile: Tile): {mesh: IkiMesh; warps: IkiWarp[]} => {
     const {width, height} = tile.canvas;
     const columns = xs.filter(x => x >= tile.x && x <= tile.x + width);
     const rows = ys.filter(y => y >= tile.y && y <= tile.y + height);
-    const vertices:number[] = [], uvs:number[] = [], indices:number[] = [], offsets:number[] = [];
+    const vertices:number[] = [], uvs:number[] = [], indices:number[] = [];
+    const turn:number[] = [], nod:number[] = [], tiltLeft:number[] = [], tiltRight:number[] = [];
     for (const y of rows) {
       for (const x of columns) {
         const u = (x - tile.x) / width;
         const v = (y - tile.y) / height;
         vertices.push(u - .5, .5 - v);
         uvs.push(u, v);
-        offsets.push(shift(x,y) / width, 0);
+        const displacement = shift(x,y);
+        const weight = displacement / peak;
+        turn.push(displacement / width, 0);
+        nod.push(0, displacement * .80 / height);
+        const dx = x - pivotX, dy = y - pivotY;
+        // 原图向下是正，Iki 网格向上是正；正的歪头值对应向画面右侧倾斜。
+        tiltLeft.push((cosineOffset * dx + sine * dy) * weight / width, (sine * dx - cosineOffset * dy) * weight / height);
+        tiltRight.push((cosineOffset * dx - sine * dy) * weight / width, (-sine * dx - cosineOffset * dy) * weight / height);
       }
     }
     for (let row = 0; row < rows.length - 1; row++) {
@@ -73,13 +99,26 @@ export function buildPortraitTurn(image: ImageData, points: LocatedPortrait, til
         indices.push(topLeft, bottomLeft, topLeft + 1, topLeft + 1, bottomLeft, bottomLeft + 1);
       }
     }
+    const zero = vertices.map(() => 0);
     return {
       mesh: {vertices, uvs, indices},
-      warps: [{parameter:P.AngleX, keyforms:[
-        {value:-SINGLE_TURN_LIMIT, offsets:offsets.map(value => -value)},
-        {value:0, offsets:offsets.map(() => 0)},
-        {value:SINGLE_TURN_LIMIT, offsets}
-      ]}]
+      warps: [
+        {parameter:P.AngleX, keyforms:[
+          {value:-SINGLE_TURN_LIMIT, offsets:turn.map(value => -value)},
+          {value:0, offsets:zero},
+          {value:SINGLE_TURN_LIMIT, offsets:turn}
+        ]},
+        {parameter:P.AngleY, keyforms:[
+          {value:-SINGLE_NOD_LIMIT, offsets:nod.map(value => -value)},
+          {value:0, offsets:zero},
+          {value:SINGLE_NOD_LIMIT, offsets:nod}
+        ]},
+        {parameter:P.AngleZ, keyforms:[
+          {value:-SINGLE_TILT_LIMIT, offsets:tiltLeft},
+          {value:0, offsets:zero},
+          {value:SINGLE_TILT_LIMIT, offsets:tiltRight}
+        ]}
+      ]
     };
   };
 }

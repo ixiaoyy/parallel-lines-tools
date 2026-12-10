@@ -1,6 +1,6 @@
 import { IKI_FORMAT_VERSION, StandardParameter as P, type IkiModel, type IkiPart } from '@ikijs/format';
 import { SINGLE_PORTRAIT_TOOL } from './model';
-import { buildPortraitTurn, SINGLE_TURN_LIMIT } from './singlePortraitTurn';
+import { buildPortraitTurn, SINGLE_TURN_LIMIT, SINGLE_NOD_LIMIT, SINGLE_TILT_LIMIT } from './singlePortraitTurn';
 import type { LocateResult, LocatedPortrait } from './singlePortrait.worker';
 
 type Rect = LocatedPortrait['face'];
@@ -251,7 +251,7 @@ function makePatch(image: ImageData, feature: Rect, mouth: boolean) {
   return {canvas, x, y};
 }
 
-/** 接收一张未拆分的头像立绘，检测五官并生成 Iki 预览；几何可靠时同时绑定轻微转头。 */
+/** 接收一张未拆分的头像立绘，检测五官并生成 Iki 预览；几何可靠时同时绑定小幅头部动作。 */
 export async function makeSinglePortrait(file: File, signal: AbortSignal): Promise<IkiModel> {
   if (!/\.(png|jpe?g|webp)$/i.test(file.name) || !['image/png','image/jpeg','image/webp',''].includes(file.type)) throw new PortraitError('file');
   if (file.size > 12 * 1024 * 1024) throw new PortraitError('size');
@@ -288,7 +288,11 @@ export async function makeSinglePortrait(file: File, signal: AbortSignal): Promi
     generator: {tool: SINGLE_PORTRAIT_TOOL},
     canvas: {width: canvas.width, height: canvas.height},
     parameters: [
-      ...(buildTurnMesh ? [{id: P.AngleX, min: -SINGLE_TURN_LIMIT, max: SINGLE_TURN_LIMIT, default: 0}] : []),
+      ...(buildTurnMesh ? [
+        {id: P.AngleX, min: -SINGLE_TURN_LIMIT, max: SINGLE_TURN_LIMIT, default: 0},
+        {id: P.AngleY, min: -SINGLE_NOD_LIMIT, max: SINGLE_NOD_LIMIT, default: 0},
+        {id: P.AngleZ, min: -SINGLE_TILT_LIMIT, max: SINGLE_TILT_LIMIT, default: 0}
+      ] : []),
       ...[P.EyeOpenLeft, P.EyeOpenRight, P.MouthOpen].map(id => ({id, min: 0, max: 1, default: id === P.MouthOpen ? 0 : 1}))
     ],
     textures: tiles.map(tile => ({source: tile.canvas.toDataURL('image/png')})),

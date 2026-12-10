@@ -119,6 +119,6 @@
 .av-file.av-single-pick[aria-disabled=true]{opacity:.5;cursor:wait}
 @media(max-width:580px){.av-single-entry{align-items:stretch;flex-direction:column;gap:9px}.av-file.av-single-pick{min-height:44px}}
 
-/* 单图转头紧贴预览和表情按钮；窄屏不必切换到参数面板。 */
-.av-single-turn{margin-top:8px;padding:7px 10px 5px;border:1px solid var(--av-edge);border-radius:9px;background:var(--av-card)}
+/* 单图头部滑杆紧贴预览和表情按钮；窄屏不必切换到参数面板。 */
+.av-single-turn{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin-top:8px;padding:7px 10px 5px;border:1px solid var(--av-edge);border-radius:9px;background:var(--av-card)}
 .av-single-turn .av-slider{margin-bottom:0}
