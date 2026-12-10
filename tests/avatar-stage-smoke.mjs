@@ -16,14 +16,18 @@ try{
     '--use-angle=swiftshader','--enable-unsafe-swiftshader','--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream'
   ]});
   const page=await browser.newPage({viewport:{width:1440,height:900},locale:'zh-CN',acceptDownloads:true,reducedMotion:'reduce'});
-  await page.context().grantPermissions(['microphone']);
-  await page.addInitScript(()=>{
-    const read=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    window.avatarAudioTracks=[];
-    navigator.mediaDevices.getUserMedia=async options=>{
-      const stream=await read(options);window.avatarAudioTracks.push(...stream.getAudioTracks());return stream;
-    };
-  });
+  // 在两种视口记录模拟麦克风的轨道，验证关闭控件确实释放了设备。
+  async function watchMicrophone(tab){
+    await tab.context().grantPermissions(['microphone']);
+    await tab.addInitScript(()=>{
+      const read=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      window.avatarAudioTracks=[];
+      navigator.mediaDevices.getUserMedia=async options=>{
+        const stream=await read(options);window.avatarAudioTracks.push(...stream.getAudioTracks());return stream;
+      };
+    });
+  }
+  await watchMicrophone(page);
   const errors=[],outside=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{const url=new URL(request.url());if(['http:','https:'].includes(url.protocol)&&(url.origin!==base.origin||request.method()!=='GET'))outside.push(request.url());});
@@ -39,9 +43,15 @@ try{
     if(filename)await file.saveAs(path.join(out,filename));
     return fs.readFile(await file.path());
   }
+  await expect(page.locator('.av-stage-actions')).toBeInViewport({ratio:1});
+  await expect(page.locator('.av-save')).toBeInViewport({ratio:1});
+  await page.screenshot({path:path.join(out,'stage-desktop.png')});
   const original=await download('记录效果 · PNG','portrait-input.png');
   const stage=page.getByTestId('avatar-stage');
-  await page.getByText('舞台工具',{exact:true}).click();
+  await page.getByText('舞台工具',{exact:true}).press('Enter');
+  const desktopStage=await stage.boundingBox(),desktopPanel=await page.locator('.av-stage-tools[open]>div').boundingBox();
+  assert.ok(desktopPanel&&desktopPanel.y>=desktopStage.y&&desktopPanel.x+desktopPanel.width<=desktopStage.x+desktopStage.width+1
+    &&desktopPanel.y+desktopPanel.height<=desktopStage.y+desktopStage.height+1,'Desktop tools must stay inside the stage');
   const background=page.getByLabel('舞台背景',{exact:true});
   await background.selectOption('green');
   await expect(stage).toHaveCSS('background-color','rgb(0, 255, 0)');
@@ -125,6 +135,7 @@ try{
   await page.getByLabel('选择一张立绘',{exact:true}).setInputFiles({name:'portrait.png',mimeType:'image/png',buffer:original});
   await page.getByText(/^角色已生成。/).waitFor({timeout:45000});
   await live.waitFor();
+  await expect(page.locator('.av-save')).toBeInViewport({ratio:1});
   await button('手动微调五官').click();
   const dialog=page.getByRole('dialog',{name:'手动微调五官'});
   await expect(dialog).toBeVisible();
@@ -184,17 +195,71 @@ try{
   await expect(page.getByRole('button',{name:'预览眨眼',exact:true})).toBeVisible();
 
   const mobile=await browser.newPage({locale:'zh-CN',viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
+  await watchMicrophone(mobile);
+  const downloads=[];
+  mobile.on('download',file=>downloads.push(file.suggestedFilename()));
   await mobile.goto(url,{waitUntil:'domcontentloaded'});
   await mobile.getByText('LIVE / IKI',{exact:true}).waitFor();
-  await mobile.getByText('舞台工具',{exact:true}).tap();
-  await expect(mobile.getByRole('button',{name:'录制 WebM',exact:true})).toBeVisible();
-  assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  await mobile.screenshot({path:path.join(out,'stage-mobile.png')});
-  await mobile.getByLabel('指针头身联动',{exact:true}).tap();
-  await mobile.getByText('舞台工具',{exact:true}).tap();
+  const menu=mobile.getByText('舞台工具',{exact:true});
+  const mobileButton=name=>mobile.getByRole('button',{name,exact:true});
+  const session=mobile.getByRole('group',{name:'使用中的舞台工具'});
   const mobileCanvas=mobile.getByLabel('数字人预览画布',{exact:true});
   const mobileFrame=()=>mobileCanvas.evaluate(node=>new Promise(resolve=>requestAnimationFrame(()=>resolve(node.toDataURL()))));
   const rest=await mobileFrame();
+  await expect(session).toHaveCount(0);
+  await menu.tap();
+  const panel=mobile.locator('.av-stage-tools[open]>div');
+  const mobileStage=await mobile.getByTestId('avatar-stage').boundingBox(),mobilePanel=await panel.boundingBox();
+  assert.ok(mobilePanel&&mobilePanel.y>=mobileStage.y+mobileStage.height-1,'Mobile tools cover the preview');
+  assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await expect(mobileButton('点头')).toBeInViewport({ratio:1});
+  await mobile.locator('.av-stage-frame').scrollIntoViewIfNeeded();
+  await mobile.screenshot({path:path.join(out,'stage-mobile.png')});
+
+  // 展开面板时边录边点头：脸部仍能直接命中画布，导出确有动作，不只是按钮状态变化。
+  await mobile.getByLabel('舞台背景',{exact:true}).selectOption('clear');
+  const [clip]=await Promise.all([mobile.waitForEvent('download',{timeout:16000}),(async()=>{
+    await mobileButton('录制 GIF').tap();
+    await mobileButton('点头').tap();
+    assert.ok(await mobileCanvas.evaluate(el=>{
+      const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width*.5,r.y+r.height*.38)===el;
+    }),'The face must stay visible while tapping an action');
+    await expect.poll(async()=>await mobileFrame()!==rest).toBe(true);
+  })()]);
+  await clip.saveAs(path.join(out,'mobile-nod.gif'));
+  const moving=new GifReader(await fs.readFile(await clip.path()));
+  assert.equal(moving.numFrames(),30);
+  const startFrame=Buffer.alloc(moving.width*moving.height*4),nextFrame=Buffer.alloc(startFrame.length);
+  moving.decodeAndBlitFrameRGBA(0,startFrame);
+  assert.equal(startFrame[3],0,'Transparent clip should not capture the stage UI');
+  assert.ok(Array.from({length:moving.numFrames()-1},(_,i)=>i+1).some(i=>{
+    nextFrame.fill(0);moving.decodeAndBlitFrameRGBA(i,nextFrame);return !startFrame.equals(nextFrame);
+  }),'Recorded GIF should show the nod');
+
+  // 同时启用口型和录制，收起后分别停止，两条会话互不打断。
+  await mobileButton('麦克风驱动口型').tap();
+  await expect(mobileButton('关闭麦克风')).toHaveAttribute('aria-pressed','true');
+  await mobileButton('录制 WebM').tap();
+  await menu.tap();
+  const endMic=session.getByRole('button',{name:'关闭麦克风',exact:true});
+  const cancel=session.getByRole('button',{name:'取消录制',exact:true});
+  await expect(endMic).toBeVisible();
+  await expect(cancel).toBeInViewport();
+  await cancel.press('Enter');
+  await expect(mobile.getByText('已取消录制。',{exact:true})).toBeVisible();
+  await expect(menu).toBeFocused();
+  assert.deepEqual(await mobile.evaluate(()=>window.avatarAudioTracks.map(track=>track.readyState)),['live']);
+  await mobile.screenshot({path:path.join(out,'stage-mobile-mic.png')});
+  await endMic.tap();
+  await expect(session).toHaveCount(0);
+  assert.deepEqual(await mobile.evaluate(()=>window.avatarAudioTracks.map(track=>track.readyState)),['ended']);
+  assert.deepEqual(downloads,['pingx-avatar.gif'],'Cancelled recording must not download a file');
+  await expect.poll(async()=>await mobileFrame()===rest).toBe(true);
+
+  await menu.tap();
+  await mobile.getByLabel('指针头身联动',{exact:true}).tap();
+  await menu.tap();
+  await mobileCanvas.scrollIntoViewIfNeeded();
   const area=await mobileCanvas.boundingBox();
   const x=Math.round(area.x+area.width/2),y=Math.round(area.y+area.height/2);
   const cdp=await mobile.context().newCDPSession(mobile);
@@ -204,6 +269,22 @@ try{
   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   await expect.poll(async()=>await mobileFrame()===rest,{timeout:3500}).toBe(true);
   await cdp.detach();
+
+  // 在浏览器还没交回麦克风时收起并取消；即使随后授权，也不能重新打开口型或占用轨道。
+  await mobile.evaluate(()=>{
+    const request=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia=options=>new Promise((resolve,reject)=>{
+      window.avatarGrantMic=()=>request(options).then(resolve,reject);
+    });
+  });
+  await menu.tap();
+  await mobileButton('麦克风驱动口型').tap();
+  await mobile.waitForFunction(()=>typeof window.avatarGrantMic==='function');
+  await menu.tap();
+  await session.getByRole('button',{name:'取消麦克风授权',exact:true}).tap();
+  await mobile.evaluate(()=>window.avatarGrantMic());
+  await expect.poll(()=>mobile.evaluate(()=>window.avatarAudioTracks.map(track=>track.readyState))).toEqual(['ended','ended']);
+  await expect(session).toHaveCount(0);
   assert.deepEqual(outside,[]);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({video,transparent,gif:{width:gif.width,height:gif.height,frames:gif.numFrames()},out}));

@@ -128,6 +128,7 @@ export default function AvatarStudio() {
   const [steer,setSteer]=useState(false);
   const [background,setBackground]=useState<StageBackground>('studio');
   const backgroundId=useId();
+  const toolsTrigger=useRef<HTMLElement>(null);
   const [showMesh,setShowMesh]=useState(false);
   const [portraitIdle,setPortraitIdle]=useState(()=>!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&Object.keys(initial.values).length===0);
   const [recording,setRecording]=useState(false);
@@ -563,11 +564,15 @@ export default function AvatarStudio() {
         {portraitSource&&<button type="button" disabled={portraitBusy||importing} onClick={()=>setCorrecting(true)}>{t('手动微调五官','Adjust facial points')}</button>}
       </section>
       <section className={portraitTurn||portraitTilt?'av-center av-center-with-turn':'av-center'} aria-label={t('实时预览','Live preview')}>
-        <div className="av-stage" data-background={background} data-testid="avatar-stage"><div className="av-stage-label"><span/> {ready?'LIVE / IKI':'AVATAR PREVIEW'}</div>
-          <canvas ref={can} className="av-canvas" width={576} height={672} onPointerDown={pointer} onPointerMove={pointer} onPointerUp={event=>{if(event.pointerType!=='mouse')gaze.current=null;}} onPointerCancel={()=>{gaze.current=null;}} onLostPointerCapture={event=>{if(event.pointerType!=='mouse')gaze.current=null;}} onPointerLeave={()=>{gaze.current=null;}} onDoubleClick={()=>{gaze.current=null;}} aria-label={t('数字人预览画布','Avatar preview canvas')}/>
-          {showMesh&&hasMesh&&<canvas ref={outline} className="av-canvas av-mesh" aria-hidden="true"/>}
+        <div className="av-stage-frame">
+          <div className="av-stage" data-background={background} data-testid="avatar-stage"><div className="av-stage-label"><span/> {ready?'LIVE / IKI':'AVATAR PREVIEW'}</div>
+            <canvas ref={can} className="av-canvas" width={576} height={672} onPointerDown={pointer} onPointerMove={pointer} onPointerUp={event=>{if(event.pointerType!=='mouse')gaze.current=null;}} onPointerCancel={()=>{gaze.current=null;}} onLostPointerCapture={event=>{if(event.pointerType!=='mouse')gaze.current=null;}} onPointerLeave={()=>{gaze.current=null;}} onDoubleClick={()=>{gaze.current=null;}} aria-label={t('数字人预览画布','Avatar preview canvas')}/>
+            {showMesh&&hasMesh&&<canvas ref={outline} className="av-canvas av-mesh" aria-hidden="true"/>}
+            {loading&&<div className="av-stage-status" role="status">{t('正在装配角色…','Preparing character…')}</div>}
+            {error&&<div className="av-stage-status" role="alert">{error==='WebGL2'?t('当前浏览器无法启动 WebGL2。可试试新版 Edge 或 Chrome。','WebGL2 is unavailable. Try a recent Edge or Chrome.'):t('角色未能加载：','Could not load the avatar: ')+error}</div>}
+          </div>
           <details className="av-stage-tools">
-            <summary>{t('舞台工具','Stage tools')}</summary>
+            <summary ref={toolsTrigger}>{t('舞台工具','Stage tools')}</summary>
             <div>
               <div className="av-stage-background"><label htmlFor={backgroundId}>{t('舞台背景','Background')}</label>
                 <select id={backgroundId} value={background} onChange={event=>setBackground(event.currentTarget.value as StageBackground)}>
@@ -577,7 +582,7 @@ export default function AvatarStudio() {
               <label><input type="checkbox" checked={showMesh} disabled={!ready||!hasMesh} onChange={event=>setShowMesh(event.currentTarget.checked)}/>{t('显示形变网格','Show deformation mesh')}</label>
               {!singlePortrait&&<label><input type="checkbox" checked={steer} disabled={!ready||!canSteer} onChange={event=>{setSteer(event.currentTarget.checked);gaze.current=null;}}/>{t('指针头身联动','Head and body follow pointer')}</label>}
               {singlePortrait&&<label><input type="checkbox" checked={portraitIdle} onChange={event=>setPortraitIdle(event.currentTarget.checked)}/>{t('自动眨眼与微动','Auto blink and subtle idle')}</label>}
-              {!singlePortrait&&<div className="av-stage-tool-buttons">
+              {!singlePortrait&&<div className="av-stage-tool-buttons av-stage-short-actions">
                 {shortActions.map(item=><button key={item.id} type="button" disabled={!ready||!item.params.some(id=>byId.has(id))} onClick={()=>{if(model)action.current={kind:item.id,model,start:performance.now()};}}>{l(item.name)}</button>)}
               </div>}
               <button type="button" aria-pressed={mic==='on'} disabled={!micRequest.current&&(!ready||!byId.has(P.MouthOpen))} onClick={()=>void toggleMic()}>
@@ -591,8 +596,13 @@ export default function AvatarStudio() {
               </div>
             </div>
           </details>
-          {loading&&<div className="av-stage-status" role="status">{t('正在装配角色…','Preparing character…')}</div>}
-          {error&&<div className="av-stage-status" role="alert">{error==='WebGL2'?t('当前浏览器无法启动 WebGL2。可试试新版 Edge 或 Chrome。','WebGL2 is unavailable. Try a recent Edge or Chrome.'):t('角色未能加载：','Could not load the avatar: ')+error}</div>}
+          {/* 收起工具时仍能停止正在使用的媒体；控件在画布外，不进入截图和录制。 */}
+          {(mic!=='off'||recording)&&<div className="av-stage-session" role="group" aria-label={t('使用中的舞台工具','Active stage tools')}>
+            {mic!=='off'&&<div><span>{mic==='on'?t('麦克风已开','Mic on'):t('等待授权','Awaiting permission')}</span>
+              <button type="button" onClick={()=>{stopMic();toolsTrigger.current?.focus({preventScroll:true});}}>{mic==='on'?t('关闭麦克风','Turn off microphone'):t('取消麦克风授权','Cancel microphone request')}</button></div>}
+            {recording&&<div><span>{t('录制中','Recording')}</span>
+              <button type="button" onClick={()=>{movie.current?.abort();toolsTrigger.current?.focus({preventScroll:true});}}>{t('取消录制','Cancel recording')}</button></div>}
+          </div>}
         </div>
         {ready&&(portraitTurn||portraitTilt)&&<div className="av-single-turn">
           {portraitTurn&&slider(portraitTurn)}

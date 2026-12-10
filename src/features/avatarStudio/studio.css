@@ -158,7 +158,8 @@
 .av-single-turn{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin-top:8px;padding:7px 10px 5px;border:1px solid var(--av-edge);border-radius:9px;background:var(--av-card)}
 .av-single-turn .av-slider{margin-bottom:0}
 
-/* 工具藏在舞台内的可展开菜单，保留首屏的动作和导出栏。 */
+/* 共用一个原生折叠面板；入口始终在预览右上角，桌面菜单浮在舞台内。 */
+.av-stage-frame{position:relative}
 .av-stage[data-background=clear]{background:repeating-conic-gradient(#575363 0% 25%,#312d3b 0% 50%) 0 0/20px 20px}
 .av-stage[data-background=green]{background:#00ff00}
 .av-stage:not([data-background=studio]):before{display:none}
@@ -171,7 +172,21 @@
 .av-stage-background select{min-width:0;color:var(--av-ink);background:#30283d;border:1px solid #5c4968;border-radius:5px;padding:5px}
 .av-stage-tool-buttons{display:flex;flex-wrap:wrap;gap:5px}
 .av-stage-tools summary:focus-visible,.av-stage-background select:focus-visible{outline:2px solid #f9c3eb;outline-offset:2px}
-@media(max-width:660px){.av-stage-tools>div{max-height:255px}}
+.av-stage-session,.av-stage-session>div{display:flex;align-items:center;gap:8px}
+.av-stage-session{flex-wrap:wrap;gap:6px 18px;margin-top:7px}
+.av-stage-tools[open]+.av-stage-session{display:none}
+.av-stage-session span{display:inline-flex;align-items:center;gap:6px;color:var(--av-muted);font-size:12px}
+.av-stage-session span:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--av-accent)}
+@media(max-width:660px){
+  /* 展开时工具随页面滚动，避免整块吸顶挡住后面的参数和导出操作。 */
+  .av-center:has(.av-stage-tools[open]){position:static}
+  .av-stage-tools{position:static}
+  .av-stage-tools summary{position:absolute;z-index:4;top:10px;right:10px;min-height:44px;padding:11px 12px}
+  .av-stage-tools>div{grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:stretch;gap:4px 8px;width:100%;max-height:none;overflow:visible;margin-top:6px;box-shadow:none}
+  .av-stage-background,.av-stage-short-actions{grid-column:1/-1}
+  .av-stage-tools label,.av-stage-tools select,.av-stage-tools button,.av-stage-session button{min-height:44px}
+  .av-stage-tool-buttons button{flex:1 1 0;min-width:0;padding:6px}
+}
 
 .av-landmark-picks,.av-landmark-sliders{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .av-landmark-picks button[aria-pressed=true]{border-color:#efaed5;background:#442e48}
