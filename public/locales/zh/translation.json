@@ -1005,5 +1005,10 @@
       "unexpected": "未能合并文件，请重新选择或尝试用 Excel 另存为 .xlsx。",
       "export": "未能生成 Excel 文件，请减少文件数量后重试。"
     }
+  },
+  "avatarStudio": {
+    "title": "数字人工作室",
+    "description": "实时调整立绘的形象、表情和动作，保存本机草稿或导出 PNG 和 .iki。",
+    "shortDescription": "做一个属于自己的可动角色。"
   }
 }

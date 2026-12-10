@@ -25,6 +25,7 @@ import { FullI18nKey, I18nNamespaces } from '../i18n';
 import { mainSiteTools } from './mainSiteTools';
 import { excelMergeTool } from '../pages/tools/office/excel-merge/meta';
 import { externalApps } from './externalApps';
+import { avatarStudioTool } from '../features/avatarStudio/meta';
 
 const toolCategoriesOrder: ToolCategory[] = [
   'office',
@@ -65,6 +66,7 @@ export const tools: DefinedTool[] = [
   ...xmlTools,
   ...convertersTools,
   excelMergeTool,
+  avatarStudioTool,
   ...mainSiteTools,
   ...externalApps
 ];

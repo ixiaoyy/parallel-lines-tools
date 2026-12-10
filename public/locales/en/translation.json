@@ -1004,5 +1004,10 @@
       "unexpected": "Could not merge the files. Select them again or save them as .xlsx in Excel.",
       "export": "Could not export the workbook. Try merging fewer files at a time."
     }
+  },
+  "avatarStudio": {
+    "title": "Avatar Studio",
+    "description": "Style and pose a live 2D character, save a local draft, or export PNG and .iki files.",
+    "shortDescription": "Make an interactive character of your own."
   }
 }
