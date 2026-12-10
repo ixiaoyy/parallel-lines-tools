@@ -1,12 +1,18 @@
-.av-studio{--av-ink:#f4edf4;--av-muted:#bbb0c0;--av-edge:#353047;--av-card:#201c29;--av-accent:#edadd2;max-width:1470px;margin:0 auto;padding:34px clamp(12px,3vw,46px) 48px;color:var(--av-ink);font:inherit;background:#14121c;border-radius:28px}
+.av-studio{--av-ink:#f4edf4;--av-muted:#bbb0c0;--av-edge:#353047;--av-card:#201c29;--av-accent:#edadd2;max-width:1470px;margin:0 auto;padding:22px clamp(12px,3vw,46px) 40px;color:var(--av-ink);font:inherit;background:#14121c;border-radius:28px}
 .av-studio *{box-sizing:border-box}
-.av-intro{display:flex;align-items:end;justify-content:space-between;gap:14px;margin:0 0 24px}
-.av-kicker{letter-spacing:.12em;font-size:11px;font-weight:700;color:#e1b6d5;margin-bottom:10px}
+.av-intro{display:flex;align-items:end;justify-content:space-between;gap:14px;margin:0 0 16px}
+.av-kicker{letter-spacing:.12em;font-size:11px;font-weight:700;color:#e1b6d5;margin-bottom:5px}
 .av-kicker span,.av-stage-label span{display:inline-block;width:7px;height:7px;border-radius:100%;background:#efaed5;margin-right:6px;box-shadow:0 0 12px #ec8fc9}
-.av-intro h1{margin:0;font-size:clamp(30px,4vw,49px);font-weight:800;line-height:1.15}
-.av-intro p{margin:9px 0 0;color:var(--av-muted);font-size:14px}
+.av-intro h1{margin:0;font-size:clamp(30px,3.3vw,42px);font-weight:800;line-height:1.15}
+.av-intro p{margin:6px 0 0;color:var(--av-muted);font-size:14px}
 .av-private{background:#262235;border:1px solid #51435b;border-radius:999px;padding:8px 12px;font-size:12px;color:#f3c7e5;white-space:nowrap}
-.av-layout{display:grid;grid-template-columns:minmax(132px,175px) minmax(270px,1fr) minmax(245px,334px);gap:14px;align-items:start}
+.av-layout{
+  display:grid;grid-template-columns:minmax(172px,212px) minmax(270px,1fr) minmax(245px,334px);
+  grid-template-areas:"single stage params" "tools stage params";grid-template-rows:auto 1fr;
+  gap:12px 14px;align-items:start
+}
+.av-left{grid-area:tools}
+.av-right{grid-area:params}
 .av-left,.av-right{border:1px solid var(--av-edge);background:var(--av-card);border-radius:18px;padding:15px;min-width:0}
 .av-left section+section{margin-top:19px;border-top:1px solid var(--av-edge);padding-top:14px}
 .av-left h2,.av-right h2{font-size:16px;line-height:1.2;margin:0 0 11px;font-weight:730}
@@ -20,8 +26,10 @@
 .av-file{position:relative;color:#f8d9f1}
 .av-file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
 .av-import small,.av-message{display:block;color:var(--av-muted);font-size:12px;line-height:1.55;margin-top:10px}
-.av-center{min-width:0}
-.av-stage{position:relative;overflow:hidden;min-height:390px;height:clamp(390px,57vw,620px);display:grid;place-items:center;border-radius:17px;border:1px solid #51425c;background:radial-gradient(ellipse at 50% 49%,#573e6a 0,#30233f 48%,#1c1828 81%)}
+.av-center{grid-area:stage;min-width:0}
+/* 单图滑杆占用舞台下方空间，桌面额外留出高度以完整显示导出栏。 */
+.av-center-with-turn{--av-stage-reserved:396px}
+.av-stage{position:relative;overflow:hidden;min-height:390px;height:clamp(390px,calc(100dvh - var(--av-stage-reserved,360px)),620px);display:grid;place-items:center;border-radius:17px;border:1px solid #51425c;background:radial-gradient(ellipse at 50% 49%,#573e6a 0,#30233f 48%,#1c1828 81%)}
 .av-stage:before{content:"";position:absolute;pointer-events:none;inset:0;background:radial-gradient(circle,#d7b5eb30 1px,transparent 1.5px) 0 0/19px 19px;mask-image:radial-gradient(ellipse,#000b,transparent 79%)}
 .av-stage-label{position:absolute;top:13px;left:12px;z-index:1;letter-spacing:.09em;color:#fae3f5;font-size:10px;background:#1e172dbd;border:1px solid #60496a;border-radius:20px;padding:7px 8px;pointer-events:none}
 .av-canvas{position:absolute;height:95%;width:auto;max-width:96%;object-fit:contain;aspect-ratio:6/7;inset:auto;bottom:0;touch-action:pan-y}
@@ -47,11 +55,32 @@
 .av-colors{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .av-colors label{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:12px;color:var(--av-muted)}
 .av-colors input{width:37px;height:29px;border:1px solid #675374;background:#282233;border-radius:6px;cursor:pointer;padding:2px}
-@media(max-width:970px){.av-layout{grid-template-columns:minmax(235px,1fr) minmax(220px,285px)}.av-left{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}.av-left section+section{margin:0;border:0;padding:0}.av-stage{height:clamp(390px,65vw,555px)}}
-@media(max-width:660px){.av-studio{border-radius:12px;padding:19px 10px 30px}.av-intro{align-items:start;flex-direction:column;gap:10px;margin-bottom:14px}.av-layout{display:flex;flex-direction:column;gap:12px}.av-center,.av-right,.av-left{width:100%}.av-center{order:0}.av-left{order:2;grid-template-columns:1fr 1fr;padding:11px}.av-import{grid-column:1/-1}.av-right{order:1;padding:11px}.av-controls{max-height:none;overflow:visible}.av-stage{height:420px;min-height:0}.av-slider input{height:22px}.av-save button{flex-grow:1}}
-@media(max-width:380px){.av-stage{height:360px}}
-
-@media(max-width:660px) and (min-height:690px){.av-center{position:sticky;top:4px;z-index:3;background:#14121c;padding-bottom:4px}.av-stage{height:310px}.av-stage-actions,.av-save{margin-top:7px}.av-message{margin:6px 0 0}}
+@media(max-width:970px){
+  .av-layout{grid-template-columns:minmax(235px,1fr) minmax(220px,285px);grid-template-areas:"single single" "stage params" "tools tools";grid-template-rows:auto}
+  .av-left{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
+  .av-left section+section{margin:0;border:0;padding:0}
+  .av-stage{height:clamp(390px,65vw,555px)}
+}
+@media(max-width:660px){
+  .av-studio{border-radius:12px;padding:15px 10px 30px}
+  .av-intro{align-items:start;flex-direction:column;gap:8px;margin-bottom:12px}
+  .av-private{padding:5px 9px}
+  .av-layout{display:flex;flex-direction:column;gap:12px}
+  .av-single-entry,.av-center,.av-right,.av-left{width:100%}
+  .av-left{grid-template-columns:1fr 1fr;padding:11px}
+  .av-import{grid-column:1/-1}
+  .av-right{padding:11px}
+  .av-controls{max-height:none;overflow:visible}
+  .av-stage{height:360px;min-height:0}
+  .av-slider input{height:22px}
+  .av-save button{flex-grow:1}
+}
+@media(max-width:660px) and (min-height:690px){
+  .av-center{position:sticky;top:4px;z-index:3;background:#14121c;padding-bottom:4px}
+  .av-stage{height:310px}
+  .av-stage-actions,.av-save{margin-top:7px}
+  .av-message{margin:6px 0 0}
+}
 
 .av-import-error{color:#ffd0c6;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
 .av-layer-dialog{
@@ -109,16 +138,44 @@
   .av-layer-buttons button[type=submit]{flex:1}
 }
 
-/* 单图入口只在本地开发预览显示，不改变原来的模板和导入区。 */
-.av-single-entry{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 14px;padding:13px 15px;background:var(--av-card);border:1px solid var(--av-edge);border-radius:14px}
+.av-single-entry{
+  grid-area:single;display:flex;flex-direction:column;gap:10px;min-width:0;padding:13px 14px;
+  background:var(--av-card);border:1px solid var(--av-edge);border-radius:14px
+}
 .av-single-entry h2{margin:0;font-size:16px;line-height:1.4}
-.av-single-entry p{margin:4px 0 0;color:var(--av-muted);font-size:13px;line-height:1.5}
+.av-single-entry p{margin:4px 0 0;color:var(--av-muted);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .av-single-entry p[role=alert]{color:#ffd0c6}
-.av-file.av-single-pick{width:auto;flex:none;margin:0;justify-content:center;min-height:42px;background:#e9a9d0;color:#24132a;border-color:#f0b3d7;font-weight:750}
+.av-file.av-single-pick{margin:0;justify-content:center;min-height:42px;background:#e9a9d0;color:#24132a;border-color:#f0b3d7;font-weight:750}
 .av-file.av-single-pick:hover{background:#ffd3ed;color:#24132a}
 .av-file.av-single-pick[aria-disabled=true]{opacity:.5;cursor:wait}
-@media(max-width:580px){.av-single-entry{align-items:stretch;flex-direction:column;gap:9px}.av-file.av-single-pick{min-height:44px}}
+@media(min-width:661px) and (max-width:970px){
+  .av-single-entry{flex-direction:row;align-items:center;justify-content:space-between}
+  .av-file.av-single-pick{width:auto;flex-shrink:0}
+}
+@media(max-width:660px){.av-file.av-single-pick{min-height:44px}}
 
 /* 单图头部滑杆紧贴预览和表情按钮；窄屏不必切换到参数面板。 */
 .av-single-turn{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin-top:8px;padding:7px 10px 5px;border:1px solid var(--av-edge);border-radius:9px;background:var(--av-card)}
 .av-single-turn .av-slider{margin-bottom:0}
+
+/* 工具藏在舞台内的可展开菜单，保留首屏的动作和导出栏。 */
+.av-stage[data-background=clear]{background:repeating-conic-gradient(#575363 0% 25%,#312d3b 0% 50%) 0 0/20px 20px}
+.av-stage[data-background=green]{background:#00ff00}
+.av-stage:not([data-background=studio]):before{display:none}
+.av-mesh{pointer-events:none}
+.av-stage-tools{position:absolute;top:10px;right:10px;z-index:4;color:var(--av-ink);text-align:left}
+.av-stage-tools summary{margin-left:auto;width:max-content;border:1px solid #6c5572;border-radius:8px;background:#211a2d;padding:8px 10px;font-size:12px;cursor:pointer}
+.av-stage-tools>div{display:grid;gap:8px;max-height:min(54dvh,340px);overflow:auto;width:min(258px,calc(100vw - 52px));margin-top:5px;padding:10px;background:#211b2d;border:1px solid #5c4968;border-radius:10px;box-shadow:0 10px 25px #0d0a16a9}
+.av-stage-tools label{display:flex;align-items:center;gap:7px;font-size:12px}
+.av-stage-background{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.av-stage-background select{min-width:0;color:var(--av-ink);background:#30283d;border:1px solid #5c4968;border-radius:5px;padding:5px}
+.av-stage-tool-buttons{display:flex;flex-wrap:wrap;gap:5px}
+.av-stage-tools summary:focus-visible,.av-stage-background select:focus-visible{outline:2px solid #f9c3eb;outline-offset:2px}
+@media(max-width:660px){.av-stage-tools>div{max-height:255px}}
+
+.av-landmark-picks,.av-landmark-sliders{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.av-landmark-picks button[aria-pressed=true]{border-color:#efaed5;background:#442e48}
+.av-landmark-preview{display:block;width:100%;height:auto;margin:0 auto 12px;border-radius:8px;background:#181421;touch-action:none}
+.av-landmark-sliders{margin:0}
+.av-landmark-sliders label{display:grid;gap:3px;flex:1 1 130px;color:var(--av-muted);font-size:12px}
+.av-landmark-sliders input{width:100%;accent-color:var(--av-accent)}

@@ -4,7 +4,7 @@ import { buildPortraitTurn, SINGLE_TURN_LIMIT, SINGLE_NOD_LIMIT, SINGLE_TILT_LIM
 import type { LocateResult, LocatedPortrait } from './singlePortrait.worker';
 
 type Rect = LocatedPortrait['face'];
-type PortraitFailure = 'file' | 'size' | 'decode' | 'face' | 'eyes' | 'mouth' | 'timeout' | 'runtime';
+type PortraitFailure = 'file' | 'size' | 'decode' | 'face' | 'eyes' | 'mouth' | 'timeout' | 'runtime' | 'marks';
 type RGB = [number, number, number];
 export class PortraitError extends Error {
   constructor(readonly reason: PortraitFailure) { super(reason); }
@@ -252,7 +252,10 @@ function makePatch(image: ImageData, feature: Rect, mouth: boolean) {
 }
 
 /** 接收一张未拆分的头像立绘，检测五官并生成 Iki 预览；几何可靠时同时绑定小幅头部动作。 */
-export async function makeSinglePortrait(file: File, signal: AbortSignal): Promise<IkiModel> {
+export type PortraitMarks = Pick<LocatedPortrait,'left'|'right'|'mouth'>;
+export type PortraitSource = {name:string;canvas:HTMLCanvasElement;landmarks:LocatedPortrait|null;correction?:PortraitMarks};
+
+export async function makeSinglePortrait(file: File, signal: AbortSignal, onSource?:(source:PortraitSource)=>void): Promise<IkiModel> {
   if (!/\.(png|jpe?g|webp)$/i.test(file.name) || !['image/png','image/jpeg','image/webp',''].includes(file.type)) throw new PortraitError('file');
   if (file.size > 12 * 1024 * 1024) throw new PortraitError('size');
   const bitmap = await createImageBitmap(file).catch(() => { throw new PortraitError('decode'); });
@@ -262,8 +265,30 @@ export async function makeSinglePortrait(file: File, signal: AbortSignal): Promi
     if (Math.min(canvas.width, canvas.height) < 160 || bitmap.width * bitmap.height > 32_000_000) throw new PortraitError('size');
     context(canvas).drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   } finally { bitmap.close(); }
-  const landmarks = await locate(canvas, signal);
+  const name=file.name.replace(/\.[^.]+$/, '') || 'Portrait';
+  let landmarks:LocatedPortrait;
+  try{landmarks=await locate(canvas,signal);}
+  catch(error){if(!signal.aborted)onSource?.({name,canvas,landmarks:null});throw error;}
   signal.throwIfAborted();
+  onSource?.({name,canvas,landmarks});
+  return buildPortrait({name,canvas,landmarks},landmarks,!!landmarks);
+}
+
+/** 重新用标注生成表情贴片。纯手动没有可靠鼻点，只生成眨眼和张嘴。 */
+export function adjustSinglePortrait(source:PortraitSource,marks:PortraitMarks):IkiModel{
+  const {left,right,mouth}=marks;
+  const eyeY=(left.y+right.y)/2, gap=left.x-right.x, eyeX=(left.x+right.x)/2;
+  if(![left,right,mouth].every(p=>p.x>=4&&p.x<source.canvas.width-4&&p.y>=4&&p.y<source.canvas.height-4)||
+     gap<source.canvas.width*.04||Math.abs(left.y-right.y)>gap*.35||mouth.y-eyeY<gap*.24||
+     mouth.y-eyeY>gap*1.7||Math.abs(mouth.x-eyeX)>gap*.55)throw new PortraitError('marks');
+  const landmarks=source.landmarks?{...source.landmarks,...marks}:{
+    ...marks,face:{x:eyeX-gap,y:eyeY-gap*.65,w:gap*2,h:mouth.y-eyeY+gap*1.25},
+    nose:{x:eyeX,y:(eyeY+mouth.y)/2}
+  };
+  return buildPortrait(source,landmarks,!!source.landmarks);
+}
+
+function buildPortrait({name,canvas}:PortraitSource,landmarks:LocatedPortrait,supportsTurn:boolean):IkiModel{
   const image = context(canvas).getImageData(0, 0, canvas.width, canvas.height);
   const mouth = findMouth(image, landmarks);
   const gap = landmarks.left.x - landmarks.right.x;
@@ -273,7 +298,7 @@ export async function makeSinglePortrait(file: File, signal: AbortSignal): Promi
     {...makePatch(image, mouth, true), id: 'OpenMouth', parameter: P.MouthOpen, from: 0, to: 1}
   ];
   const tiles = [{canvas, x: 0, y: 0, id: 'Portrait'}, ...patches];
-  const buildTurnMesh = buildPortraitTurn(image,landmarks,tiles);
+  const buildTurnMesh = supportsTurn?buildPortraitTurn(image,landmarks,tiles):null;
   const parts = tiles.map<IkiPart>((tile, index) => ({
     id: tile.id, color: [1, 1, 1, 1], order: index,
     width: tile.canvas.width, height: tile.canvas.height,
@@ -284,7 +309,7 @@ export async function makeSinglePortrait(file: File, signal: AbortSignal): Promi
   }));
   return {
     version: IKI_FORMAT_VERSION,
-    name: file.name.replace(/\.[^.]+$/, '') || 'Portrait',
+    name,
     generator: {tool: SINGLE_PORTRAIT_TOOL},
     canvas: {width: canvas.width, height: canvas.height},
     parameters: [

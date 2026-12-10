@@ -27,6 +27,13 @@
       "commit": "91475adbf33579561e580eceea0c031f4ec2e992"
     }
   ],
+  "omggif@1.0.10": [
+    {
+      "file": "omggif-1.0.10-LICENSE.txt",
+      "source": "https://registry.npmjs.org/omggif/-/omggif-1.0.10.tgz",
+      "note": "MIT notice from the omggif.js header in the locked npm distribution."
+    }
+  ],
   "onnxruntime-web@1.21.0": [
     {
       "file": "onnxruntime-1.21.0-LICENSE",

@@ -36,6 +36,18 @@ try{
   const page=await browser.newPage({locale:'zh-CN',viewport:{width:1440,height:980},reducedMotion:'reduce'});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
+  await page.addInitScript(()=>{
+    window.avatarSpeechFixture={started:false,cancelled:false};
+    const voice={lang:'zh-CN',name:'Local test voice',localService:true};
+    // 不依赖评审机安装中文语音；仍从界面触发本机语音选择、播放和停止。
+    Object.defineProperty(window,'speechSynthesis',{value:{
+      getVoices:()=>[voice],
+      addEventListener:()=>{},removeEventListener:()=>{},
+      speak:item=>{window.avatarSpeechFixture.started=true;item.onstart?.();},
+      cancel:()=>{window.avatarSpeechFixture.cancelled=true;}
+    }});
+    Object.defineProperty(window,'SpeechSynthesisUtterance',{value:class {constructor(text){this.text=text;}}});
+  });
   await page.goto(base+'/ai-creative/avatar-studio');
   await page.getByText('LIVE / IKI',{exact:true}).waitFor({timeout:60000});
   const model=JSON.parse(await fs.readFile(new URL('../src/features/avatarStudio/xiaonuan.iki',import.meta.url),'utf8'));
@@ -57,6 +69,13 @@ try{
   await page.waitForTimeout(160);
   const after=await stage.screenshot({path:path.join(out,'xiaonuan-chat-expression.png')});
   assert.ok(!before.equals(after),'Fixture smile did not change the rendered avatar');
+  await page.getByRole('button',{name:'本机朗读',exact:true}).click();
+  await page.getByRole('button',{name:'停止朗读',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.avatarSpeechFixture.started),true);
+  await page.waitForTimeout(100);
+  assert.ok(!after.equals(await stage.screenshot()),'Local speech did not drive the rendered mouth');
+  await page.getByRole('button',{name:'停止朗读',exact:true}).click();
+  assert.equal(await page.evaluate(()=>window.avatarSpeechFixture.cancelled),true);
   await page.screenshot({path:path.join(out,'xiaonuan-chat-fixture.png')});
   rejectNext=true;
   await input.fill('要保留这条');await send.click();

@@ -1,8 +1,9 @@
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createServer } from 'vite';
 const url=new URL('/ai-creative/avatar-studio', process.env.AVATAR_STUDIO_BASE_URL || 'http://127.0.0.1:4398').href;
+const staticPreview=process.argv.includes('--static');
 const out=process.env.AVATAR_PROOFS || 'test-results/avatar-studio';
 await fs.mkdir(out,{recursive:true});
 let app,browser;
@@ -13,7 +14,10 @@ try {
     await app.listen();
   }
   browser=await chromium.launch({channel:'msedge',headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-  const page=await browser.newPage({viewport:{width:1440,height:1020},locale:'zh-CN',acceptDownloads:true,reducedMotion:'reduce'});
+  const page=await browser.newPage({viewport:{width:1440,height:900},locale:'zh-CN',acceptDownloads:true,reducedMotion:'reduce'});
+  const chatRequests=[];
+  const trackChat=request=>{if(new URL(request.url()).pathname==='/api/avatar/chat')chatRequests.push(request.url());};
+  if(staticPreview)page.on('request',trackChat);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{ if(m.type()==='error')console.log('CONSOLE',m.text()); });
   await page.goto(url,{waitUntil:'domcontentloaded'});
@@ -22,6 +26,12 @@ try {
   const sliders=await page.getByRole('slider').count();
   if(sliders<18)throw Error('Not enough slider parameters: '+sliders);
   const stage=page.getByTestId('avatar-stage');
+  await expect(page.getByLabel('选择一张立绘',{exact:true})).toBeInViewport({ratio:1});
+  await expect(stage).toBeInViewport({ratio:1});
+  await expect(page.locator('.av-stage-actions')).toBeInViewport({ratio:1});
+  await expect(page.locator('.av-save')).toBeInViewport({ratio:1});
+  if(staticPreview)await expect(page.getByRole('button',{name:'和小暖聊聊',exact:true})).toHaveCount(0);
+  await page.screenshot({path:path.join(out,'avatar-studio-first-screen.png')});
   if(await page.getByRole('button',{name:'小暖',exact:true}).getAttribute('aria-pressed')!=='true')throw Error('Default character is not Xiaonuan');
   const before=await stage.screenshot({path:path.join(out,'xiaonuan-neutral.png')});
   await page.getByRole('button',{name:'眨眼',exact:true}).click();
@@ -167,8 +177,12 @@ try {
   await page.getByText(/未导入：/).waitFor();
   if(unsafeRequests!==0)throw Error('An imported model attempted an external request');
   const mobile=await browser.newPage({viewport:{width:390,height:844},locale:'zh-CN',isMobile:true,hasTouch:true,deviceScaleFactor:1});
+  if(staticPreview)mobile.on('request',trackChat);
   await mobile.goto(url,{waitUntil:'domcontentloaded'});
   await mobile.getByText('LIVE / IKI',{exact:true}).waitFor();
+  await expect(mobile.getByLabel('选择一张立绘',{exact:true})).toBeInViewport({ratio:1});
+  await expect(mobile.getByTestId('avatar-stage')).toBeInViewport({ratio:1});
+  if(staticPreview)await expect(mobile.getByRole('button',{name:'和小暖聊聊',exact:true})).toHaveCount(0);
   if(await mobile.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth))throw Error('Mobile horizontal overflow');
   await mobile.screenshot({path:path.join(out,'avatar-studio-mobile.png')}); await mobile.getByRole('slider',{name:/转头/}).scrollIntoViewIfNeeded(); await mobile.screenshot({path:path.join(out,'avatar-studio-mobile-sliders.png')});
   await mobile.getByLabel('导入分层 PNG').setInputFiles([face,left,right,mouth]);
@@ -185,6 +199,7 @@ try {
   await mobile.keyboard.press('Escape');
   await mobileAssignments.waitFor({state:'hidden'});
   if(await mobile.getByRole('button',{name:'小暖',exact:true}).getAttribute('aria-pressed')!=='true')throw Error('Cancel changed the selected avatar');
+  if(chatRequests.length)throw Error('Static preview contacted avatar chat: '+chatRequests.join(', '));
   if(errors.length)throw Error(errors.join('\n'));
   console.log(JSON.stringify({sliders,shapes,modelParts:model.parts.length,avatarImageBytes:imageData.length,out}));
 } finally {await browser?.close();await app?.close();}

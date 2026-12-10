@@ -1,4 +1,4 @@
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -17,7 +17,7 @@ try {
   const stats=[];
   const unexpected=[];
   browser=await chromium.launch({channel:process.platform==='win32'?'msedge':undefined,headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-  const page=await browser.newPage({viewport:{width:1440,height:1050},locale:'zh-CN',acceptDownloads:true,reducedMotion:'reduce'});
+  const page=await browser.newPage({viewport:{width:1440,height:900},locale:'zh-CN',acceptDownloads:true,reducedMotion:'reduce'});
   page.on('pageerror',error=>unexpected.push(error.message));
   page.on('console',message=>{if(message.type()==='error'||message.text().startsWith('avatar_portrait_'))console.log(message.text());});
   page.on('response',response=>{if(response.status()>=400)console.log(response.status(),response.url());});
@@ -96,6 +96,13 @@ try {
     await page.getByRole('button',{name:'预览眨眼'}).waitFor({timeout:10_000});
     await live.waitFor({timeout:10_000});
     const ms=Math.round(performance.now()-since);
+    // 切到单图后会多出滑杆和预览动作，桌面仍应能直接操作导出。
+    if(key==='xiaonuan'){
+      await expect(page.getByTestId('avatar-stage')).toBeInViewport({ratio:1});
+      await expect(page.locator('.av-stage-actions')).toBeInViewport({ratio:1});
+      await expect(page.locator('.av-save')).toBeInViewport({ratio:1});
+      await page.screenshot({path:path.join(out,'desktop-first-screen.png')});
+    }
     const reset=page.getByRole('button',{name:'重置姿势'});
     await reset.click();
     const rest=await canvas.screenshot({path:path.join(out,key+'-rest.png')});
@@ -315,7 +322,7 @@ try {
     flat.width=img.width;flat.height=img.height;
     const ctx=flat.getContext('2d');
     ctx.translate(flat.width/2,flat.height/2);
-    ctx.rotate(.16);
+    ctx.rotate(.22);
     ctx.drawImage(img,-flat.width/2,-flat.height/2);
     return flat.toDataURL().split(',')[1];
   },(await fs.readFile(fixture)).toString('base64'));
@@ -330,6 +337,7 @@ try {
   await monitor(mobile);
   await mobile.goto(route,{waitUntil:'domcontentloaded'});
   const mobileFile=mobile.getByLabel('选择一张立绘',{exact:true});
+  await expect(mobileFile).toBeInViewport({ratio:1});
   await mobileFile.setInputFiles(extra||fixture);
   await mobile.getByText(/^角色已生成。/).waitFor({timeout:40_000});
   await mobile.getByRole('button',{name:'预览张嘴'}).waitFor({timeout:10_000});
