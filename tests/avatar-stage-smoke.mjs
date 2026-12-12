@@ -80,10 +80,9 @@ try{
   await page.getByLabel('显示形变网格',{exact:true}).uncheck();
   const baseline=await pixels();
   await button('点头').click();
-  await page.waitForTimeout(260);
-  assert.ok(await pixels()!==baseline,'The nod button did not change the rendered avatar');
-  await page.waitForTimeout(820);
-  assert.ok(await pixels()===baseline,'The temporary nod did not return to the base pose');
+  // 正视的小暖先注视，再低头。先看到实际变化，才能判断之后是否回到基准姿势。
+  await expect.poll(async()=>await pixels()!==baseline,{intervals:[60],timeout:3000}).toBe(true);
+  await expect.poll(async()=>await pixels()===baseline,{intervals:[60],timeout:3000}).toBe(true);
   await button('微风').click();
   await page.waitForTimeout(360);
   assert.ok(await pixels()!==baseline,'Breeze did not move hair with idle turned off');
@@ -315,7 +314,7 @@ try{
     assert.ok(await mobileCanvas.evaluate(el=>{
       const r=el.getBoundingClientRect();return document.elementFromPoint(r.x+r.width*.5,r.y+r.height*.38)===el;
     }),'The face must stay visible while tapping an action');
-    await expect.poll(async()=>await mobileFrame()!==rest).toBe(true);
+    await expect.poll(async()=>await mobileFrame()!==rest,{intervals:[60],timeout:3000}).toBe(true);
   })()]);
   await clip.saveAs(path.join(out,'mobile-nod.gif'));
   const moving=new GifReader(await fs.readFile(await clip.path()));

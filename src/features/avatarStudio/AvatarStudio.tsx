@@ -11,6 +11,10 @@ import type { StageBackground, StageFormat } from './stageMedia';
 import type { PortraitMarks, PortraitSource } from './singlePortrait';
 import PortraitLandmarks from './PortraitLandmarks';
 import './studio.css';
+import { prepareRig } from './dialogue/performance';
+
+// 对话复用当前角色和舞台，不增加路由；音轨及检测器仅进入该模式后按需读取。
+const DialoguePanel=lazy(()=>import('./dialogue/DialoguePanel'));
 
 // 聊天接口只由 Vite 开发服务提供，正式构建不展示入口，也不加载聊天面板。
 const AvatarChat=import.meta.env.DEV?lazy(()=>import('./AvatarChat')):null;
@@ -28,6 +32,12 @@ const stageBackgrounds:{id:StageBackground;name:Pair}[]=[
   {id:'green',name:['绿幕','Green screen']}
 ];
 const portraitHeadParameters=new Set<string>([P.AngleX,P.AngleY,P.AngleZ]);
+
+/** 按点头开始后的毫秒数计算一段动作的进度；两端停稳，区间外保持 0 或 1。 */
+function nodRamp(ms:number,start:number,end:number){
+  const t=Math.max(0,Math.min(1,(ms-start)/(end-start)));
+  return t*t*(3-2*t);
+}
 
 const KEY = 'pingx.avatar-studio.v1';
 type Pair = readonly [string, string];
@@ -118,6 +128,10 @@ export default function AvatarStudio() {
   const [warm,setWarm]=useState(initial.warm);
   const [chat,setChat]=useState(false);
   const [model,setModel]=useState<IkiModel|null>(null);
+  const builtInWarm=useRef<IkiModel|null>(null);
+  const [dialogueModel,setDialogueModel]=useState<IkiModel|null>(null);
+  const dialogue=!!model&&model===dialogueModel&&model===builtInWarm.current;
+  const dialogueFrame=useRef<(()=>Record<string,number>)|null>(null);
   const [external,setExternal]=useState<IkiModel|null>(null);
   const [restoring,setRestoring]=useState(initial.imported);
   const [pose,setPose]=useState(initial.values);
@@ -169,6 +183,7 @@ export default function AvatarStudio() {
     movie.current?.abort();
     stopMic();
     action.current=null;
+    setDialogueModel(null);
   },[model]);
   useEffect(()=>{
     // 页面转入后台时停止采样，避免离开画布后麦克风仍在取音量。
@@ -186,11 +201,16 @@ export default function AvatarStudio() {
 
   useEffect(()=>{
     if(restoring)return;
-    if(external){setModel(external);return;}
+    if(external){builtInWarm.current=null;setModel(external);return;}
     let cancelled=false;
     const timer=window.setTimeout(()=>{
       setLoading(true);setError(null);
-      (warm?warmTemplate(look):templateModel(look)).then(m=>{if(!cancelled)setModel(m);}).catch((e:unknown)=>{
+      (warm?warmTemplate(look):templateModel(look)).then(m=>{
+        if(cancelled)return;
+        // 按实际装配的模板识别小暖，导入同名模型仍沿用普通动作。
+        builtInWarm.current=warm?m:null;
+        setModel(m);
+      }).catch((e:unknown)=>{
         if(!cancelled){setError(e instanceof Error?e.message:String(e));setLoading(false);}
       });
     },110);
@@ -205,7 +225,9 @@ export default function AvatarStudio() {
     catch{setError('WebGL2');setLoading(false);return;}
     let raf=0, gone=false;
     let visible=!document.hidden;
-    const valid=new Map(model.parameters.map(p=>[p.id,p]));
+    // 前倾和元音只改预览副本，滑杆、草稿和导出始终引用未增加形变的原模型。
+    const preview=dialogue?prepareRig(structuredClone(model)):model;
+    const valid=new Map(preview.parameters.map(p=>[p.id,p]));
     // 只给预览用的动作引擎配表情，不修改原模型；混合后再计算发丝物理。
     const previewExpressions=expressions.flatMap(({id,name,values})=>{
       const parameters=Object.entries(values).flatMap<IkiExpressionParameter>(([parameter,value])=>{
@@ -225,7 +247,7 @@ export default function AvatarStudio() {
     let manual=false;
     let activePreset:string|null=null;
     let previousPose:Record<string,number>={};
-    const mesh=createStageMesh(model);
+    const mesh=createStageMesh(preview);
     const windOutputs=(model.physics??[]).flatMap(rig=>{
       const input=physicsInputs(rig).find(driver=>driver.parameter===P.AmbientSway);
       return input?[{id:rig.output.parameter,scale:rig.output.scale*input.weight}]:[];
@@ -286,7 +308,21 @@ export default function AvatarStudio() {
         if(aimY)overlay(P.AngleY,aimY*6,true);
       }else {aimX=0;aimY=0;}
       const move=action.current;
-      if(move?.model===model){
+      if(move?.model===model&&move.kind==='nod'&&model===builtInWarm.current){
+        const ms=time-move.start;
+        if(ms>=1500)action.current=null;
+        else if(ms>=0){
+          // 前 150 毫秒看向正前方，稳住视线半秒后才点头；抬头时嘴角才跟上。
+          const focus=nodRamp(ms,0,150)-nodRamp(ms,1250,1500);
+          const dip=nodRamp(ms,650,860)-nodRamp(ms,900,1250);
+          const smile=nodRamp(ms,1070,1250)-nodRamp(ms,1250,1500);
+          overlay(P.EyeballX,instance.getParameter(P.EyeballX)*(1-focus));
+          overlay(P.EyeballY,instance.getParameter(P.EyeballY)*(1-focus));
+          overlay(P.AngleY,-6.7*dip,true);
+          // 只叠加嘴角，不占用口型；动作结束后临时值随帧还原。
+          overlay(P.MouthForm,.22*smile,true);
+        }
+      }else if(move?.model===model){
         const phase=(time-move.start)/(move.kind==='breeze'?1400:760);
         if(phase>=1)action.current=null;
         else if(phase>=0){
@@ -343,6 +379,9 @@ export default function AvatarStudio() {
       const level=micLevel.current?.();
       if(level!==undefined)overlay(P.MouthOpen,Math.max(instance.getParameter(P.MouthOpen),level));
       else if(speaking.current)overlay(P.MouthOpen,.16+.48*Math.abs(Math.sin(time/74)));
+      if(dialogue&&dialogueFrame.current){
+        for(const [id,value] of Object.entries(dialogueFrame.current()))overlay(id,value);
+      }
       if(outline.current)mesh(outline.current,canvas,instance,time);
       movieFrame.current?.(time);
       if(capture.current) {
@@ -353,7 +392,7 @@ export default function AvatarStudio() {
     }
     function visibility(){visible=!document.hidden;if(!visible){cancelAnimationFrame(raf);instance.stop();}else if(!gone){instance.start();raf=requestAnimationFrame(tick);}}
     setLoading(true);setError(null);
-    instance.load(model).then(result=>{
+    instance.load(preview).then(result=>{
       if(gone||result.superseded)return;
       if(result.failedTextures.length)throw new Error('Texture load failed');
       document.addEventListener('visibilitychange',visibility);
@@ -361,7 +400,7 @@ export default function AvatarStudio() {
       setLoading(false);
     }).catch((err:unknown)=>{if(!gone){setError(err instanceof Error?err.message:String(err));setLoading(false);}});
     return()=>{gone=true;cancelAnimationFrame(raf);instance.cancelLoad();instance.stop();document.removeEventListener('visibilitychange',visibility);};
-  },[model,canvasEpoch]);
+  },[model,canvasEpoch,dialogue]);
   useEffect(()=>()=>{player.current?.destroy();player.current=null;},[]);
   useEffect(()=>{
     const canvas=can.current;
@@ -583,7 +622,7 @@ export default function AvatarStudio() {
             {loading&&<div className="av-stage-status" role="status">{t('正在装配角色…','Preparing character…')}</div>}
             {error&&<div className="av-stage-status" role="alert">{error==='WebGL2'?t('当前浏览器无法启动 WebGL2。可试试新版 Edge 或 Chrome。','WebGL2 is unavailable. Try a recent Edge or Chrome.'):t('角色未能加载：','Could not load the avatar: ')+error}</div>}
           </div>
-          <details ref={toolsPanel} className="av-stage-tools" onKeyDown={event=>{
+          <details hidden={dialogue} ref={toolsPanel} className="av-stage-tools" onKeyDown={event=>{
             if(event.key==='Escape'&&!event.defaultPrevented&&closeFloatingTools())event.preventDefault();
           }}>
             <summary ref={toolsTrigger}>{t('舞台工具','Stage tools')}</summary>
@@ -623,7 +662,12 @@ export default function AvatarStudio() {
           {portraitTilt&&slider(portraitTilt)}
         </div>}
         <div className="av-stage-actions">
-          {AvatarChat&&warm&&!external&&<button type="button" className={chat?'':'av-primary'} disabled={!ready} aria-pressed={chat} onClick={()=>{setChat(!chat);if(chat){speaking.current=false;changeExpression({});}}}>{chat?t('回到编辑','Back to editing'):t('和小暖聊聊','Chat with Xiaonuan')}</button>}
+          {warm&&!external&&!chat&&<button type="button" className="av-primary" disabled={!dialogue&&(!ready||recording||mic!=='off'||model!==builtInWarm.current)} aria-pressed={dialogue} onClick={()=>{
+            closeFloatingTools();action.current=null;gaze.current=null;
+            setDialogueModel(dialogue?null:model);
+          }}>{dialogue?t('回到编辑','Back to editing'):t('对话与倾听','Dialogue & listening')}</button>}
+          {AvatarChat&&warm&&!external&&!dialogue&&<button type="button" className={chat?'':'av-primary'} disabled={!ready} aria-pressed={chat} onClick={()=>{setChat(!chat);if(chat){speaking.current=false;changeExpression({});}}}>{chat?t('回到编辑','Back to editing'):t('和小暖聊聊','Chat with Xiaonuan')}</button>}
+          {!dialogue&&<>
           {singlePortrait?<>
             {portraitCanNod&&<button type="button" disabled={!ready} onClick={()=>previewPortrait('nod')}>{t('预览点头','Preview nod')}</button>}
             <button type="button" disabled={!ready} onClick={()=>previewPortrait('blink')}>{t('预览眨眼','Preview blink')}</button>
@@ -633,12 +677,15 @@ export default function AvatarStudio() {
             <label><input type="checkbox" checked={tracking} onChange={e=>setTracking(e.currentTarget.checked)}/>{t('视线跟随','Follow pointer')}</label>
           </>}
           <button type="button" disabled={!ready} onClick={()=>changeExpression({})}>{t('重置姿势','Reset pose')}</button>
+          </>}
         </div>
         <div className="av-save"><button className="av-primary" type="button" disabled={!ready} onClick={()=>void storeDraft()}>{t('保存到本机','Save locally')}</button><button type="button" disabled={!ready} onClick={()=>{capture.current=true;}}>{t('记录效果 · PNG','Capture PNG')}</button><button type="button" disabled={!ready} onClick={exportModel}>{t('导出 .iki','Export .iki')}</button></div>
         <p role="status" className="av-message">{status?l(status):importing?t('正在读取本机素材…','Reading local files…'):t('保存只在此浏览器。导出 .iki 可以带到另一台设备。','Your draft stays in this browser. Export an .iki file to move it.')}</p>
       </section>
       <aside className="av-right" aria-label={t('参数面板','Parameter panel')}>
-        {chat&&AvatarChat?<Suspense fallback={<p role="status">{t('正在打开聊天…','Opening chat…')}</p>}><AvatarChat zh={zh} onMood={chatMood} onSpeaking={active=>{speaking.current=active;}}/></Suspense>:<><div className="av-panel-head"><h2>{t('参数控制','Parameters')}</h2><span>{model?.parameters.filter(p=>!springOutputs.has(p.id)&&!inPortraitPreview(p.id)).length??'–'} {t('项','knobs')}</span></div>
+        {dialogue?<Suspense fallback={<p role="status">{t('正在准备播放…','Preparing playback…')}</p>}>
+          {ready&&<DialoguePanel zh={zh} frame={dialogueFrame} canvas={can}/>}
+        </Suspense>:chat&&AvatarChat?<Suspense fallback={<p role="status">{t('正在打开聊天…','Opening chat…')}</p>}><AvatarChat zh={zh} onMood={chatMood} onSpeaking={active=>{speaking.current=active;}}/></Suspense>:<><div className="av-panel-head"><h2>{t('参数控制','Parameters')}</h2><span>{model?.parameters.filter(p=>!springOutputs.has(p.id)&&!inPortraitPreview(p.id)).length??'–'} {t('项','knobs')}</span></div>
         <div className="av-tabs"><button type="button" aria-pressed={tab==='pose'} onClick={()=>setTab('pose')}>{t('动作','Pose')}</button><button type="button" aria-pressed={tab==='look'} onClick={()=>setTab('look')}>{t('形象','Appearance')}</button></div>
         <div className="av-controls">
           {tab==='look' ? external?<p>{t('自带素材的外形由原图决定，可在「动作」里调节姿态。','Imported artwork keeps its own look. Adjust its motion in Pose.')}</p>:warm?<section><h3>{t('原画配色','Illustration colors')}</h3><div className="av-colors">{colors.slice(0,2).map(c=><label key={c.id}>{t(c.id==='hair'?'头发色调':'瞳孔色调',c.id==='hair'?'Hair tint':'Iris tint')}<input type="color" value={look.palette[c.id]} onChange={e=>{const color=e.currentTarget.value;setLook(v=>({...v,palette:{...v.palette,[c.id]:color}}));}}/></label>)}</div><Range name={t('面部亮度','Face brightness')} min={-30} max={0} step={1} value={look.skin} onChange={skin=>setLook(v=>({...v,skin}))}/><p>{t('保留原画线条与笔触；可切换其他预设调整脸型和发长。','Keeps the original artwork; switch presets for face shape and hair length.')}</p></section>:<>
