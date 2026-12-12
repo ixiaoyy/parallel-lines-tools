@@ -965,6 +965,88 @@
       "description": "画点、线、圆和多边形，再拖动构造点观察长度、角度和图形如何变化。",
       "shortDescription": "用中文交互画板做几何构造。",
       "notice": "基本作图可直接使用，在线保存或分享需要账号。官方免费用途限非商业使用。"
+    },
+    "piskel": {
+      "title": "Piskel 像素动画",
+      "description": "逐帧画出像素角色的动作，边画边预览，再导出 GIF 动画或 PNG 精灵图。",
+      "shortDescription": "逐帧画角色，导出 GIF 或精灵图。",
+      "notice": "请用电脑浏览器编辑，官方不支持手机。"
+    },
+    "beepbox": {
+      "title": "BeepBox 循环配乐",
+      "description": "在音符网格上点出旋律和鼓点，拼接乐段，拖动循环范围试听游戏配乐。",
+      "shortDescription": "点出旋律和鼓点，拼成循环配乐。",
+      "notice": "复制完整网址即可保存或分享乐曲。"
+    },
+    "bitsy": {
+      "title": "Bitsy 像素游戏制作",
+      "description": "用像素图块搭建房间，为角色写对话，用出口串起多个场景，做成可探索的小游戏。",
+      "shortDescription": "搭场景、写对话，做一个互动故事。",
+      "notice": "在作者页点 Run tool 启动，建议用键盘和鼠标。"
+    },
+    "jsfxr": {
+      "title": "jsfxr 游戏音效",
+      "description": "选择跳跃、拾取或点击等预设，调整音高和时长，试听后导出 WAV 音效。",
+      "shortDescription": "生成跳跃、拾取金币等复古短音效。",
+      "notice": "导出 WAV 免费，MP3 和 OGG 需 Pro 版。"
+    },
+    "amap": {
+      "title": "高德地图",
+      "description": "搜索地点和公交地铁线路，对比驾车、公交、步行和骑行路线，查看沿途路况。",
+      "shortDescription": "查地点、公交地铁和出行路线。",
+      "notice": "需要当前位置时再授权定位。"
+    },
+    "zdic": {
+      "title": "汉典在线查字",
+      "description": "用拼音或部首查找生字，阅读汉字释义，也可以直接搜索词语和成语。",
+      "shortDescription": "按部首或拼音查字，读词语释义。"
+    },
+    "latexLive": {
+      "title": "LaTeXLive 公式编辑器",
+      "description": "输入 LaTeX 代码实时预览数学公式，导出为图片或 Word 文档。",
+      "shortDescription": "预览数学公式，导出图片或 Word。",
+      "notice": "识图和智能助手可能收费，请勿提交敏感文档。"
+    },
+    "musiccaMetronome": {
+      "title": "Musicca 中文节拍器",
+      "description": "拖动滑块或敲击设置速度，调整每小节拍数，用间歇静音练习保持节奏。",
+      "shortDescription": "调节拍速和重拍，跟着节拍练习。",
+      "notice": "跟着音乐按 T 键即可测出拍速。"
+    },
+    "ilovepdfCompare": {
+      "title": "iLovePDF 比较 PDF",
+      "description": "选择同一文档的两个 PDF 版本，查看新增、删除或修改的文字。",
+      "shortDescription": "对比两个 PDF 版本的文字改动。",
+      "notice": "需上传到 iLovePDF，请勿使用涉密文件。"
+    },
+    "jsonCrack": {
+      "title": "JSON Crack 结构图",
+      "description": "把嵌套的 JSON 展开为交互树状图，查看字段层级和数组内容，还可导出图片。",
+      "shortDescription": "用交互树状图查看 JSON 的层级。",
+      "notice": "粘贴前先移除密钥和个人信息。"
+    },
+    "dbFiddle": {
+      "title": "DB Fiddle 在线 SQL",
+      "description": "选择数据库版本，用示例表和自拟数据练习 SQL 查询，对照结果检查语句。",
+      "shortDescription": "用示例表练习 SQL，查看查询结果。",
+      "notice": "查询在第三方运行，请勿粘贴业务数据或凭据。"
+    },
+    "faviconIo": {
+      "title": "Favicon.io 网站图标",
+      "description": "输入简短文字，选择字体、颜色和背景形状，生成多尺寸的网站图标包。",
+      "shortDescription": "用字母生成多尺寸网站图标。"
+    },
+    "kleki": {
+      "title": "Kleki 在线画板",
+      "description": "选择笔刷和图层绘制插画，用笔画防抖画出平滑线条，完成后导出图片。",
+      "shortDescription": "用笔刷和图层画插画，支持笔画防抖。",
+      "notice": "重要作品请及时导出到本机。"
+    },
+    "ezgifOptimize": {
+      "title": "Ezgif 动图压缩",
+      "description": "压缩已有 GIF 动画，调整压缩强度，对比处理前后的画质和文件大小。",
+      "shortDescription": "压缩 GIF 动图，比较画质与大小。",
+      "notice": "勾选 Local processing 可在本地处理，部分功能受限。不勾选会上传文件，勿用敏感素材。"
     }
   },
   "toolInfo": {

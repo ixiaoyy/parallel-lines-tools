@@ -900,6 +900,130 @@ describe.each(['zh', 'en'] as const)('tool catalog UI in %s', (language) => {
         action: 'online',
         url: 'https://asoftmurmur.com/',
         query: { zh: '白噪音', en: 'ambient noise' }
+      },
+      {
+        path: 'design/piskel',
+        category: 'design',
+        format: 'online',
+        action: 'online',
+        url: 'https://www.piskelapp.com/p/create/sprite/',
+        query: { zh: '像素画', en: 'pixel art' },
+        hasNotice: true
+      },
+      {
+        path: 'audio/beepbox',
+        category: 'audio',
+        format: 'online',
+        action: 'online',
+        url: 'https://www.beepbox.co/',
+        query: { zh: '循环配乐', en: 'music loop' },
+        hasNotice: true
+      },
+      {
+        path: 'developer/bitsy',
+        category: 'developer',
+        format: 'online',
+        action: 'online',
+        url: 'https://ledoux.itch.io/bitsy',
+        query: { zh: '互动故事', en: 'interactive fiction' },
+        hasNotice: true
+      },
+      {
+        path: 'audio/jsfxr',
+        category: 'audio',
+        format: 'online',
+        action: 'online',
+        url: 'https://sfxr.me/',
+        query: { zh: '游戏音效', en: 'sound effects' },
+        hasNotice: true
+      },
+      {
+        path: 'life/amap',
+        category: 'life',
+        format: 'online',
+        action: 'online',
+        url: 'https://www.amap.com/',
+        query: { zh: '路线规划', en: 'route planner' },
+        hasNotice: true
+      },
+      {
+        path: 'learning/zdic',
+        category: 'learning',
+        format: 'online',
+        action: 'online',
+        url: 'https://www.zdic.net/',
+        query: { zh: '部首查字', en: 'Chinese dictionary' }
+      },
+      {
+        path: 'office/latexlive',
+        category: 'office',
+        format: 'online',
+        action: 'online',
+        url: 'https://www.latexlive.com/',
+        query: { zh: '公式排版', en: 'formula editor' },
+        hasNotice: true
+      },
+      {
+        path: 'audio/musicca-metronome',
+        category: 'audio',
+        format: 'online',
+        action: 'online',
+        url: 'https://www.musicca.com/zh/metronome',
+        query: { zh: '节奏练习', en: 'metronome' },
+        hasNotice: true
+      },
+      {
+        path: 'pdf/ilovepdf-compare',
+        category: 'pdf',
+        format: 'online',
+        action: 'online',
+        url: 'https://www.ilovepdf.com/zh-cn/compare-pdf',
+        query: { zh: '文档比对', en: 'compare PDF' },
+        hasNotice: true
+      },
+      {
+        path: 'json/json-crack',
+        category: 'json',
+        format: 'online',
+        action: 'online',
+        url: 'https://jsoncrack.com/editor',
+        query: { zh: 'JSON可视化', en: 'JSON tree' },
+        hasNotice: true
+      },
+      {
+        path: 'developer/db-fiddle',
+        category: 'developer',
+        format: 'online',
+        action: 'online',
+        url: 'https://www.db-fiddle.com/',
+        query: { zh: 'SQL练习', en: 'SQL playground' },
+        hasNotice: true
+      },
+      {
+        path: 'design/favicon-io',
+        category: 'design',
+        format: 'online',
+        action: 'online',
+        url: 'https://favicon.io/favicon-generator/',
+        query: { zh: '字母图标', en: 'favicon generator' }
+      },
+      {
+        path: 'image-generic/kleki',
+        category: 'image-generic',
+        format: 'online',
+        action: 'online',
+        url: 'https://kleki.com/',
+        query: { zh: '手绘插画', en: 'digital painting' },
+        hasNotice: true
+      },
+      {
+        path: 'gif/ezgif-optimize',
+        category: 'gif',
+        format: 'online',
+        action: 'online',
+        url: 'https://ezgif.com/optimize',
+        query: { zh: '动图优化', en: 'GIF optimizer' },
+        hasNotice: true
       }
     ] as const;
     const translate = ((key: string) =>

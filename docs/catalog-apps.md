@@ -139,6 +139,37 @@
 
 Squoosh 已收录，OmniTools 是本站上游。Stirling PDF 的官方主入口面向部署和注册，未确认适合本批的免登录直用入口。
 
+### 2026-12-12 游戏创作工具
+
+在工具箱搜索 `游戏制作` 可找到以下四项。它们移出首页上新后仍可通过分类、搜索或已有收藏打开。
+
+| 稳定 ID | 用途和作者 | 官方入口与来源 |
+| --- | --- | --- |
+| `design/piskel` | Julian Descottes · 逐帧画角色并导出 GIF 或 PNG 精灵图，建议用电脑。兼属图片分类。 | [编辑器](https://www.piskelapp.com/p/create/sprite/) · [Apache-2.0 项目](https://github.com/piskelapp/piskel) |
+| `audio/beepbox` | John Nesky · 编排旋律和鼓点，循环试听。完整链接包含乐曲数据。 | [编辑器及 MIT 许可说明](https://www.beepbox.co/) |
+| `developer/bitsy` | Adam Le Doux · 搭场景、写对话，制作互动故事。兼属设计与配色分类。 | [作者发布页](https://ledoux.itch.io/bitsy) 点 `Run tool` · [项目官网](https://bitsy.org/) |
+| `audio/jsfxr` | Eric Fredricksen、Chris McCormick · 生成跳跃和拾取等音效。可免费导出 WAV，MP3 和 OGG 需 Pro。 | [生成器及版本对比](https://sfxr.me/) · [Unlicense 项目](https://github.com/chr15m/jsfxr) |
+
+仅在新标签页打开官方工具或作者发布页。四项工具独立使用，本站不嵌入编辑器、不分发程序或素材，也不在它们之间传输作品。
+
+### 2026-12-12 日常、开发和创作工具
+
+新增 10 项在线工具。首页上新仍只显示最近 3 项，同一批按目录顺序排列，本批为高德地图、汉典、LaTeXLive。兼属分类不重复计入搜索索引。
+
+| 稳定 ID | 官方入口 | 用途与提醒 |
+| --- | --- | --- |
+| `life/amap` | [高德地图](https://www.amap.com/) | 搜索地点、公交地铁和出行路线，按需授权定位。 |
+| `learning/zdic` | [汉典](https://www.zdic.net/) | 用拼音、部首查字，查词语和成语释义。 |
+| `office/latexlive` | [LaTeXLive](https://www.latexlive.com/) | [公式编辑与文档导出](https://www.latexlive.com/help)，兼属学习与阅读。请勿提交敏感文档。 |
+| `audio/musicca-metronome` | [Musicca 中文节拍器](https://www.musicca.com/zh/metronome) | 设置速度和每小节拍数，跟拍练习。 |
+| `pdf/ilovepdf-compare` | [iLovePDF 比较 PDF](https://www.ilovepdf.com/zh-cn/compare-pdf) | [可免费比较两份 PDF](https://www.ilovepdf.com/zh-cn/pricing)，需上传文件，不适合涉密材料。 |
+| `json/json-crack` | [JSON Crack](https://jsoncrack.com/editor) | 用[交互树状图](https://jsoncrack.com/)查看脱敏后的数据，兼属开发与调试。 |
+| `developer/db-fiddle` | [DB Fiddle](https://www.db-fiddle.com/) | 在线试写 SQL，仅用示例数据，不提交凭据或业务数据。 |
+| `design/favicon-io` | [Favicon.io](https://favicon.io/favicon-generator/) | 用简短文字生成网站图标包，兼属开发与调试。 |
+| `image-generic/kleki` | [Kleki](https://kleki.com/) | 用[笔刷和图层](https://kleki.com/help)画插画，及时导出作品，兼属设计与配色。 |
+| `gif/ezgif-optimize` | [Ezgif 动图压缩](https://ezgif.com/optimize) | 勾选 `Local processing` 可在浏览器内处理，部分功能受限。不勾选会上传文件，请勿使用敏感素材。 |
+
+这批只收录官方网页链接和本站已有图标，不托管程序、不代传文件。第三方服务的账号、收费与数据处理规则以各站说明为准。
 
 ## 本站下载与许可
 

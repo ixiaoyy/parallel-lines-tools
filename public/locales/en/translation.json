@@ -964,6 +964,88 @@
       "description": "Construct points, lines, circles and polygons. Drag construction points to see how lengths, angles and shapes change.",
       "shortDescription": "Explore geometric constructions on an interactive canvas.",
       "notice": "Basic construction works without an account. Saving or sharing online requires an account. Free use is limited to non-commercial purposes."
+    },
+    "piskel": {
+      "title": "Piskel Pixel Animation",
+      "description": "Draw pixel characters frame by frame, preview them as you work, then export an animated GIF or PNG sprite sheet.",
+      "shortDescription": "Animate pixel art and export a GIF or PNG sprite sheet.",
+      "notice": "Use a desktop browser. The editor does not support mobile devices."
+    },
+    "beepbox": {
+      "title": "BeepBox Music Loops",
+      "description": "Click notes and drum beats into a grid, arrange patterns, and drag the loop markers to audition a game soundtrack.",
+      "shortDescription": "Combine melodies and drum beats into a looping soundtrack.",
+      "notice": "The URL contains your song. Copy the full link to save or share it."
+    },
+    "bitsy": {
+      "title": "Bitsy Pixel Game Maker",
+      "description": "Build rooms with pixel tiles, write character dialogue, and connect scenes with exits to make a small game.",
+      "shortDescription": "Build pixel scenes and write dialogue for a story you can walk through.",
+      "notice": "Click Run tool on the creator’s page. A keyboard and mouse work best."
+    },
+    "jsfxr": {
+      "title": "jsfxr Game Sound Effects",
+      "description": "Pick a jump, coin or click preset, adjust the pitch and duration, then preview the effect and export a WAV file.",
+      "shortDescription": "Make retro sound effects for jumps, coin pickups and more.",
+      "notice": "WAV export is free. MP3 and OGG export require Pro."
+    },
+    "amap": {
+      "title": "Amap",
+      "description": "Find places and transit lines, compare driving, public transit, walking and cycling routes, and check traffic.",
+      "shortDescription": "Find places and plan routes in China.",
+      "notice": "Allow location access only if you need your current position."
+    },
+    "zdic": {
+      "title": "Zdic Chinese Dictionary",
+      "description": "Look up Chinese characters by radical or pinyin, or search directly for words and idioms.",
+      "shortDescription": "Find Chinese characters, words and idioms."
+    },
+    "latexLive": {
+      "title": "LaTeXLive Formula Editor",
+      "description": "Type LaTeX to preview mathematical formulas as you edit, then export an image or a Word document.",
+      "shortDescription": "Preview formulas and export to an image or Word.",
+      "notice": "Recognition and AI features may cost extra. Do not submit sensitive documents."
+    },
+    "musiccaMetronome": {
+      "title": "Musicca Metronome",
+      "description": "Tap a tempo or drag the slider, choose the beats per bar, and practise keeping time through muted bars.",
+      "shortDescription": "Set a tempo and practise keeping time.",
+      "notice": "This link opens the Chinese interface."
+    },
+    "ilovepdfCompare": {
+      "title": "iLovePDF Compare PDF",
+      "description": "Select two PDF versions of a document to see which text was added, removed or changed.",
+      "shortDescription": "Compare text changes between two PDFs.",
+      "notice": "Files are uploaded to iLovePDF. Do not use confidential documents."
+    },
+    "jsonCrack": {
+      "title": "JSON Crack Visualizer",
+      "description": "Explore nested objects and arrays in an interactive JSON tree and export the graph as an image.",
+      "shortDescription": "Explore nested JSON in an interactive tree.",
+      "notice": "Remove secrets and personal data before pasting."
+    },
+    "dbFiddle": {
+      "title": "DB Fiddle SQL Playground",
+      "description": "Pick a database version, define sample tables and run SQL queries to check the results.",
+      "shortDescription": "Try SQL queries on sample tables.",
+      "notice": "Queries run on a third-party service. Do not enter business data or credentials."
+    },
+    "faviconIo": {
+      "title": "Favicon.io Text Generator",
+      "description": "Turn initials into a website icon pack by choosing a font, colors and background shape.",
+      "shortDescription": "Make a set of website icons from initials."
+    },
+    "kleki": {
+      "title": "Kleki Paint Tool",
+      "description": "Sketch with brushes and layers, smooth your strokes with the stabilizer, and export your work as an image.",
+      "shortDescription": "Draw with brushes, layers and stroke smoothing.",
+      "notice": "Export important work to your device as you go."
+    },
+    "ezgifOptimize": {
+      "title": "Ezgif GIF Optimizer",
+      "description": "Reduce the file size of an animated GIF and compare the results at different compression levels.",
+      "shortDescription": "Compress animated GIFs and compare quality and size.",
+      "notice": "Select Local processing to work in your browser with some limits. Otherwise files are uploaded. Avoid sensitive material."
     }
   },
   "toolInfo": {

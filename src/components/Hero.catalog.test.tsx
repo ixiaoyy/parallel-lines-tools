@@ -16,9 +16,11 @@ import {
   untilWorkbenchDayChanges,
   workbenchDay
 } from '../tools/homeDiscovery';
-import { catalogTools, filterToolsByFormat, getToolsByCategory } from '../tools';
+import * as inventory from '../tools';
 import Categories from '../pages/home/Categories';
 import { UserTypeFilterProvider } from '../providers/UserTypeFilterProvider';
+
+const { catalogTools, filterToolsByFormat, getToolsByCategory } = inventory;
 
 const translations = vi.hoisted(() => ({
   t: (key: string, options?: { count?: number }) =>
@@ -229,7 +231,42 @@ it('lists at most three tools in descending order of addition, including on the 
   ]);
 });
 
+it('shows the latest three online tools without hiding earlier tools from search', async () => {
+  render(
+    <ThemeProvider theme={lightTheme}>
+      <MemoryRouter initialEntries={['/?format=online']}>
+        <Hero />
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+  const row = within(screen.getByRole('region', { name: 'hero.newTools' }));
+  const links = row.getAllByRole('link');
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    'https://www.amap.com/',
+    'https://www.zdic.net/',
+    'https://www.latexlive.com/'
+  ]);
+  for (const link of links) {
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  fireEvent.change(screen.getByRole('combobox'), {
+    target: { value: '游戏制作' }
+  });
+  for (const key of ['piskel', 'beepbox', 'bitsy', 'jsfxr']) {
+    expect(
+      await screen.findByRole('option', {
+        name: new RegExp('translation:externalApps\\.' + key + '\\.title')
+      })
+    ).toBeVisible();
+  }
+});
+
 it('shows the latest tools between samples and creative tools, scoped to the current format', () => {
+  // 用 12 月 12 日之前的目录验证内外链混排，保留站内跳转和按形式筛选的回归覆盖。
+  vi.spyOn(inventory, 'catalogTools', 'get').mockReturnValue(
+    catalogTools.filter(({ addedAt }) => !addedAt || addedAt < '2026-12-12')
+  );
   render(
     <ThemeProvider theme={lightTheme}>
       <MemoryRouter>
