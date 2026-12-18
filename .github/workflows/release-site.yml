@@ -192,7 +192,7 @@ jobs:
         timeout-minutes: 6
         env:
           VITE_RESUME_ENTRY_ENABLED: ${{ vars.VITE_RESUME_ENTRY_ENABLED || 'false' }}
-          VITE_TRAFFIC_ANALYTICS_ENABLED: ${{ vars.VITE_TRAFFIC_ANALYTICS_ENABLED || 'false' }}
+          VITE_UMAMI_ANALYTICS_ENABLED: ${{ vars.VITE_UMAMI_ANALYTICS_ENABLED || 'false' }}
         run: npm run build
 
       - name: Resolve official Nginx base to its actual immutable digest

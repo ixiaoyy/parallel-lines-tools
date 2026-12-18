@@ -27,7 +27,7 @@ try {
       const pending=request.request();
       const url=pending.url(), method=pending.method();
       // 生产已启用首屏统计。仅替换这个既有脚本的 GET，不提交测试浏览量，也不放行任何上传。
-      if(method==='GET' && url==='https://pingxingxian.space/traffic-collector.v1.js'){
+      if(method==='GET' && url==='https://stats.pingxingxian.space/pingx.js'){
         return request.fulfill({contentType:'application/javascript',body:''});
       }
       if(!url.startsWith(base+'/')||method!=='GET'){
