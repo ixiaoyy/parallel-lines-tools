@@ -208,6 +208,7 @@ export function releasePolicy(
                 'toolbox.svg',
                 'wish-tree-lights.svg',
                 'robots.txt',
+                'baidu_verify_codeva-vPPJrBlOiw.html',
                 'assets/background.svg',
                 'assets/background-dark.png',
                 'tools/bead-pattern/pixel-example.svg',
