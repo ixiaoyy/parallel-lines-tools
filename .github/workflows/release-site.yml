@@ -1,7 +1,26 @@
 name: Release validated static toolbox
 
-# 仅手动执行；默认分支的普通更新不发布站点，也不会连接生产。
+# 自动更新与手动候选复用同一份构建、验收和 Release；只有生产派发受开关控制。
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-site.yml'
+      - 'src/**'
+      - 'public/**'
+      - '@types/**'
+      - 'integrations/**'
+      - 'deploy/**'
+      - 'scripts/**'
+      - 'licenses/**'
+      - 'vendor-sources/**'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'postcss.config.mjs'
+      - 'tailwind.config.mjs'
+      - 'tsconfig.json'
+      - 'package*.json'
+      - '*lock.json'
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -18,11 +37,14 @@ concurrency:
 
 jobs:
   preflight:
-    if: github.repository == 'ixiaoyy/parallel-lines-tools' && github.event_name == 'workflow_dispatch'
+    if: >-
+      github.repository == 'ixiaoyy/parallel-lines-tools' &&
+      (github.event_name == 'workflow_dispatch' || vars.TOOLS_AUTO_DEPLOY == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
       build: ${{ steps.check.outputs.build }}
+      receipt_sha: ${{ steps.check.outputs.receipt_sha }}
     steps:
       - name: Verify target and look for a complete existing release
         id: check
@@ -100,6 +122,7 @@ jobs:
           assert "sha256:" + bundle["sha256"] == assets[bundle_name]["digest"]
           PY
           echo 'build=false' >> "$GITHUB_OUTPUT"
+          printf 'receipt_sha=%s\n' "$(sha256sum "$SCRATCH/deployment-receipt.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           printf 'Reused verified static release [%s](https://github.com/%s/releases/tag/%s); no build or production deploy ran.\n' \
             "$SITE_TAG" "$GH_REPO" "$SITE_TAG" >> "$GITHUB_STEP_SUMMARY"
 
@@ -274,6 +297,8 @@ jobs:
     needs: release-site
     runs-on: ubuntu-24.04
     timeout-minutes: 6
+    outputs:
+      receipt_sha: ${{ steps.publish.outputs.receipt_sha }}
     permissions:
       contents: write
     env:
@@ -290,6 +315,7 @@ jobs:
           merge-multiple: true
 
       - name: Publish only the new validated static bundle and receipt
+        id: publish
         timeout-minutes: 3
         shell: bash
         env:
@@ -330,3 +356,33 @@ jobs:
             .deployment/toolbox-dist.tar.gz .deployment/deployment-receipt.json
           test "$(gh api "repos/$GH_REPO" --jq '.private')" = false
           gh release edit "$SITE_TAG" --draft=false
+          receipt_sha="$(sha256sum .deployment/deployment-receipt.json | cut -d' ' -f1)"
+          gh api "repos/$GH_REPO/releases/tags/$SITE_TAG" --jq '.assets[] | select(.name == "deployment-receipt.json" and .state == "uploaded") | .digest' |
+            grep -Fx "sha256:$receipt_sha" >/dev/null
+          printf 'receipt_sha=%s\n' "$receipt_sha" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: [preflight, publish]
+    if: >-
+      always() && github.repository == 'ixiaoyy/parallel-lines-tools' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' && vars.TOOLS_AUTO_DEPLOY == 'true' && needs.preflight.result == 'success' &&
+      ((needs.preflight.outputs.build == 'false' && needs.publish.result == 'skipped') || needs.publish.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions: {}
+    steps:
+      - name: Dispatch the verified Tools-only release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.TOOLS_WORKFLOW_DISPATCH_TOKEN }}
+          RECEIPT_SHA: ${{ needs.publish.outputs.receipt_sha || needs.preflight.outputs.receipt_sha }}
+          EXPECTED_CONFIG_SHA: ${{ secrets.TOOLS_GATEWAY_PREIMAGE_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo 'Missing TOOLS_WORKFLOW_DISPATCH_TOKEN'; exit 1; }
+          [[ "$RECEIPT_SHA" =~ ^[a-f0-9]{64}$ && "$EXPECTED_CONFIG_SHA" =~ ^[a-f0-9]{64}$ ]]
+          # 仍走主站原受控入口，只更新工具箱容器，不写共享网关或证书。
+          timeout 30s gh workflow run tools-ops.yml --repo ixiaoyy/ParallelLines --ref ops/tools-deploy-20261109 \
+            -f operation=deploy -f tools_only=true -f release_tag="site-$GITHUB_SHA" \
+            -f receipt_sha256="$RECEIPT_SHA" -f expected_config_sha256="$EXPECTED_CONFIG_SHA" \
+            -f source_tools_run="$GITHUB_RUN_ID"
