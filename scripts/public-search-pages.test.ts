@@ -48,4 +48,11 @@ describe('Toolbox public search assets', () => {
     );
     expect(resume).not.toContain('<script');
   });
+
+  it('only grants the enabled standalone overview access to the fixed analytics paths', () => {
+    const page = renderPublicSearchPages(shell, true, true)['office/resume-optimizer/index.html'];
+    expect(page).toContain('referrerpolicy="no-referrer" src="https://stats.pingxingxian.space/pingx.js"');
+    expect(page).toContain("default-src 'none'");
+    expect(page).toContain('connect-src https://stats.pingxingxian.space/api/send');
+  });
 });

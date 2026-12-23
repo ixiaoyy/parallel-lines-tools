@@ -86,7 +86,17 @@ export function releasePolicy(
                   license:
                     typeof pkg.license === 'string'
                       ? pkg.license
-                      : 'UNRESOLVED',
+                      : Array.isArray(pkg.licenses) &&
+                          pkg.licenses.length > 0 &&
+                          pkg.licenses.every(
+                            (entry: { type?: unknown }) =>
+                              typeof entry?.type === 'string' &&
+                              entry.type.trim().length > 0
+                          )
+                        ? pkg.licenses
+                            .map((entry: { type: string }) => entry.type.trim())
+                            .join(' OR ')
+                        : 'UNRESOLVED',
                   text:
                     files
                       .map(

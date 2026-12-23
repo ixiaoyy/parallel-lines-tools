@@ -53,5 +53,12 @@
       "commit": "5685dec5b69ced78766d12561a4e7a0ae6d4b75d",
       "note": "Author MIT declaration retained; upstream ships no separate notice."
     }
+  ],
+  "xlsx-calc@0.9.2": [
+    {
+      "file": "xlsx-calc--LICENSE",
+      "source": "https://www.npmjs.com/package/xlsx-calc/v/0.9.2",
+      "note": "MIT license text retained verbatim from published xlsx-calc@0.9.2 README."
+    }
   ]
 }
