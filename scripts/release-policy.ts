@@ -206,6 +206,8 @@ export function releasePolicy(
               /^locales\/[^/]+\/.*\.json$/.test(relative) ||
               [
                 'toolbox.svg',
+                'pingx-icon-96.png',
+                'pingx-icon-180.png',
                 'wish-tree-lights.svg',
                 'robots.txt',
                 'baidu_verify_codeva-vPPJrBlOiw.html',

@@ -97,7 +97,9 @@ function resumeLanding() {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" type="image/png" sizes="96x96" href="/pingx-icon-96.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/pingx-icon-180.png">
   <title>${resumeCopy.title} · ${brand}</title>
   <meta name="description" content="${escapeText(resumeCopy.description)}">
   <link rel="canonical" href="${canonical}">
