@@ -376,13 +376,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.TOOLS_WORKFLOW_DISPATCH_TOKEN }}
           RECEIPT_SHA: ${{ needs.publish.outputs.receipt_sha || needs.preflight.outputs.receipt_sha }}
-          EXPECTED_CONFIG_SHA: ${{ secrets.TOOLS_GATEWAY_PREIMAGE_SHA256 }}
         run: |
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo 'Missing TOOLS_WORKFLOW_DISPATCH_TOKEN'; exit 1; }
-          [[ "$RECEIPT_SHA" =~ ^[a-f0-9]{64}$ && "$EXPECTED_CONFIG_SHA" =~ ^[a-f0-9]{64}$ ]]
-          # 仍走主站原受控入口，只更新工具箱容器，不写共享网关或证书。
+          [[ "$RECEIPT_SHA" =~ ^[a-f0-9]{64}$ ]]
+          # 工具箱只提供构建和发行物凭证；网关前像由主站在取得发布锁后计算。
           timeout 30s gh workflow run tools-ops.yml --repo ixiaoyy/ParallelLines --ref ops/tools-deploy-20261109 \
             -f operation=deploy -f tools_only=true -f release_tag="site-$GITHUB_SHA" \
-            -f receipt_sha256="$RECEIPT_SHA" -f expected_config_sha256="$EXPECTED_CONFIG_SHA" \
+            -f receipt_sha256="$RECEIPT_SHA" \
             -f source_tools_run="$GITHUB_RUN_ID"

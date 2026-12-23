@@ -8,7 +8,9 @@
 
 CI 使用同一份 dist、部署配置和明确指定的 Nginx digest，通过 `deploy/Dockerfile.prebuilt` 封装测试镜像并做真实 HTTP 验收。通过后发布该静态包及回执。生产根据回执拉取固定 digest 的官方基础镜像，只执行 COPY 封装静态应用；不安装 npm 依赖，不重跑 TypeScript/Vite，也不编译媒体核心。生产封装后的实际 image ID 和旧 image ID 必须留存，以便核对与回退。
 
-默认分支 `feat/pingxingxian-toolbox` 使用 `release-site.yml` 手动打包。建议传 `expected_sha=<40 位提交 SHA>`，避免在刚选定要发布的版本时分支又前进。首次打包仍走完整验收；重复请求只有在现有同 SHA 的 tag、公开 Release 和回执校验均通过时才复用，不重复构建。残缺的 tag/Release 或不匹配的回执会失败，不删除或覆盖历史产物。此工作流只产出静态包；生产发布仍由主仓库的受控入口单独执行。
+默认分支 `main` 使用 `release-site.yml`。手动打包不派发生产，建议传 `expected_sha=<40 位提交 SHA>`，避免在刚选定要发布的版本时分支又前进。首次打包仍走完整验收；重复请求只有在现有同 SHA 的 tag、公开 Release 和回执校验均通过时才复用，不重复构建。残缺的 tag/Release 或不匹配的回执会失败，不删除或覆盖历史产物。
+
+开启 `TOOLS_AUTO_DEPLOY=true` 后，命中发布范围的主线推送通过 `TOOLS_WORKFLOW_DISPATCH_TOKEN` 向主站派发 `tools_only`，只提供版本、回执摘要和来源运行编号。主站校验来源后，在生产发布锁内从主站 `main` 计算网关配置摘要，不再依赖工具箱保存的固定摘要。网关不一致时发布仍会停止，不改网关或证书。
 
 ## 打包接口
 
