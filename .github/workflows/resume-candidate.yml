@@ -17,6 +17,7 @@ jobs:
     env:
       UPSTREAM_REVISION: eaef632040c2544bd78cbec96ae604972d5cbb03
       IMAGE: pingx-resume-candidate:${{ github.sha }}
+      VITE_UMAMI_ANALYTICS_ENABLED: ${{ vars.VITE_UMAMI_ANALYTICS_ENABLED || 'false' }}
     steps:
       - uses: actions/checkout@v4
         with:
