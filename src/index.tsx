@@ -1,3 +1,4 @@
+import './preloadHome';
 import { createRoot } from 'react-dom/client';
 import 'tailwindcss/tailwind.css';
 import App from 'components/App';
