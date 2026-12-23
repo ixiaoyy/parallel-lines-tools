@@ -1,0 +1,50 @@
+diff --git a/Dockerfile b/Dockerfile
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -24,6 +24,8 @@
+ FROM base AS builder
+ # The prefix is part of the compiled Vite bundle, not just a runtime setting.
+ ENV PINGX_RESUME_BASE_PATH=/resume
++ARG VITE_UMAMI_ANALYTICS_ENABLED=false
++ENV VITE_UMAMI_ANALYTICS_ENABLED=$VITE_UMAMI_ANALYTICS_ENABLED
+ COPY --from=pruner /app/out/json/ ./
+ COPY --from=pruner /app/out/pnpm-lock.yaml ./pnpm-lock.yaml
+ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store,sharing=locked \
+diff --git a/apps/server/src/static/web.ts b/apps/server/src/static/web.ts
+--- a/apps/server/src/static/web.ts
++++ b/apps/server/src/static/web.ts
+@@ -90,5 +90,5 @@
+ 	return [
+ 		"default-src 'self'",
+-		["script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com", ...hashes].join(" "),
++		["script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com https://stats.pingxingxian.space/pingx.js", ...hashes].join(" "),
+ 		"style-src 'self' 'unsafe-inline'",
+ 		"img-src 'self' data: blob: https:",
+diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
+--- a/apps/web/src/main.tsx
++++ b/apps/web/src/main.tsx
+@@ -24,3 +24,15 @@
+ if (rootElement.hasChildNodes()) await router.load();
+ 
+ ReactDOM.createRoot(rootElement).render(<RouterProvider router={router} />);
++
++// 仅接入平行线正式入口；URL 和文档信息不出浏览器，适配器只提交固定的简历页面类型。
++if (
++	import.meta.env.VITE_UMAMI_ANALYTICS_ENABLED === "true" &&
++	["https://pingxingxian.space", "https://tools.pingxingxian.space"].includes(location.origin)
++) {
++	const script = document.createElement("script");
++	script.src = "https://stats.pingxingxian.space/pingx.js";
++	script.async = true;
++	script.referrerPolicy = "no-referrer";
++	document.head.append(script);
++}
+diff --git a/turbo.json b/turbo.json
+--- a/turbo.json
++++ b/turbo.json
+@@ -66,4 +66,4 @@
+ 			"dependsOn": ["transit"],
+-			"env": ["NODE_ENV", "PINGX_RESUME_BASE_PATH"]
++			"env": ["NODE_ENV", "PINGX_RESUME_BASE_PATH", "VITE_UMAMI_ANALYTICS_ENABLED"]
+ 		},
+ 		"typecheck": {

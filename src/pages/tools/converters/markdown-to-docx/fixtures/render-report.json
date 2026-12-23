@@ -1,0 +1,21 @@
+{
+  "pages": 1,
+  "pageSizes": [
+    [
+      595.3200073242188,
+      841.9199829101562
+    ]
+  ],
+  "checks": [
+    {
+      "page": 1,
+      "image": "final-page-1.png",
+      "characters": 182,
+      "containsChinese": true,
+      "containsTable": true,
+      "containsCode": true,
+      "containsFinalLines": true
+    }
+  ],
+  "renderer": "Microsoft Word hidden independent instance -> PDF -> bundled pypdfium2"
+}

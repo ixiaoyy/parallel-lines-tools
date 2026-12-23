@@ -58,6 +58,25 @@ const Navbar: React.FC<NavbarProps> = ({ mode, onChangeMode }) => {
 
   const controls = (
     <>
+      {/* 工具输入和当前文件均保留在本页，反馈只使用固定来源。 */}
+      <IconButton
+        component="a"
+        href="https://pingxingxian.space/feedback.html#tools"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={t('navbar.feedback')}
+        title={t('navbar.feedback')}
+        sx={{ minWidth: 44, minHeight: 44, gap: 0.75, color: 'text.primary',
+          fontSize: 14, borderRadius: 2 }}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3ZM8 9h8m-8 4h5" />
+        </svg>
+        <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+          {t('navbar.feedback')}
+        </Box>
+      </IconButton>
       {isHome && (
         <IconButton component="a" href="https://pingxingxian.space/christmas-tree/index.html"
           target="_blank" rel="noopener noreferrer" title={t('navbar.wishTree')}>
@@ -133,6 +152,8 @@ const Navbar: React.FC<NavbarProps> = ({ mode, onChangeMode }) => {
         disableGutters={isHome}
         sx={{
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          '@media (max-width: 365px)': { py: 1, rowGap: 0 },
           gap: { xs: 1, md: 2 },
           px: isHome ? 0 : { xs: 1.5, sm: 3 },
           width: '100%',
@@ -170,9 +191,9 @@ const Navbar: React.FC<NavbarProps> = ({ mode, onChangeMode }) => {
         {/* 手机也常驻语言入口；切换不刷新页面，不丢弃当前工具输入。 */}
         <Stack
           direction="row"
-          spacing={{ xs: 0.75, md: 1.25 }}
+          spacing={{ xs: 0, sm: 0.75, md: 1.25 }}
           alignItems="center"
-          sx={{ flexShrink: 0 }}
+          sx={{ flexShrink: 0, ml: 'auto' }}
         >
           {controls}
         </Stack>

@@ -12,7 +12,7 @@ fi
 (
   cd upstream
   test "$(git rev-parse HEAD)" = "$UPSTREAM_REVISION"
-  for patch in private-tool word-photo import-privacy model-context-privacy toolbox-base main-session-browser tool-entry reviewed-copy managed-model main-cookie-session wallet-review image-build dashboard-assets local-import-mode; do
+  for patch in private-tool word-photo import-privacy model-context-privacy toolbox-base main-session-browser tool-entry reviewed-copy managed-model main-cookie-session wallet-review image-build dashboard-assets local-import-mode page-analytics; do
     echo "Applying $patch"
     git apply "$WORK/$patch.patch"
   done
@@ -28,6 +28,7 @@ fi
 )
 docker buildx build --platform linux/amd64 --load --progress=plain \
   --build-arg "APP_REVISION=$REV" \
+  --build-arg "VITE_UMAMI_ANALYTICS_ENABLED=${VITE_UMAMI_ANALYTICS_ENABLED:-false}" \
   --label "space.pingxingxian.toolbox.revision=$REV" \
   --label "org.opencontainers.image.revision=$UPSTREAM_REVISION" \
   --label "space.pingxingxian.component.revision=$REV" --tag "$IMAGE" upstream

@@ -2,7 +2,10 @@
 export function installUmami(): void {
   if (import.meta.env.VITE_UMAMI_ANALYTICS_ENABLED !== 'true' || location.origin !== 'https://tools.pingxingxian.space') return;
   const load = () => {
+    // 首页和任意工具共用一份适配器，页面类型由适配器在每次路由切换时归类。
+    if (document.getElementById('pl-umami-loader')) return;
     const script = document.createElement('script');
+    script.id = 'pl-umami-loader';
     script.src = 'https://stats.pingxingxian.space/pingx.js';
     script.async = true;
     script.referrerPolicy = 'no-referrer';

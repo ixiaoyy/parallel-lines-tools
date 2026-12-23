@@ -4,10 +4,15 @@ import { lazy } from 'react';
 const Home = lazy(() => import('../pages/home'));
 const ToolsByCategory = lazy(() => import('../pages/tools-by-category'));
 const DeferredTools = lazy(() => import('../pages/deferred-tools'));
+const ExcelFormulasPage = lazy(() => import('../pages/tools/office/excel-formulas'));
+const BeadPatternPage = lazy(() => import('../pages/tools/image/bead-pattern'));
 import deferred from './deferred-tools.json';
 
 const routes: RouteObject[] = [
   { path: '/deferred-tools', element: <DeferredTools /> },
+  // 主站迁移工具的新入口路由（目录卡片仍保留旧外链，验收通过后再统一切换）。
+  { path: '/office/excel-formulas', element: <ExcelFormulasPage /> },
+  { path: '/image-generic/bead-pattern', element: <BeadPatternPage /> },
   // 保留延期工具的既有路径，但只显示原因，避免误触发未核清的引擎。
   ...deferred.map((tool) => ({
     path: `/${tool.path}`,

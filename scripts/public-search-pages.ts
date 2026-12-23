@@ -90,16 +90,22 @@ function homeLinks(resumeEnabled: boolean) {
   </main>`;
 }
 
-function resumeLanding() {
+function resumeLanding(analyticsEnabled: boolean) {
   const canonical = TOOLBOX_ORIGIN + RESUME_OVERVIEW_PATH;
+  const collector = 'https://stats.pingxingxian.space';
+  // 静态说明页没有 SPA 入口；启用时只放行指定采集脚本及上报地址。
+  const analyticsPolicy = analyticsEnabled
+    ? `; script-src ${collector}/pingx.js; connect-src ${collector}/api/send`
+    : '';
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'${analyticsPolicy}">
   <link rel="icon" type="image/png" sizes="96x96" href="/pingx-icon-96.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/pingx-icon-180.png">
+  ${analyticsEnabled ? `<script defer referrerpolicy="no-referrer" src="${collector}/pingx.js"></script>` : ''}
   <title>${resumeCopy.title} · ${brand}</title>
   <meta name="description" content="${escapeText(resumeCopy.description)}">
   <link rel="canonical" href="${canonical}">
@@ -130,7 +136,7 @@ function resumeLanding() {
 }
 
 /** 输出与正常页面一致的简要首屏；保留 Vite 已生成的真实入口脚本、样式和安全策略。 */
-export function renderPublicSearchPages(shell: string, resumeEnabled: boolean) {
+export function renderPublicSearchPages(shell: string, resumeEnabled: boolean, analyticsEnabled = false) {
   const paths = resumeEnabled
     ? ['/', TIME_ZONE_PATH, RESUME_OVERVIEW_PATH]
     : ['/', TIME_ZONE_PATH];
@@ -176,7 +182,7 @@ export function renderPublicSearchPages(shell: string, resumeEnabled: boolean) {
     ].join('\n')
   };
   if (resumeEnabled)
-    pages[`${RESUME_OVERVIEW_PATH.slice(1)}index.html`] = resumeLanding();
+    pages[`${RESUME_OVERVIEW_PATH.slice(1)}index.html`] = resumeLanding(analyticsEnabled);
   return pages;
 }
 
@@ -199,7 +205,8 @@ export function publicSearchPages(): Plugin {
           );
         const pages = renderPublicSearchPages(
           index.source,
-          config.env.VITE_RESUME_ENTRY_ENABLED === 'true'
+          config.env.VITE_RESUME_ENTRY_ENABLED === 'true',
+          config.env.VITE_UMAMI_ANALYTICS_ENABLED === 'true'
         );
         index.source = pages['index.html'];
         for (const [fileName, source] of Object.entries(pages)) {

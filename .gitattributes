@@ -1,2 +1,4 @@
 # 对应源码镜像及原始许可按原字节保存；不让 Windows 自动行尾转换破坏来源校验。
 vendor-sources/heic/** -text
+# 统一补丁格式的上下文前缀本身含空白，内层源码仍由 git apply 检查。
+integrations/reactive-resume/page-analytics.patch text eol=lf -whitespace

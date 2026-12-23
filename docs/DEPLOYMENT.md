@@ -2,13 +2,19 @@
 
 更新日期：2026-11-09。授权目标为 `tools.pingxingxian.space`，生产目录为 `/opt/parallellines-tools`。本文定义交付接口；实际 Release、证书和部署结果见 `deployment-status.md`，不能从配置存在推断已上线。本工具静态服务不修改主站 `/tools`、数据库、数据卷、Chat、OIDC 或其他应用。
 
+## 投产规范
+
+用户在投产前完成本地检查和测试。直接推送发布时，不重复执行代码检查、类型检查、接口快照比对、架构检查、测试库迁移或业务测试（含后端全量测试）。合并请求（PR）保留原有检查。保留静态包构建、回执核验、封装镜像的 HTTP 验收和旧镜像回退。下文描述现有发布链路。
+
 ## 交付方式
 
 公开 GitHub release 使用 `site-<40位应用提交SHA>`，只发布经过验证的应用静态包 `toolbox-dist.tar.gz` 和 `deployment-receipt.json`。不把 Nginx/Docker 基础镜像副本再次上传，不额外引入公共应用镜像仓库或重复镜像存储。
 
 CI 使用同一份 dist、部署配置和明确指定的 Nginx digest，通过 `deploy/Dockerfile.prebuilt` 封装测试镜像并做真实 HTTP 验收。通过后发布该静态包及回执。生产根据回执拉取固定 digest 的官方基础镜像，只执行 COPY 封装静态应用；不安装 npm 依赖，不重跑 TypeScript/Vite，也不编译媒体核心。生产封装后的实际 image ID 和旧 image ID 必须留存，以便核对与回退。
 
-默认分支 `feat/pingxingxian-toolbox` 使用 `release-site.yml` 手动打包。建议传 `expected_sha=<40 位提交 SHA>`，避免在刚选定要发布的版本时分支又前进。首次打包仍走完整验收；重复请求只有在现有同 SHA 的 tag、公开 Release 和回执校验均通过时才复用，不重复构建。残缺的 tag/Release 或不匹配的回执会失败，不删除或覆盖历史产物。此工作流只产出静态包；生产发布仍由主仓库的受控入口单独执行。
+默认分支 `main` 使用 `release-site.yml`，原 `feat/pingxingxian-toolbox` 分支保留。手动打包建议传 `expected_sha=<40 位提交 SHA>`，避免选定版本后分支又前进。首次打包仍走完整验收；重复请求只有在现有同 SHA 的 tag、公开 Release 和回执校验均通过时才复用，不重复构建。残缺的 tag/Release 或不匹配的回执会失败，不删除或覆盖历史产物。
+
+只有在主站原工具箱运维分支已接收并核验自动触发、已配置 `TOOLS_WORKFLOW_DISPATCH_TOKEN` 和已审网关前像 `TOOLS_GATEWAY_PREIMAGE_SHA256` 后，才启用仓库变量 `TOOLS_AUTO_DEPLOY=true`。届时 `main` 的应用推送使用同一工作流构建或复用静态包，再派发主站 `tools_only` 操作；不从本机转运，不改网关或证书。手动打包仍不触发生产。
 
 ## 打包接口
 
