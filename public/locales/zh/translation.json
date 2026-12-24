@@ -1053,6 +1053,11 @@
   "toolInfo": {
     "aboutTitle": "关于{{title}}"
   },
+  "resumeFit": {
+    "title": "简历与岗位自查",
+    "shortDescription": "逐条比对岗位要求和简历原文，另存核对报告。",
+    "description": "在本机打开简历，粘贴岗位要求。逐条核对已有经历和待补充项，不上传、不评分、不改写原件。"
+  },
   "documentStudy": {
     "title": "文档总结与学习提纲",
     "shortDescription": "分批整理长文档要点，逐条回查引用。",

@@ -1052,6 +1052,11 @@
   "toolInfo": {
     "aboutTitle": "About {{title}}"
   },
+  "resumeFit": {
+    "title": "Resume and role self-check",
+    "shortDescription": "Review role requirements against source excerpts and download a copy.",
+    "description": "Open a resume locally and paste the role requirements. Review evidence and gaps without uploading, scoring or rewriting the original."
+  },
   "documentStudy": {
     "title": "Summarize documents and build study outlines",
     "shortDescription": "Review long documents in batches with source references.",
