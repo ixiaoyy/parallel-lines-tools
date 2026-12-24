@@ -1,76 +1,19 @@
 import { PDFDocument } from 'pdf-lib';
+import { pageNumbers, selection } from './selection';
 
-/**
- * Parses a page range string and returns an array of page numbers
- * @param pageRangeStr String like "1,3-5,7" to extract pages 1, 3, 4, 5, and 7
- * @param totalPages Total number of pages in the PDF
- * @returns Array of page numbers to extract
- */
-export function parsePageRanges(
-  pageRangeStr: string,
-  totalPages: number
-): number[] {
-  if (!pageRangeStr.trim()) {
-    return Array.from({ length: totalPages }, (_, i) => i + 1);
-  }
-
-  const pageNumbers = new Set<number>();
-  const ranges = pageRangeStr.split(',');
-
-  for (const range of ranges) {
-    const trimmedRange = range.trim();
-
-    if (trimmedRange.includes('-')) {
-      const [start, end] = trimmedRange.split('-').map(Number);
-      if (!isNaN(start) && !isNaN(end)) {
-        // Handle both forward and reversed ranges
-        const normalizedStart = Math.min(start, end);
-        const normalizedEnd = Math.max(start, end);
-
-        for (
-          let i = Math.max(1, normalizedStart);
-          i <= Math.min(totalPages, normalizedEnd);
-          i++
-        ) {
-          pageNumbers.add(i);
-        }
-      }
-    } else {
-      const pageNum = parseInt(trimmedRange, 10);
-      if (!isNaN(pageNum) && pageNum >= 1 && pageNum <= totalPages) {
-        pageNumbers.add(pageNum);
-      }
-    }
-  }
-
-  return [...pageNumbers].sort((a, b) => a - b);
+/** 保留旧页码查询接口的裁剪、忽略、反向归一和去重规则；不能用于确认导出。 */
+export function parsePageRanges(text: string, total: number): number[] {
+  const chosen = selection(text, total, false);
+  return typeof chosen === 'string' ? [] : pageNumbers(chosen);
 }
 
-/**
- * Splits a PDF file based on specified page ranges
- * @param pdfFile The input PDF file
- * @param pageRanges String specifying which pages to extract (e.g., "1,3-5,7")
- * @returns Promise resolving to a new PDF file with only the selected pages
- */
-export async function splitPdf(
-  pdfFile: File,
-  pageRanges: string
-): Promise<File> {
-  const arrayBuffer = await pdfFile.arrayBuffer();
-  const sourcePdf = await PDFDocument.load(arrayBuffer);
-  const totalPages = sourcePdf.getPageCount();
-  const pagesToExtract = parsePageRanges(pageRanges, totalPages);
+/** 从已读取的原件复制选页。写出前按实际页数重新校验，禁止空文档自动补白。 */
+export async function splitPdf(source: PDFDocument, text: string) {
+  const chosen = selection(text, source.getPageCount());
+  if (typeof chosen === 'string' || !chosen.count) throw new Error('invalidSelection');
 
-  const newPdf = await PDFDocument.create();
-  const copiedPages = await newPdf.copyPages(
-    sourcePdf,
-    pagesToExtract.map((pageNum) => pageNum - 1)
-  );
-  copiedPages.forEach((page) => newPdf.addPage(page));
-
-  const newPdfBytes = await newPdf.save();
-  const newFileName = pdfFile.name.replace('.pdf', '-extracted.pdf');
-  return new File([newPdfBytes as any], newFileName, {
-    type: 'application/pdf'
-  });
+  const result = await PDFDocument.create();
+  const copied = await result.copyPages(source, pageNumbers(chosen).map(page => page - 1));
+  for (const page of copied) result.addPage(page);
+  return result.save({ addDefaultPage: false });
 }

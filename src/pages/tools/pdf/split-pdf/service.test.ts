@@ -1,4 +1,6 @@
-import { parsePageRanges } from './service';
+import { PDFDocument } from 'pdf-lib';
+import { parsePageRanges, splitPdf } from './service';
+import { deskPages, selection } from './selection';
 
 describe('parsePageRanges', () => {
   test('should return all pages when input is empty', () => {
@@ -39,5 +41,28 @@ describe('parsePageRanges', () => {
 
   test('should remove duplicates', () => {
     expect(parsePageRanges('1,1,2,2-4,3', 5)).toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe('selection before export', () => {
+  test('shows the actual ordered pages, including reversed, repeated and full-width ranges', () => {
+    expect(selection('５－３、1, 5, 6', 6)).toMatchObject({ count: 5, summary: '1, 3–6' });
+    expect(selection('', 10)).toMatchObject({ count: 10, summary: '1–10' });
+  });
+
+  test('rejects incomplete, mixed and out-of-bounds selections before saving', async () => {
+    const source = await PDFDocument.create();
+    source.addPage();
+    for (const text of ['3-', '1x', '0', '1,2', '1.5', '99', '1,,1', '1-9007199254740992']) {
+      await expect(splitPdf(source, text)).rejects.toThrow('invalidSelection');
+    }
+  });
+
+  test('distinguishes manual all-pages mode from invalid Desk links', () => {
+    expect(deskPages('#tool')).toBe('');
+    expect(deskPages('#desk-pdf-v1?pages=1%2C3-5')).toBe('1,3-5');
+    for (const hash of ['v2?pages=1', 'v1?pages=', 'v1?pages=1&pages=2', 'v1?pages=1&x=1', 'v1?pages=0']) {
+      expect(deskPages('#desk-pdf-' + hash)).toBeNull();
+    }
   });
 });
