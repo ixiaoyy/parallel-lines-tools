@@ -242,13 +242,13 @@ it('shows the latest three online tools without hiding earlier tools from search
   const row = within(screen.getByRole('region', { name: 'hero.newTools' }));
   const links = row.getAllByRole('link');
   expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    '/office/document-compare',
     '/json/extract-fields',
-    'https://www.amap.com/',
-    'https://www.zdic.net/'
+    'https://www.amap.com/'
   ]);
   // 本轮新增工具使用站内路由，外链仍须在新标签页隔离打开。
-  expect(links[0]).not.toHaveAttribute('target', '_blank');
-  for (const link of links.slice(1)) {
+  for (const link of links.slice(0, 2)) expect(link).not.toHaveAttribute('target', '_blank');
+  for (const link of links.slice(2)) {
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   }

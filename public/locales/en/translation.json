@@ -1052,6 +1052,11 @@
   "toolInfo": {
     "aboutTitle": "About {{title}}"
   },
+  "documentCompare": {
+    "title": "Compare documents",
+    "shortDescription": "Compare PDF, Word and text versions with source references.",
+    "description": "Compare each version to a reference and locate added, deleted or changed text. Files stay on this device and originals are not changed."
+  },
   "excelMerge": {
     "title": "Merge Excel by column name",
     "shortDescription": "Merge, clean and deduplicate Excel and CSV files and build monthly charts.",

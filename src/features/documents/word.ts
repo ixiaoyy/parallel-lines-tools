@@ -1,0 +1,90 @@
+import JSZip from 'jszip';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { collect, DocumentError, limits } from './source';
+
+type XmlNode = Record<string, XmlNode[] | string>;
+
+/** 从压缩包只流式解压正文 XML，到上限即停，不读取宏、媒体或外链。 */
+function bodyXml(part: JSZip.JSZipObject): Promise<string> {
+  // JSZip 3.10.2 的文件流实现有 internalStream，但类型声明只公开了流接口。
+  const entry = part as JSZip.JSZipObject & {
+    internalStream(type: 'uint8array'): JSZip.JSZipStreamHelper<Uint8Array>;
+  };
+  return new Promise((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    const stream = entry.internalStream('uint8array');
+    stream.on('data', chunk => {
+      size += chunk.byteLength;
+      if (size > limits.xml) {
+        stream.pause();
+        reject(new DocumentError('large'));
+        return;
+      }
+      chunks.push(chunk);
+    }).on('error', reject).on('end', () => {
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+      }
+      try {
+        resolve(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      } catch {
+        reject(new DocumentError('invalid'));
+      }
+    }).resume();
+  });
+}
+
+/** 提取 Word 正文的当前视图。表格内段落也参与原段落计数，删除修订和域指令不进入正文。 */
+export async function readWord(file: File) {
+  const bytes = await file.arrayBuffer();
+  const header = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 4));
+  if (header.join(',') === '208,207,17,224') throw new DocumentError('protected');
+  const zip = await JSZip.loadAsync(bytes);
+  const part = zip.file('word/document.xml');
+  if (!part || !zip.file('[Content_Types].xml')) throw new DocumentError('invalid');
+  const xml = await bodyXml(part);
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml) || XMLValidator.validate(xml) !== true) {
+    throw new DocumentError('invalid');
+  }
+  const parser = new XMLParser({
+    preserveOrder: true, removeNSPrefix: true, trimValues: false,
+    parseTagValue: false, ignoreAttributes: true, maxNestedTags: 128
+  });
+  const tree = parser.parse(xml) as XmlNode[];
+  const root = tree.find(item => Array.isArray(item.document))?.document;
+  const body = Array.isArray(root) && root.find(item => Array.isArray(item.body))?.body;
+  if (!Array.isArray(body)) throw new DocumentError('invalid');
+
+  const { document, add } = collect(file.name, 'docx');
+  let paragraph = 0;
+  /** 按 XML 顺序连接文字片段，不在同一段的不同字体之间插入多余空格。 */
+  function visit(nodes: XmlNode[], runs?: string[]) {
+    for (const node of nodes) {
+      for (const [tag, items] of Object.entries(node)) {
+        if (!Array.isArray(items)) continue;
+        if (['ins','del','moveFrom','moveTo','delText'].includes(tag)) document.revisions = true;
+        if (['del','moveFrom','delText','instrText'].includes(tag)) continue;
+        if (['drawing','pict','object','AlternateContent'].includes(tag)) {
+          document.graphics = true;
+          continue;
+        }
+        if (tag === 'p') {
+          const line = ++paragraph;
+          const parts: string[] = [];
+          visit(items, parts);
+          add({ line, text: parts.join('') });
+        } else if (tag === 't' && runs) {
+          for (const part of items) if (typeof part['#text'] === 'string') runs.push(part['#text']);
+        } else if (tag === 'tab') runs?.push('\t');
+        else if (tag === 'br' || tag === 'cr') runs?.push('\n');
+        else visit(items, runs);
+      }
+    }
+  }
+  visit(body);
+  return document;
+}
