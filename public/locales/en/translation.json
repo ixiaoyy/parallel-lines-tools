@@ -1052,6 +1052,11 @@
   "toolInfo": {
     "aboutTitle": "About {{title}}"
   },
+  "documentTranslate": {
+    "title": "Translate and format documents",
+    "shortDescription": "Review translations by segment and export a Word copy.",
+    "description": "Read source text locally and create a separate editable Word copy. Write translations yourself or confirm a request for selected segments in Desk."
+  },
   "documentFields": {
     "title": "Extract document fields",
     "shortDescription": "Extract invoice and contract fields, verify sources and export Excel.",

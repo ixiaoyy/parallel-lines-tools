@@ -23,6 +23,7 @@ import { convertersTools } from '../pages/tools/converters';
 import { TFunction } from 'i18next';
 import { FullI18nKey, I18nNamespaces } from '../i18n';
 import { mainSiteTools } from './mainSiteTools';
+import { documentTranslate } from '../pages/tools/office/document-translate/meta';
 import { documentFields } from '../pages/tools/office/document-fields/meta';
 import { documentCompare } from '../pages/tools/office/document-compare/meta';
 import { excelMergeTool } from '../pages/tools/office/excel-merge/meta';
@@ -70,6 +71,7 @@ export const tools: DefinedTool[] = [
   excelMergeTool,
   documentCompare,
   documentFields,
+  documentTranslate,
   avatarStudioTool,
   ...mainSiteTools,
   ...externalApps

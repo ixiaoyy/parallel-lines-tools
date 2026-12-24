@@ -1053,6 +1053,11 @@
   "toolInfo": {
     "aboutTitle": "关于{{title}}"
   },
+  "documentTranslate": {
+    "title": "文档翻译与排版",
+    "shortDescription": "逐段核对译文，导出双语或仅译文的 Word 副本。",
+    "description": "在本机读取正文，核对原文位置，生成可编辑的 Word 副本。可手工填译文；选段交给工作台 AI 翻译需另行确认。"
+  },
   "documentFields": {
     "title": "文档提取成表",
     "shortDescription": "从发票、合同等文档提取字段，逐项核对后导出 Excel。",
