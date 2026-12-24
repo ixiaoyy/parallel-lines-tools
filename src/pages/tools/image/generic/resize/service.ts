@@ -1,263 +1,86 @@
-import { InitialValuesType } from './types';
-import { runFFmpegTask } from 'lib/ffmpeg';
-import { fetchFile } from '@ffmpeg/util';
 import JSZip from 'jszip';
+import { ImageCompressionError, validateImageDimensions } from '../compress/service';
+import { checkSize, target, valid } from './dimensions';
+import { bounds, formats, ResizeError, type Dimensions, type Entry, type Options } from './types';
 
-const processImage = async (
-  file: File,
-  options: InitialValuesType
-): Promise<File | null> => {
-  const {
-    width,
-    height,
-    resizeMethod,
-    percentage,
-    dimensionType,
-    maintainAspectRatio
-  } = options;
-
-  if (file.type === 'image/svg+xml') {
-    try {
-      const fileText = await file.text();
-      const parser = new DOMParser();
-      const svgDoc = parser.parseFromString(fileText, 'image/svg+xml');
-      const svgElement = svgDoc.documentElement;
-
-      const viewBox = svgElement.getAttribute('viewBox');
-
-      let originalWidth: string | number | null =
-        svgElement.getAttribute('width');
-
-      let originalHeight: string | number | null =
-        svgElement.getAttribute('height');
-
-      let viewBoxValues = null;
-
-      if (viewBox) {
-        viewBoxValues = viewBox.split(' ').map(Number);
-      }
-
-      if (!originalWidth && viewBoxValues?.length === 4) {
-        originalWidth = String(viewBoxValues[2]);
-      }
-
-      if (!originalHeight && viewBoxValues?.length === 4) {
-        originalHeight = String(viewBoxValues[3]);
-      }
-
-      originalWidth = originalWidth ? parseFloat(originalWidth) : 300;
-      originalHeight = originalHeight ? parseFloat(originalHeight) : 150;
-
-      let newWidth = originalWidth;
-      let newHeight = originalHeight;
-
-      if (resizeMethod === 'pixels') {
-        if (dimensionType === 'width') {
-          newWidth = parseInt(width);
-
-          if (maintainAspectRatio) {
-            newHeight = Math.round((newWidth / originalWidth) * originalHeight);
-          } else {
-            newHeight = parseInt(height);
-          }
-        } else {
-          newHeight = parseInt(height);
-
-          if (maintainAspectRatio) {
-            newWidth = Math.round((newHeight / originalHeight) * originalWidth);
-          } else {
-            newWidth = parseInt(width);
-          }
-        }
-      } else {
-        const scale = parseInt(percentage) / 100;
-
-        newWidth = Math.round(originalWidth * scale);
-        newHeight = Math.round(originalHeight * scale);
-      }
-
-      svgElement.setAttribute('width', String(newWidth));
-      svgElement.setAttribute('height', String(newHeight));
-
-      if (!viewBox) {
-        svgElement.setAttribute(
-          'viewBox',
-          `0 0 ${originalWidth} ${originalHeight}`
-        );
-      }
-
-      const serializer = new XMLSerializer();
-      const svgString = serializer.serializeToString(svgDoc);
-
-      return new File([svgString], file.name, {
-        type: 'image/svg+xml'
-      });
-    } catch (error) {
-      console.error('Error processing SVG:', error);
-    }
-  }
-
-  if (file.type === 'image/gif') {
-    try {
-      return await runFFmpegTask(async ({ ffmpeg, tempFile }) => {
-        const inputName = tempFile('.gif');
-        const outputName = tempFile('.gif');
-
-        await ffmpeg.writeFile(inputName, await fetchFile(file));
-
-        let scaleFilter = '';
-
-        if (resizeMethod === 'pixels') {
-          if (dimensionType === 'width') {
-            const newWidth = parseInt(width);
-
-            scaleFilter = maintainAspectRatio
-              ? `scale=${newWidth}:-1`
-              : `scale=${newWidth}:${parseInt(height)}`;
-          } else {
-            const newHeight = parseInt(height);
-
-            scaleFilter = maintainAspectRatio
-              ? `scale=-1:${newHeight}`
-              : `scale=${parseInt(width)}:${newHeight}`;
-          }
-        } else {
-          const scale = parseInt(percentage) / 100;
-          scaleFilter = `scale=iw*${scale}:ih*${scale}`;
-        }
-
-        await ffmpeg.exec([
-          '-i',
-          inputName,
-          '-vf',
-          `${scaleFilter},split[a][b];[a]palettegen[p];[b][p]paletteuse`,
-          outputName
-        ]);
-
-        const data = await ffmpeg.readFile(outputName);
-
-        return new File([new Uint8Array(data as Uint8Array)], file.name, {
-          type: 'image/gif'
-        });
-      });
-    } catch (error) {
-      console.error('Error processing GIF with FFmpeg:', error);
-    }
-  }
-
+/** 统一按已解码方向绘制静态图。调用取消后不保留迟到的位图或结果。 */
+async function raster(file: File, options: Options, signal: AbortSignal) {
+  await validateImageDimensions(file);
+  signal.throwIfAborted();
+  const bitmap = await createImageBitmap(file,{imageOrientation:'from-image'});
+  const canvas = document.createElement('canvas');
   try {
-    const canvas = document.createElement('canvas');
+    signal.throwIfAborted();
+    const before: Dimensions = [bitmap.width,bitmap.height];
+    const after = target(before,options);
+    if (before.every((n,i)=>n===after[i])) return { blob:file,before,after };
+    canvas.width = after[0];
+    canvas.height = after[1];
     const ctx = canvas.getContext('2d');
-
-    if (!ctx) return null;
-
-    const img = new Image();
-    img.src = URL.createObjectURL(file);
-
-    await img.decode();
-
-    let newWidth = img.width;
-    let newHeight = img.height;
-
-    if (resizeMethod === 'pixels') {
-      if (dimensionType === 'width') {
-        newWidth = parseInt(width);
-
-        if (maintainAspectRatio) {
-          newHeight = Math.round((newWidth / img.width) * img.height);
-        } else {
-          newHeight = parseInt(height);
-        }
-      } else {
-        newHeight = parseInt(height);
-
-        if (maintainAspectRatio) {
-          newWidth = Math.round((newHeight / img.height) * img.width);
-        } else {
-          newWidth = parseInt(width);
-        }
-      }
-    } else {
-      const scale = parseInt(percentage) / 100;
-
-      newWidth = Math.round(img.width * scale);
-      newHeight = Math.round(img.height * scale);
-    }
-
-    canvas.width = newWidth;
-    canvas.height = newHeight;
-
-    ctx.drawImage(img, 0, 0, newWidth, newHeight);
-
-    const outputType = file.type || 'image/png';
-
-    return new Promise((resolve) => {
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          resolve(null);
-          return;
-        }
-
-        resolve(
-          new File([blob], file.name, {
-            type: outputType
-          })
-        );
-      }, outputType);
-    });
-  } catch (error) {
-    console.error('Error processing image:', error);
-    return null;
+    if (!ctx) throw new ResizeError('failed');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap,0,0,...after);
+    const blob = await new Promise<Blob|null>(resolve => canvas.toBlob(resolve,file.type,0.92));
+    signal.throwIfAborted();
+    if (!blob || blob.type !== file.type) throw new ResizeError('format');
+    return { blob,before,after };
+  } finally {
+    bitmap.close();
+    canvas.width = canvas.height = 0;
   }
-};
+}
 
-export const resizeImages = async (
-  files: File[],
-  options: InitialValuesType
-): Promise<{ results: File[]; zipFile: File | null } | null> => {
-  try {
-    const processed = await Promise.all(
-      files.map(async (file) => {
-        try {
-          return await processImage(file, options);
-        } catch (error) {
-          console.error(`Error processing ${file.name}:`, error);
-          return null;
-        }
-      })
-    );
+function nameFor(filename: string, mime: string, used: Set<string>) {
+  const extension = mime === 'image/svg+xml' ? 'svg' : mime === 'image/jpeg' ? 'jpg' : mime.slice(6);
+  const stem = (filename.replace(/\.[^.]*$/,'').replace(/[\\/:*?"<>|\p{Cc}]/gu,'_').slice(0,120) || 'image') + '-resized';
+  let name = stem + '.' + extension;
+  for (let n=2; used.has(name.toLowerCase()); n++) name=stem+'-'+n+'.'+extension;
+  used.add(name.toLowerCase());
+  return name;
+}
 
-    const results = processed.filter((file): file is File => file !== null);
-
-    if (results.length === 0) {
-      return null;
+/** 批量只保留已明确交付的成品与逐文件错误。取消时不把处理中间结果发布到页面。 */
+export async function resizeImages(files: File[], options: Options, signal: AbortSignal, progress: (done: number)=>void) {
+  if (files.length > bounds.files) throw new ResizeError('count');
+  if (files.reduce((sum,f)=>sum+f.size,0) > bounds.batchBytes) throw new ResizeError('batchBytes');
+  if (!valid(options)) throw new ResizeError('invalid');
+  const used = new Set<string>();
+  const entries: Entry[] = [];
+  let bytes = 0;
+  for (const input of files) {
+    signal.throwIfAborted();
+    try {
+      if (!formats.includes(input.type)) throw new ResizeError('type');
+      if (!input.size || input.size > bounds.fileBytes) throw new ResizeError('size');
+      const {blob,before,after} = input.type === 'image/svg+xml' ?
+        await (await import('./vectors')).vector(input,options) :
+        input.type === 'image/gif' ? await (await import('./gif')).animated(input,options,signal) :
+        await raster(input,options,signal);
+      signal.throwIfAborted();
+      checkSize(after);
+      if (bytes + blob.size > bounds.resultBytes) throw new ResizeError('outputLimit');
+      bytes += blob.size;
+      const output = new File([blob],nameFor(input.name,blob.type,used),{type:blob.type});
+      entries.push({input,output,before,after});
+    } catch (error) {
+      signal.throwIfAborted();
+      const issue = error instanceof ResizeError ? error.issue :
+        error instanceof ImageCompressionError ?
+          error.code === 'animation' || error.code === 'pixels' ? error.code : 'invalid' : 'failed';
+      entries.push({input,issue});
     }
-
-    if (results.length === 1) {
-      return {
-        results,
-        zipFile: null
-      };
-    }
-
-    const zip = new JSZip();
-
-    results.forEach((file) => {
-      zip.file(file.name, file);
-    });
-
-    const zipBlob = await zip.generateAsync({
-      type: 'blob'
-    });
-
-    return {
-      results,
-      zipFile: new File([zipBlob], 'resized-images.zip', {
-        type: 'application/zip'
-      })
-    };
-  } catch (error) {
-    console.error('Error processing images:', error);
-    return null;
+    progress(entries.length);
   }
-};
+  return entries;
+}
+
+/** ZIP 只接受本次实际成功的成品，命名已在处理时去重，不重新编码。 */
+export async function archive(entries: Entry[], signal: AbortSignal) {
+  const zip = new JSZip();
+  for (const item of entries) {
+    signal.throwIfAborted();
+    if ('output' in item) zip.file(item.output.name,await item.output.arrayBuffer());
+  }
+  signal.throwIfAborted();
+  return zip.generateAsync({type:'blob'},() => signal.throwIfAborted());
+}
