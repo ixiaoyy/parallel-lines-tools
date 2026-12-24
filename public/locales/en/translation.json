@@ -1052,6 +1052,11 @@
   "toolInfo": {
     "aboutTitle": "About {{title}}"
   },
+  "documentFields": {
+    "title": "Extract document fields",
+    "shortDescription": "Extract invoice and contract fields, verify sources and export Excel.",
+    "description": "Build a row per file or PDF page. Review conflicts, missing fields and source locations before downloading. All processing stays on this device."
+  },
   "documentCompare": {
     "title": "Compare documents",
     "shortDescription": "Compare PDF, Word and text versions with source references.",

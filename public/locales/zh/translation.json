@@ -1053,6 +1053,11 @@
   "toolInfo": {
     "aboutTitle": "关于{{title}}"
   },
+  "documentFields": {
+    "title": "文档提取成表",
+    "shortDescription": "从发票、合同等文档提取字段，逐项核对后导出 Excel。",
+    "description": "一份文件一行，也可按 PDF 页整理。核对多个候选值、缺失项和原文位置，再下载表格。文件只在本机处理。"
+  },
   "documentCompare": {
     "title": "文档比对",
     "shortDescription": "比较 PDF、Word 或文本版本，追溯原页和段落。",

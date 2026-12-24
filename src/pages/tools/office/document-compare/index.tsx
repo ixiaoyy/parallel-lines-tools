@@ -6,9 +6,7 @@ import { limits } from '../../../../features/documents/source';
 import type { Message } from './compare.worker';
 import { scope, type Batch } from './report';
 import Differences from './Differences';
-import cmapLicense from 'pdfjs-dist/cmaps/LICENSE?raw';
-import foxitLicense from 'pdfjs-dist/standard_fonts/LICENSE_FOXIT?raw';
-import liberationLicense from 'pdfjs-dist/standard_fonts/LICENSE_LIBERATION?raw';
+import DocumentLicenses from '../../../../features/documents/DocumentLicenses';
 
 const formats = ['.pdf', '.docx', '.txt', '.md'];
 
@@ -157,12 +155,7 @@ export default function DocumentCompare({ title }: ToolComponentProps) {
         </Stack>
       </Paper>
       {batch && <Box ref={result} tabIndex={-1} sx={{ minWidth: 0 }}><Differences batch={batch} zh={zh} /></Box>}
-      <Box component="details" sx={{ color: 'text.secondary', fontSize: 13 }}>
-        <summary style={{ cursor: 'pointer' }}>{msg('PDF 字体和字符映射许可', 'PDF font and character mapping licenses')}</summary>
-        <Box component="pre" sx={{ maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-          {[cmapLicense, foxitLicense, liberationLicense].join('\n\n')}
-        </Box>
-      </Box>
+      <DocumentLicenses zh={zh} />
     </Stack>
   );
 }
