@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, FormControlLabel, Paper, Stack, TextField, Typography
 } from '@mui/material';
@@ -8,14 +8,19 @@ import { review, type Policy, type readPreset } from './review';
 import Mapping from './Mapping';
 import Preview from './Preview';
 
+const AnalysisPanel = lazy(() => import('./analysis/AnalysisPanel'));
+
 interface Props {
+  monthly: boolean;
   tables: SourceTable[];
   preset: ReturnType<typeof readPreset>;
 }
 
 /** 预览和下载使用同一份核对结果，不按预览页截取，也不从浏览器重新读取原文件。 */
-export default function ReviewPanel({ tables, preset }: Props) {
-  const { t } = useTranslation();
+export default function ReviewPanel({ tables, preset, monthly }: Props) {
+  const { t, i18n } = useTranslation();
+  const zh = (i18n.resolvedLanguage ?? i18n.language).startsWith('zh');
+  const [analyzing, setAnalyzing] = useState(monthly);
   const [mapping, setMapping] = useState(() => tables.map(table => table.headers));
   const [key, setKey] = useState(preset.key);
   const [trim, setTrim] = useState(preset.trim);
@@ -152,6 +157,18 @@ export default function ReviewPanel({ tables, preset }: Props) {
                 <Preview key={'audit' + revision} sheet={audit} title={audit.name} notes={report.notes} />
                 <Typography variant="body2" color="text.secondary">{t('excelMerge.auditNote')}</Typography>
               </>
+            )}
+            {!report.needsDecision && (
+              analyzing ? (
+                <Suspense fallback={<Typography>{zh ? '正在打开分析面板…' : 'Opening analysis…'}</Typography>}>
+                  {/* 规则或保留方式变化时销毁旧计算、文件和解读会话。 */}
+                  <AnalysisPanel key={revision} data={report} zh={zh} />
+                </Suspense>
+              ) : (
+                <Button variant="outlined" onClick={() => setAnalyzing(true)}>
+                  {zh ? '分析月度趋势并生成图表报告' : 'Analyze monthly trends and create a report'}
+                </Button>
+              )
             )}
             <Preview key={'rows' + revision} sheet={report.result} title={t('excelMerge.preview')} />
             <Button sx={{ alignSelf: 'flex-start' }} variant="contained" disabled={report.needsDecision} onClick={download}>

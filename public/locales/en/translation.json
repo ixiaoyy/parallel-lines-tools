@@ -1054,8 +1054,8 @@
   },
   "excelMerge": {
     "title": "Merge Excel by column name",
-    "shortDescription": "Map columns, clean and deduplicate Excel and CSV files.",
-    "description": "Combine Excel and CSV by header and review columns, duplicates and conflicts before downloading. Files stay in this browser and are not uploaded.",
+    "shortDescription": "Merge, clean and deduplicate Excel and CSV files and build monthly charts.",
+    "description": "Align Excel and CSV columns, review conflicts and export monthly reports with charts. Files stay in your browser. AI commentary requires separate confirmation.",
     "addTitle": "Choose Excel files or CSV",
     "fileRules": "Clean one file or merge 2–20, up to 20 MB total. Only the first .xlsx sheet is read. Use UTF-8 comma-separated CSV; all CSV fields are imported as text.",
     "choose": "Choose files",

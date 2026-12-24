@@ -1055,8 +1055,8 @@
   },
   "excelMerge": {
     "title": "Excel 按表头合并",
-    "shortDescription": "按表头合并 Excel 和 CSV，支持列映射、清洗与去重。",
-    "description": "按列名合并 Excel 和 CSV，核对字段、重复项和冲突后再下载。文件只在当前浏览器处理，不会上传。",
+    "shortDescription": "按表头合并 Excel 和 CSV，清洗、去重并生成月度图表报告。",
+    "description": "按列名合并 Excel 和 CSV，核对重复项和冲突后，可按月汇总并导出图表。原表只在当前浏览器处理，不会上传。AI 解读另行确认。",
     "addTitle": "选择 Excel 文件或 CSV",
     "fileRules": "可单表清洗，或合并 2–20 个文件，合计不超过 20 MB。只读 .xlsx 第一张表；.csv 使用 UTF-8、逗号分隔，字段按文本导入。",
     "choose": "选择文件",

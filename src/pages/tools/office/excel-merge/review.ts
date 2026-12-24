@@ -82,6 +82,8 @@ export function review(
   return {
     input: rows.length, removed: removed.size, trimmed, duplicates, anomalies, conflicts, notes,
     needsDecision: conflicts > 0 && policy === 'ask',
+    // 与保留行同步筛选，避免移出重复记录后用数组下标猜测来源行。
+    origins: book.origins.filter((_, i) => !removed.has(i)),
     result: {
       headers: book.headers,
       rows: rows.filter((_, i) => !removed.has(i)),

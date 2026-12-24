@@ -13,7 +13,9 @@ import { readPreset } from './review';
 import ReviewPanel from './ReviewPanel';
 
 export default function ExcelMerge() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const zh = (i18n.resolvedLanguage ?? i18n.language).startsWith('zh');
+  const monthly = window.location.hash === '#desk-monthly-v1';
   const [files, setFiles] = useState<File[]>([]);
   const [result, setResult] = useState<SourceTable[] | null>(null);
   const [preset] = useState(() => readPreset(window.location.hash));
@@ -66,6 +68,10 @@ export default function ExcelMerge() {
           <Typography variant="body2" color="text.secondary">
             {t('excelMerge.fileRules')}
           </Typography>
+          {monthly && (
+            <Alert severity="info">{zh ? '月度分析：读取表格后，请确认日期、分组和金额列。不会自动调用模型。'
+              : 'Monthly report: select date, group and amount columns after import. AI is optional.'}</Alert>
+          )}
           {preset.desk && (
             <Alert severity={preset.invalid ? 'warning' : 'info'}>
               {t(preset.invalid ? 'excelMerge.invalidPreset' : 'excelMerge.desk')}
@@ -128,12 +134,13 @@ export default function ExcelMerge() {
             disabled={!files.length || busy || !!result}
             onClick={() => void merge()}
           >
-            {t(busy ? 'excelMerge.working' : files.length === 1 ? 'excelMerge.clean' : 'excelMerge.merge')}
+            {monthly && !busy ? (zh ? '读取并核对表格' : 'Read and review') :
+              t(busy ? 'excelMerge.working' : files.length === 1 ? 'excelMerge.clean' : 'excelMerge.merge')}
           </Button>
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </Paper>
-      {result && <ReviewPanel tables={result} preset={preset} />}
+      {result && <ReviewPanel tables={result} preset={preset} monthly={monthly} />}
       <Box>
         <Typography variant="h6" component="h2">
           {t('excelMerge.rulesTitle')}
