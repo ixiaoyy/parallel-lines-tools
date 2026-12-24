@@ -1,4 +1,4 @@
-import { DocumentError, readDocument, type DocumentText, type SourceError } from '../../../../features/documents/source';
+import { DocumentError, readDocument, type DocumentText, type SourceError } from './source';
 
 export type Message = { doc: DocumentText } | { issue: SourceError } | { page: number; total: number };
 

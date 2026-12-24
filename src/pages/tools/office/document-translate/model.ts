@@ -1,42 +1,15 @@
 import type { DocumentText } from '../../../../features/documents/source';
-import { citation, warnings } from '../../../../features/documents/references';
+import { warnings } from '../../../../features/documents/references';
+
+import { batchLimit, textBudget, safeText, location, type Segment } from '../../../../features/documents/segments';
+export { batchLimit, segmentsOf, safeText, location } from '../../../../features/documents/segments';
 
 export const languages = { zh: '简体中文', en: 'English', ja: '日本語', ko: '한국어', fr: 'Français', de: 'Deutsch', es: 'Español' } as const;
 export type Language = keyof typeof languages;
-export type Segment = { id: number; block: number; part: number; text: string };
 export type Draft = { text: string; reviewed: boolean };
 export type Drafts = ReadonlyMap<number, Draft>;
 const encoder = new TextEncoder();
-export const batchLimit = 6;
-export const textBudget = 4800;
 export const replyLimit = 10000;
-
-/** 按正文顺序分段。长段优先沿句界切分，不丢字，也不拆 Unicode 代理对。 */
-export function segmentsOf(doc: DocumentText): Segment[] {
-  const segments: Segment[] = [];
-  doc.blocks.forEach((b, block) => {
-    const sentences = b.text.match(/[^。！？!?\n]*[。！？!?\n]+|[^。！？!?\n]+$/gu) ?? [b.text];
-    let text = '';
-    let part = 0;
-    const add = () => {
-      if (text.trim()) segments.push({ id: segments.length + 1, block, part: ++part, text });
-      text = '';
-    };
-    for (const sentence of sentences) {
-      if (encoder.encode(text + sentence).length <= 1800) { text += sentence; continue; }
-      add();
-      let size = 0;
-      for (const ch of sentence) {
-        const bytes = encoder.encode(ch).length;
-        if (size + bytes > 1800) { add(); size = 0; }
-        text += ch;
-        size += bytes;
-      }
-    }
-    add();
-  });
-  return segments;
-}
 
 /** 只发送选中正文和本地编号，不含文件名、位置、未选段落或账号数据。 */
 export function packet(language: Language, selected: Segment[]) {
@@ -44,10 +17,6 @@ export function packet(language: Language, selected: Segment[]) {
   const items = selected.map(({ id, text }) => ({ id, text }));
   if (encoder.encode(JSON.stringify(items)).length > textBudget || items.some(item => !safeText(item.text))) return null;
   return { type: 'desk-translation-v1', language, items };
-}
-
-export function safeText(text: string) {
-  return !!text.trim() && !/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/.test(text);
 }
 
 /** 完整接收同一批的结果；缺段、多段、重复编号或无效文本整批拒绝。 */
@@ -65,10 +34,6 @@ export function parseReply(raw: string, ids: number[]) {
     out.set(item.id, { text: item.text.trim(), reviewed: false });
   }
   return out;
-}
-
-export function location(doc: DocumentText, seg: Segment, zh: boolean) {
-  return citation(doc, doc.blocks[seg.block], zh) + (seg.part > 1 ? ' · ' + (zh ? '分段 ' : 'Part ') + seg.part : '');
 }
 
 /** 原文、译文只作为 Markdown 字面文本，不能形成链接、图片、HTML 或公式块。 */

@@ -1052,6 +1052,11 @@
   "toolInfo": {
     "aboutTitle": "About {{title}}"
   },
+  "documentStudy": {
+    "title": "Summarize documents and build study outlines",
+    "shortDescription": "Review long documents in batches with source references.",
+    "description": "Read documents locally, confirm individual batches in Desk and check the resulting summary or study outline against the source."
+  },
   "documentTranslate": {
     "title": "Translate and format documents",
     "shortDescription": "Review translations by segment and export a Word copy.",

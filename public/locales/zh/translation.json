@@ -1053,6 +1053,11 @@
   "toolInfo": {
     "aboutTitle": "关于{{title}}"
   },
+  "documentStudy": {
+    "title": "文档总结与学习提纲",
+    "shortDescription": "分批整理长文档要点，逐条回查引用。",
+    "description": "在本机读取文档，逐批确认要发送的段落。对照引用核对摘要或学习提纲，另存带原文定位的报告。"
+  },
   "documentTranslate": {
     "title": "文档翻译与排版",
     "shortDescription": "逐段核对译文，导出双语或仅译文的 Word 副本。",
