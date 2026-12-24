@@ -18,6 +18,11 @@ export const excelMergeTool = defineTool('office', {
   keywords: [
     'Excel',
     'xlsx',
+    'CSV 合并',
+    '表格清洗',
+    '按手机号去重',
+    'merge csv',
+    'deduplicate',
     'Excel合并',
     '多表合并',
     '按表头合并',
