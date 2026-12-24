@@ -67,6 +67,33 @@ afterEach(() => {
 });
 
 describe('compression selection invalidates old downloads', () => {
+  it('reports one byte over the Desk limit without marking the whole batch as met', async () => {
+    const oldHash = window.location.hash;
+    window.location.hash = '#desk-image-v1?bytes=200000&format=jpeg&edge=1600';
+    try {
+      const { container } = render(<CompressImage title="Compress" />);
+      vi.mocked(compressImages).mockResolvedValueOnce({
+        results: [200000, 200001].map((length, index) =>
+          new File([new Uint8Array(length)], index + '.jpg', { type: 'image/jpeg' })
+        ),
+        zipFile: null
+      });
+      const picker = container.querySelector('input[type=file]')!;
+      fireEvent.change(picker, {
+        target: { files: ['a.jpg', 'b.jpg'].map(name => new File(['jpeg'], name, { type: 'image/jpeg' })) }
+      });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'compress.start' })).toBeEnabled());
+      expect(compressImages).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'compress.start' }));
+      await screen.findByText('compress.targetNotReached');
+      expect(screen.getAllByText('compress.targetNotReached')).toHaveLength(1);
+      expect(screen.getAllByRole('button', { name: 'compress.download' })).toHaveLength(2);
+      expect(vi.mocked(compressImages).mock.calls[0][1].maxFileSizeInMB * 1048576).toBe(200000);
+    } finally {
+      window.location.hash = oldHash;
+    }
+  });
+
   it.each(['invalidImage', 'fileSize'] as const)(
     'removes old image and ZIP results when the next selection fails with %s',
     async (code) => {

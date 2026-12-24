@@ -17,6 +17,7 @@ import {
 } from '@mui/material';
 import { ToolComponentProps } from '@tools/defineTool';
 import { InitialValuesType } from './types';
+import { BYTES_PER_MIB, MAX_TARGET_BYTES, MIN_TARGET_BYTES, readDeskCompressionPreset } from './deskPreset';
 import {
   compressImages,
   IMAGE_LIMITS,
@@ -55,7 +56,11 @@ export default function CompressImage({ title }: ToolComponentProps) {
   const [input, setInput] = useState<PreviewFile[]>([]);
   const [results, setResults] = useState<PreviewFile[]>([]);
   const [zip, setZip] = useState<PreviewFile | null>(null);
-  const [values, setValues] = useState<InitialValuesType>(initialValues);
+  const [preset] = useState(() => readDeskCompressionPreset(window.location.hash, IMAGE_LIMITS.dimension));
+  // 预填只改设置，批次仍须由用户在工具页选图并明确执行。
+  const [values, setValues] = useState<InitialValuesType>(() =>
+    preset.kind === 'ready' ? { ...initialValues, ...preset.values } : initialValues
+  );
   const [processing, setProcessing] = useState(false);
   const [validating, setValidating] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -230,7 +235,13 @@ export default function CompressImage({ title }: ToolComponentProps) {
     values.format === 'image/jpeg' &&
     input.some(({ file }) => file.type !== 'image/jpeg');
   const busy = processing || validating;
+  const showBytes = preset.kind === 'ready';
+  const targetBytes = values.maxFileSizeInMB * BYTES_PER_MIB;
+  const unavailableWebp = values.format === 'image/webp' && !webpSupported;
+  const overTarget = results.filter(({ file }) => file.size > targetBytes).length;
   const settingsValid =
+    !unavailableWebp &&
+    (!showBytes || Number.isSafeInteger(targetBytes)) &&
     Number.isFinite(values.maxFileSizeInMB) &&
     values.maxFileSizeInMB >= 0.1 &&
     values.maxFileSizeInMB <= 20 &&
@@ -241,6 +252,11 @@ export default function CompressImage({ title }: ToolComponentProps) {
   return (
     <Stack spacing={3} id="tool" aria-label={title} mb={4}>
       <Alert severity="info">{t('compress.localNotice')}</Alert>
+      {preset.kind !== 'none' && (
+        <Alert severity={preset.kind === 'ready' ? 'info' : 'warning'}>
+          {t(preset.kind === 'ready' ? 'compress.deskSettings' : 'compress.invalidDeskSettings')}
+        </Alert>
+      )}
       <Paper
         variant="outlined"
         sx={{
@@ -342,13 +358,13 @@ export default function CompressImage({ title }: ToolComponentProps) {
             <TextField
               type="number"
               fullWidth
-              label={t('compress.targetSize')}
-              helperText={t('compress.targetSizeHint')}
-              value={values.maxFileSizeInMB}
+              label={t(showBytes ? 'compress.targetBytes' : 'compress.targetSize')}
+              helperText={t(showBytes ? 'compress.targetBytesHint' : 'compress.targetSizeHint')}
+              value={showBytes ? targetBytes : values.maxFileSizeInMB}
               disabled={busy}
-              inputProps={{ min: 0.1, max: 20, step: 0.1 }}
+              inputProps={showBytes ? { min: MIN_TARGET_BYTES, max: MAX_TARGET_BYTES, step: 1 } : { min: 0.1, max: 20, step: 0.1 }}
               onChange={(event) =>
-                updateValues({ maxFileSizeInMB: Number(event.target.value) })
+                updateValues({ maxFileSizeInMB: Number(event.target.value) / (showBytes ? BYTES_PER_MIB : 1) })
               }
             />
           </Grid>
@@ -376,6 +392,7 @@ export default function CompressImage({ title }: ToolComponentProps) {
         <Typography variant="body2" color="text.secondary" mt={1}>
           {t('compress.exifNotice')}
         </Typography>
+        {unavailableWebp && <Alert severity="warning">{t('compress.chooseSupportedFormat')}</Alert>}
         {lossyJpeg && (
           <Stack mt={2}>
             <Alert severity="warning">{t('compress.jpegNotice')}</Alert>
@@ -468,6 +485,11 @@ export default function CompressImage({ title }: ToolComponentProps) {
             : t('compress.noSaving')}
         </Alert>
       )}
+      {showBytes && results.length > 0 && (
+        <Alert severity={overTarget ? 'warning' : 'success'}>
+          {t('compress.batchTarget', { met: results.length - overTarget, total: results.length, bytes: targetBytes })}
+        </Alert>
+      )}
       {input.map((item, index) => {
         const output = results[index];
         return (
@@ -507,6 +529,7 @@ export default function CompressImage({ title }: ToolComponentProps) {
                       {t('compress.after')} ·{' '}
                       {(output.file.size / 1024).toFixed(2)} KB ·{' '}
                       {output.file.type}
+                      {showBytes && <> · {t('compress.actualBytes', { bytes: output.file.size })}</>}
                     </Typography>
                     <Box
                       component="img"
@@ -522,8 +545,7 @@ export default function CompressImage({ title }: ToolComponentProps) {
                         borderRadius: 1
                       }}
                     />
-                    {output.file.size >
-                      values.maxFileSizeInMB * 1024 * 1024 && (
+                    {output.file.size > targetBytes && (
                       <Alert severity="warning">
                         {t('compress.targetNotReached')}
                       </Alert>
