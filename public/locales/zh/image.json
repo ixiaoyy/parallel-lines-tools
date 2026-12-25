@@ -1,4 +1,9 @@
 {
+  "productPhotos": {
+    "title": "商品图整理",
+    "description": "将同一商品的主图和详情图等比放入统一画布，核对顺序后编号并下载。在当前浏览器处理，不改变原图。",
+    "shortDescription": "统一画布、排序编号，打包主图与详情图"
+  },
   "changeColors": {
     "description": "快速准确地将图像中的选定颜色替换为新颜色。",
     "shortDescription": "快速交换图像中的颜色",

@@ -1,4 +1,9 @@
 {
+  "productPhotos": {
+    "title": "Product Photo Organizer",
+    "description": "Fit one product’s cover and detail photos onto uniform canvases. Review the order, number the results and download them without changing the originals.",
+    "shortDescription": "Standardize, order and pack product photos"
+  },
   "changeColors": {
     "description": "Change specific colors in an image by selecting a source color and replacing it with a new one.",
     "fromColor": {

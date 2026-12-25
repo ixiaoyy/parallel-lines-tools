@@ -2,6 +2,7 @@
 import { tool as splitImage } from './split/meta';
 import { tool as removeBackground } from './remove-background/meta';
 import { tool as resizeImage } from './resize/meta';
+import { tool as productPhotos } from './product-photos/meta';
 import { tool as compressImage } from './compress/meta';
 import { tool as changeColors } from './change-colors/meta';
 import { tool as cropImage } from './crop/meta';
@@ -14,6 +15,7 @@ import { tool as watermark } from './watermark/meta';
 export const imageGenericTools = [
   resizeImage,
   removeBackground,
+  productPhotos,
   compressImage,
   cropImage,
   changeOpacity,
