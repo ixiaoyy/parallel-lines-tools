@@ -7,6 +7,8 @@ import { alignTables, exportWorkbook, MergeError, type SourceTable } from './ser
 import { review, type Policy, type readPreset } from './review';
 import Mapping from './Mapping';
 import Preview from './Preview';
+import { readSheetRecipe, type SheetRecipe } from './workflowRecipe';
+import RecipeSave from './RecipeSave';
 
 const AnalysisPanel = lazy(() => import('./analysis/AnalysisPanel'));
 
@@ -14,19 +16,22 @@ interface Props {
   monthly: boolean;
   tables: SourceTable[];
   preset: ReturnType<typeof readPreset>;
+  recipe?: SheetRecipe;
+  inspectMapping?: boolean;
 }
 
 /** 预览和下载使用同一份核对结果，不按预览页截取，也不从浏览器重新读取原文件。 */
-export default function ReviewPanel({ tables, preset, monthly }: Props) {
+export default function ReviewPanel({ tables, preset, monthly, recipe, inspectMapping }: Props) {
   const { t, i18n } = useTranslation();
   const zh = (i18n.resolvedLanguage ?? i18n.language).startsWith('zh');
   const [analyzing, setAnalyzing] = useState(monthly);
-  const [mapping, setMapping] = useState(() => tables.map(table => table.headers));
-  const [key, setKey] = useState(preset.key);
-  const [trim, setTrim] = useState(preset.trim);
+  const [mapping, setMapping] = useState(() => recipe ? recipe.slots.map(slot => slot.to) : tables.map(table => table.headers));
+  const [key, setKey] = useState(recipe ? recipe.key : preset.key);
+  const [trim, setTrim] = useState(recipe ? recipe.trim : preset.trim);
   const [policy, setPolicy] = useState<Policy>('ask');
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [exportedRevision, setExportedRevision] = useState<number>();
   const source = t('excelMerge.sourceColumn');
   const aligned = useMemo(() => {
     try {
@@ -77,6 +82,7 @@ export default function ReviewPanel({ tables, preset, monthly }: Props) {
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      setExportedRevision(revision);
     } catch {
       setFailed(true);
     }
@@ -85,7 +91,7 @@ export default function ReviewPanel({ tables, preset, monthly }: Props) {
   return (
     <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
       <Stack spacing={2}>
-        <Mapping tables={tables} mapping={mapping}
+        <Mapping tables={tables} mapping={mapping} inspect={inspectMapping}
           onChange={next => { setMapping(next); resetDecision(); }} />
         {aligned instanceof MergeError ? (
           <Alert severity="error">{t('excelMerge.collision', aligned.detail)}</Alert>
@@ -116,6 +122,9 @@ export default function ReviewPanel({ tables, preset, monthly }: Props) {
             {!!report.conflicts && (
               <>
                 <Alert severity="warning">{t('excelMerge.conflicts', { count: report.conflicts })}</Alert>
+                {recipe && recipe.conflict !== 'ask' && policy === 'ask' && <Alert severity="info">
+                  {zh ? '上次选择：' : 'Previously selected: '}{t(`excelMerge.${recipe.conflict}`)}{zh ? '。新数据的冲突需要重新决定。' : '. Resolve conflicts in the new files before downloading.'}
+                </Alert>}
                 <TextField select SelectProps={{ native: true }} size="small" label={t('excelMerge.policy')}
                   value={policy} onChange={event => {
                     setPolicy(event.target.value as Policy);
@@ -174,6 +183,13 @@ export default function ReviewPanel({ tables, preset, monthly }: Props) {
             <Button sx={{ alignSelf: 'flex-start' }} variant="contained" disabled={report.needsDecision} onClick={download}>
               {t('excelMerge.download')}
             </Button>
+            {!failed && exportedRevision === revision && (
+              <RecipeSave key={revision} zh={zh} recipe={readSheetRecipe({
+                type: 'pingx-excel-merge-v1',
+                slots: tables.map((table, i) => ({ from: table.headers, to: mapping[i] })),
+                key, trim, conflict: policy
+              })} />
+            )}
             {failed && <Alert severity="error">{t('excelMerge.errors.export')}</Alert>}
           </>
         )}

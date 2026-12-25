@@ -7,16 +7,17 @@ interface Props {
   tables: SourceTable[];
   mapping: string[][];
   onChange: (next: string[][]) => void;
+  inspect?: boolean;
 }
 
 /** 按来源展示并修改列映射。只列实际表头，不猜测电话、地址等相似列是否等价。 */
-export default function Mapping({ tables, mapping, onChange }: Props) {
+export default function Mapping({ tables, mapping, onChange, inspect }: Props) {
   const { t } = useTranslation();
   const [index, setIndex] = useState(0);
   const options = [...new Set(tables.flatMap(table => table.headers))];
   const source = tables[index];
   return (
-    <Box component="details" sx={{ '& > summary': { cursor: 'pointer', color: 'primary.main' } }}>
+    <Box component="details" open={inspect || undefined} sx={{ '& > summary': { cursor: 'pointer', color: 'primary.main' } }}>
       <summary>{t('excelMerge.mapping')}</summary>
       <Stack spacing={1.5} sx={{ pt: 2 }}>
         <Typography variant="body2">{t('excelMerge.mapHint')}</Typography>
