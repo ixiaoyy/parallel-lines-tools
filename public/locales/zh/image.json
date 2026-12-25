@@ -321,8 +321,8 @@
     "resultOutput": "生成的二维码"
   },
   "removeBackground": {
-    "description": "自动移除图像背景，并保留主体为透明背景。",
-    "shortDescription": "自动删除图像的背景",
+    "description": "在本机自动识别主体，也可清除边缘纯色和用画笔修正。",
+    "shortDescription": "清除背景并导出透明 PNG",
     "title": "从图像中删除背景"
   },
   "resize": {

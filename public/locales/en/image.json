@@ -321,8 +321,8 @@
     "title": "QR Code Generator"
   },
   "removeBackground": {
-    "description": "Remove the background from an image to isolate the main subject with transparency.",
-    "shortDescription": "Automatically remove backgrounds from images",
+    "description": "Detect the subject locally, remove a solid edge background or refine the mask with a brush.",
+    "shortDescription": "Remove backgrounds and export a transparent PNG",
     "title": "Remove Background from Image"
   },
   "resize": {

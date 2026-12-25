@@ -1,0 +1,7 @@
+Model: IS-Net quantized ONNX object supplied by IMG.LY.
+Immutable source: https://github.com/imgly/background-removal-js/tree/deeac926b28b16663e445f73c5ebda041c1ab4d4
+Object: bundle/models/isnet_quint8 (unmodified; integrity and source in scripts/cutout-model-lock.json).
+Model data attribution: cutout-ThirdPartyLicenses.json. IMG.LY repository license: cutout-IMG-LY-AGPL.md.
+Original DIS source and license: https://github.com/xuebinqin/DIS/tree/b6764e20381f6f42a70f83fa3324181529ed1403 ; cutout-DIS-LICENSE.md.
+Toolbox integration source: https://github.com/ixiaoyy/parallel-lines-tools
+ONNX Runtime Web comes from the existing npm lock; see /THIRD_PARTY_NOTICES.txt in the application release.
