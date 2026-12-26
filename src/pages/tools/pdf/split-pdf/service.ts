@@ -1,4 +1,4 @@
-import { PDFDocument } from 'pdf-lib';
+import { ParseSpeeds, PDFDocument } from 'pdf-lib';
 import { pageNumbers, selection } from './selection';
 
 /** 保留旧页码查询接口的裁剪、忽略、反向归一和去重规则；不能用于确认导出。 */
@@ -15,5 +15,6 @@ export async function splitPdf(source: PDFDocument, text: string) {
   const result = await PDFDocument.create();
   const copied = await result.copyPages(source, pageNumbers(chosen).map(page => page - 1));
   for (const page of copied) result.addPage(page);
-  return result.save({ addDefaultPage: false });
+  // 导出只在 Worker 中运行，沿用读取时的对象批量，减少大文件反复等定时器。
+  return result.save({ addDefaultPage: false, objectsPerTick: ParseSpeeds.Fast });
 }
