@@ -13,6 +13,7 @@ export function warnings(doc: DocumentText, zh: boolean) {
   if (doc.emptyPages.length) notes.push((zh ? '未读到文字，可能为空白页或扫描页：' : 'No text, possibly scans or blank pages: ') + doc.emptyPages.join(', '));
   if (doc.uncertainPages.length) notes.push((zh ? '字符可能不完整，请核对原页：' : 'Uncertain characters on pages: ') + doc.uncertainPages.join(', '));
   if (doc.revisions) notes.push(zh ? '检测到修订，按保留插入、略去删除的正文核对。' : 'Revisions found. Insertions kept; deletions omitted.');
+  if (doc.hiddenText) notes.push(zh ? '已略过在 Word 正文中直接标记为隐藏的文字。' : 'Text explicitly marked as hidden in the Word body was omitted.');
   if (doc.graphics) notes.push(zh ? '图形、图片或嵌入对象未参与比对。' : 'Drawings, images or embedded objects were not compared.');
   return notes;
 }

@@ -12,6 +12,24 @@ export const names = {
   add: ['新增', 'Added']
 };
 
+/** 将差异片段映回本侧原文。两侧空白可能不同，不能用一侧的格式覆盖另一侧。 */
+export function passageParts(change: Change, original: string, left: boolean, normalize: boolean) {
+  if (!change.parts) return [{ text: original, changed: true }];
+  const parts = change.parts.filter(part => left ? !part.added : !part.removed);
+  if (!normalize) return parts.map(p => ({ text: p.value, changed: p.added || p.removed }));
+  // 去掉首尾空白后，每个规范化空格对应原文中完整的一组空格、换行或制表符。
+  const spaces = original.trim().match(/\s+/g) ?? [];
+  let cursor = 0;
+  return [
+    { text: original.slice(0, original.length - original.trimStart().length), changed: false },
+    ...parts.map(p => ({
+      text: p.value.replace(/ /g, () => spaces[cursor++]),
+      changed: p.added || p.removed
+    })),
+    { text: original.slice(original.trimEnd().length), changed: false }
+  ];
+}
+
 export function scope(zh: boolean, normalize: boolean) {
   const spaces = normalize ? (zh ? '忽略首尾空格并合并连续空白。' : 'Surrounding and repeated whitespace normalized.')
     : (zh ? '保留正文空白差异。' : 'Whitespace differences included.');
@@ -32,9 +50,10 @@ export function htmlReport({ docs, results, normalize }: Batch, zh: boolean) {
       const doc = left ? base : other;
       const block = doc.blocks[id];
       const tag = left ? 'del' : 'ins';
-      const markup = change.parts ? change.parts.filter(part => left ? !part.added : !part.removed)
-        .map(part => part.added || part.removed ? '<' + tag + '>' + escapeMarkup(part.value) + '</' + tag + '>'
-          : escapeMarkup(part.value)).join('') : '<' + tag + '>' + escapeMarkup(block.text) + '</' + tag + '>';
+      const markup = passageParts(change, block.text, left, normalize).map(part => {
+        const value = escapeMarkup(part.text);
+        return part.changed ? '<' + tag + '>' + value + '</' + tag + '>' : value;
+      }).join('');
       return '<td><small>' + citation(doc, block, zh) + '</small>' + markup + '</td>';
     }
     const changes = result.changes.map(item => '<tr><th>' + names[item.type][zh ? 0 : 1] +

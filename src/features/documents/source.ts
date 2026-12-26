@@ -20,6 +20,7 @@ export interface DocumentText {
   uncertainPages: number[];
   revisions: boolean;
   graphics: boolean;
+  hiddenText?: boolean;
 }
 
 /** 逐块收集正文，原行号由读取器决定；不把空行当成文本，也不静默截断原文。 */
