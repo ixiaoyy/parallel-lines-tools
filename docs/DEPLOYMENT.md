@@ -89,7 +89,7 @@ node scripts/package-deployment.mjs --application-revision <40位小写Git提交
 - SPA 路由刷新返回 index.html；HTML 和非指纹下载资源为 no-store。新候选不额外分发应用源码 ZIP；保留 ZIP/tar 等文件类型的通用 MIME 与缓存规则不代表仍在生成应用源码包。
 - 只有 `/assets/` 下带至少 8 位内容指纹的成功资源长缓存一年并 immutable；404 和缺失代码不长缓存，也不回退为 HTML。
 - JS/MJS、WASM、ZIP、tar、tar.gz/tgz 的 MIME 分别为 application/javascript、application/wasm、application/zip、application/x-tar、application/gzip；gzip 下载包不是 HTTP Content-Encoding。
-- 保留 HTML 现有 CSP，不给主站或 Chat 增加全局 COOP/COEP。仅 `/search-index.json` 放行匿名跨域读取；其中只有当前公开收录入口的名称、关键词与目标链接。它由正式工具目录随构建生成，不读取访问者的输入或账号，也不靠 CDN 兜底。
+- 保留 HTML 现有 CSP，不给主站或 Chat 增加全局 COOP/COEP。仅 `/search-index.json` 放行匿名跨域读取；其中只含当前公开收录入口的名称、关键词、目标链接和已登记的简介、形态、平台、费用及入口动作。新增字段为 v1 可选字段，旧版仍可读取原有字段；目录未标注的条件不得视为满足。它由正式工具目录随构建生成，不读取访问者的输入或账号，也不靠 CDN 兜底。
 - 只接受 GET/HEAD；关闭工具容器访问日志，不修改共享网关本身的日志策略。
 
 ## 回退

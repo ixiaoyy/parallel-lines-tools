@@ -1,0 +1,32 @@
+Model: IS-Net quantized ONNX object supplied by IMG.LY.
+Immutable source: https://github.com/imgly/background-removal-js/tree/deeac926b28b16663e445f73c5ebda041c1ab4d4
+Object: bundle/models/isnet_quint8 (unmodified; integrity and source in scripts/cutout-model-lock.json).
+Model data attribution: cutout-ThirdPartyLicenses.json. IMG.LY repository license: cutout-IMG-LY-AGPL.md.
+Original DIS source and license: https://github.com/xuebinqin/DIS/tree/b6764e20381f6f42a70f83fa3324181529ed1403 ; cutout-DIS-LICENSE.md.
+Toolbox integration source: https://github.com/ixiaoyy/parallel-lines-tools
+ONNX Runtime Web comes from the existing npm lock; see /THIRD_PARTY_NOTICES.txt in the application release.
+
+The unmodified ISNET model is identified as MIT in IMG.LY's model-data attribution:
+https://github.com/imgly/background-removal-js/blob/deeac926b28b16663e445f73c5ebda041c1ab4d4/packages/web-data/ThirdPartyLicenses.json
+Original work: Xuebin Qin and the DIS contributors. Quantized ONNX distribution: IMG.LY GmbH.
+This attribution applies to the model, not a relicensing of the upstream code or dataset.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

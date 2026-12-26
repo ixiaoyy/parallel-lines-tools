@@ -1,221 +1,85 @@
 import { useRef } from 'react';
-import { Box, IconButton, Tooltip, useTheme } from '@mui/material';
-import Typography from '@mui/material/Typography';
-import InputHeader from '../InputHeader';
-import InputFooter from './InputFooter';
+import { Box, Button, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ClearIcon from '@mui/icons-material/Clear';
-import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
 import { useTranslation } from 'react-i18next';
 import useFileDrop from '../../hooks/useFileDrop';
 
-interface MultiPdfInputComponentProps {
-  accept: string[];
-  title?: string;
-  type: 'pdf';
-  value: MultiPdfInput[];
-  onChange: (file: MultiPdfInput[]) => void;
+interface MultiPdfInputProps {
+  rows: { id: number; name: string; detail: string; invalid: boolean }[];
+  onAdd: (files: File[]) => void;
+  onMove: (from: number, to: number) => void;
+  onRemove: (index: number) => void;
+  onClear: () => void;
 }
 
-export interface MultiPdfInput {
-  file: File;
-  order: number;
-}
+const accept = ['application/pdf', '.pdf'];
 
-export default function ToolMultiFileInput({
-  value,
-  onChange,
-  accept,
-  title,
-  type
-}: MultiPdfInputComponentProps) {
-  const { t } = useTranslation();
-  const theme = useTheme();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const { isDragging, dropHandlers, addFiles } = useFileDrop({
-    accept,
-    onFiles: (files) =>
-      onChange([
-        ...value,
-        ...files.map((file, index) => ({ file, order: value.length + index }))
-      ])
-  });
-
-  const handleFileChange = async (
-    event: React.ChangeEvent<HTMLInputElement>
-  ) => {
-    if (event.target.files) await addFiles(event.target.files);
-    event.target.value = '';
-  };
-
-  const handleImportClick = () => {
-    fileInputRef.current?.click();
-  };
-
-  function handleClear() {
-    onChange([]);
-  }
-
-  function fileNameTruncate(fileName: string) {
-    const maxLength = 10;
-    if (fileName.length > maxLength) {
-      return fileName.slice(0, maxLength) + '...';
-    }
-    return fileName;
-  }
-
-  const sortList = () => {
-    const list = [...value];
-    list.sort((a, b) => a.order - b.order);
-    onChange(list);
-  };
-
-  const reorderList = (sourceIndex: number, destinationIndex: number) => {
-    if (destinationIndex === sourceIndex) {
-      return;
-    }
-    const list = [...value];
-
-    if (destinationIndex === 0) {
-      list[sourceIndex].order = list[0].order - 1;
-      sortList();
-      return;
-    }
-
-    if (destinationIndex === list.length - 1) {
-      list[sourceIndex].order = list[list.length - 1].order + 1;
-      sortList();
-      return;
-    }
-
-    if (destinationIndex < sourceIndex) {
-      list[sourceIndex].order =
-        (list[destinationIndex].order + list[destinationIndex - 1].order) / 2;
-      sortList();
-      return;
-    }
-
-    list[sourceIndex].order =
-      (list[destinationIndex].order + list[destinationIndex + 1].order) / 2;
-    sortList();
-  };
+/** 编号直接对应输出顺序；调序只移动清单，不使用可漂移的小数排序键。 */
+export default function ToolMultiplePdfInput({
+  rows, onAdd, onMove, onRemove, onClear
+}: MultiPdfInputProps) {
+  const { t } = useTranslation('pdf');
+  const picker = useRef<HTMLInputElement>(null);
+  const { isDragging, dropHandlers, addFiles } = useFileDrop({ accept, onFiles: onAdd });
 
   return (
-    <Box>
-      <InputHeader
-        title={
-          title ||
-          t('toolMultipleInput.inputTitle', {
-            type: type.charAt(0).toUpperCase() + type.slice(1)
-          })
-        }
-      />
-      <Box
-        sx={{
-          width: '100%',
-          height: '300px',
-
-          border: value?.length ? 0 : 1,
-          borderRadius: 2,
-          boxShadow: '5',
-          bgcolor: 'background.paper',
-          position: 'relative',
-          borderColor: isDragging ? 'primary.main' : undefined,
-          borderWidth: isDragging ? 2 : undefined,
-          borderStyle: isDragging ? 'dashed' : undefined
-        }}
-        {...dropHandlers}
-      >
-        <Box
-          width="100%"
-          height="100%"
-          onClick={value?.length ? undefined : handleImportClick}
-          sx={{
-            overflow: 'auto',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexWrap: 'wrap',
-            position: 'relative',
-            cursor: value?.length ? undefined : 'pointer'
-          }}
-        >
-          {value?.length ? (
-            value.map((file, index) => (
-              <Box
-                key={index}
-                sx={{
-                  margin: 1,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  width: '200px',
-                  border: 1,
-                  borderRadius: 1,
-                  padding: 1
-                }}
-              >
-                <Tooltip title={file.file.name}>
-                  <Box
-                    sx={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      overflow: 'hidden'
-                    }}
-                  >
-                    <PictureAsPdfIcon />
-                    <Typography
-                      sx={{
-                        marginLeft: 1,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {fileNameTruncate(file.file.name)}
-                    </Typography>
-                  </Box>
-                </Tooltip>
-                <Tooltip title={t('toolMultipleInput.deleteFile')}>
-                  <IconButton
-                    size="small"
-                    aria-label={t('toolMultipleInput.deleteFile')}
-                    onClick={() => {
-                      const updatedFiles = value.filter((_, i) => i !== index);
-                      onChange(updatedFiles);
-                    }}
-                  >
-                    <ClearIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-              </Box>
-            ))
-          ) : isDragging ? (
-            <Typography variant="body2" color="primary">
-              {t('toolMultipleInput.dropFilesHere')}
-            </Typography>
-          ) : (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              align="center"
-              sx={{ px: 2 }}
-            >
-              {t('toolMultipleInput.selectFilesDescription')}
-            </Typography>
-          )}
-        </Box>
-      </Box>
-
-      <InputFooter handleImport={handleImportClick} handleClear={handleClear} />
+    <Paper variant="outlined" {...dropHandlers} sx={{
+      p: 2, borderColor: isDragging ? 'primary.main' : undefined,
+      borderStyle: isDragging || !rows.length ? 'dashed' : 'solid'
+    }}>
       <input
-        ref={fileInputRef}
-        style={{ display: 'none' }}
+        ref={picker}
+        hidden
         type="file"
+        multiple
         accept={accept.join(',')}
-        onChange={handleFileChange}
-        multiple={true}
+        onChange={event => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = '';
+          void addFiles(files);
+        }}
       />
-    </Box>
+      <Stack component="ol" sx={{ p: 0, m: 0, listStyle: 'none', maxHeight: 460, overflowY: 'auto' }}>
+        {rows.map(({ id, name, detail, invalid }, index) => (
+          <Stack key={id} component="li" direction="row" alignItems="center" spacing={1}
+            sx={{ py: 1.25, borderBottom: 1, borderColor: 'divider' }}>
+            <Typography color="text.secondary" sx={{ minWidth: '2ch', fontVariantNumeric: 'tabular-nums' }}>
+              {index + 1}
+            </Typography>
+            <Box sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+              <Typography fontWeight={500}>{name}</Typography>
+              <Typography variant="body2" color={invalid ? 'error.main' : 'text.secondary'}>{detail}</Typography>
+            </Box>
+            <Stack direction="row">
+              <Tooltip title={t('pdfTask.moveUp')}>
+                <span><IconButton disabled={!index} aria-label={t('pdfTask.moveUp') + ' ' + (index + 1)}
+                  onClick={() => onMove(index, index - 1)}><ArrowUpwardIcon fontSize="small" /></IconButton></span>
+              </Tooltip>
+              <Tooltip title={t('pdfTask.moveDown')}>
+                <span><IconButton disabled={index === rows.length - 1} aria-label={t('pdfTask.moveDown') + ' ' + (index + 1)}
+                  onClick={() => onMove(index, index + 1)}><ArrowDownwardIcon fontSize="small" /></IconButton></span>
+              </Tooltip>
+              <Tooltip title={t('pdfTask.remove')}>
+                <IconButton aria-label={t('pdfTask.remove') + ' ' + (index + 1)}
+                  onClick={() => onRemove(index)}><ClearIcon fontSize="small" /></IconButton>
+              </Tooltip>
+            </Stack>
+          </Stack>
+        ))}
+      </Stack>
+      <Stack direction={rows.length ? 'row' : 'column'} gap={1} alignItems="center"
+        sx={{ pt: rows.length ? 2 : 4, pb: rows.length ? 0 : 4 }}>
+        <Button variant="outlined" onClick={() => picker.current?.click()}>
+          {t(rows.length ? 'pdfTask.append' : 'pdfTask.add')}
+        </Button>
+        {rows.length ? (
+          <Button onClick={onClear}>{t('pdfTask.clear')}</Button>
+        ) : (
+          <Typography color="text.secondary">{t('pdfTask.drop')}</Typography>
+        )}
+      </Stack>
+    </Paper>
   );
 }

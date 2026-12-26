@@ -1,0 +1,7 @@
+{
+  "publisher": "IMG.LY",
+  "model": "IS-Net quantized",
+  "source": "https://media.githubusercontent.com/media/imgly/background-removal-js/deeac926b28b16663e445f73c5ebda041c1ab4d4/bundle/models/isnet_quint8",
+  "bytes": 44348940,
+  "sha256": "d1ca3535c21b53d08fa3b640e5949389f82e764f6376a0502d44982c35cae482"
+}

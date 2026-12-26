@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { makeReport, reportBlob } from './report';
 import {
   LIST_COMPARE_MAX_CHARS,
   LIST_COMPARE_MAX_ENTRIES,
@@ -148,5 +149,51 @@ describe("结果文本", () => {
     expect(toClipboardText(["张三", "001"])).toBe("张三\r\n001");
     expect(toDownloadText(["张三", "001"])).toBe("\uFEFF张三\r\n001");
     expect(toClipboardText(["001"])).toBe("001");
+  });
+});
+
+describe('原始行号和核对报告', () => {
+  it('按次数配对保留原始位置，空行不重排，重复组不漏首行', () => {
+    const result = compareNameLists({
+      listA: ' 001 \r\n\r\nAlice\n002\nALICE\n001',
+      listB: '\nALICE\n003\n001\nalice\nALICE',
+      ...folded
+    });
+    if (!result.ok) throw new Error('expected a valid comparison');
+    expect(result.trace.both.map(({a,b}) => [a.line, b.line])).toEqual([[1,4],[3,2],[5,5]]);
+    expect(result.trace.onlyA.map(row => row.line)).toEqual([4,6]);
+    expect(result.trace.onlyB.map(row => row.line)).toEqual([3,6]);
+    expect(result.trace.duplicates.map(group => [group.side, group.items.map(item => item.line)]))
+      .toEqual([['A', [1,6]], ['A', [3,5]], ['B', [2,5,6]]]);
+    expect(result.countA).toBe(result.both.length + result.onlyA.length);
+    expect(result.countB).toBe(result.both.length + result.onlyB.length);
+  });
+
+  it('去重后仍可追溯原文和未参与核对的行，编号、标签和公式样文本不转换', async () => {
+    const result = compareNameLists({listA: ' 001\n=2+3\n001\nA\tB', listB:'001\n001\n1', ...deduped});
+    if (!result.ok) throw new Error('expected a valid comparison');
+    const report = makeReport(result, true);
+    expect(report.tables[1].rows).toEqual([
+      ['A',1,2,1,' 001','是'],['A',1,2,3,'001','否'],['B',1,2,1,'001','是'],['B',1,2,2,'001','否']
+    ]);
+    const {read} = await import('xlsx');
+    const book = read(await (await reportBlob(report)).arrayBuffer());
+    expect(book.SheetNames).toEqual(['逐行核对', '重复项', '核对规则']);
+    const sheet = book.Sheets['逐行核对'];
+    expect(sheet.C2.v).toBe(' 001');
+    expect(sheet.E2).toMatchObject({ t: 's', v: '001' });
+    expect(sheet.C3).toMatchObject({ t: 's', v: '=2+3' });
+    expect(sheet.C3.f).toBeUndefined();
+    expect(sheet.C4.v).toBe('A\tB');
+  });
+
+  it('重复组内被去掉的超长原文也不能被 Excel 截断', async () => {
+    const long = ' '.repeat(32767) + 'a';
+    const result = compareNameLists({listA: 'a\n' + long, listB: 'a', ...deduped});
+    if (!result.ok) throw new Error('expected a valid comparison');
+    const report = makeReport(result, false);
+    const blob = await reportBlob(report);
+    expect(blob.type).toBe('application/json');
+    expect(JSON.parse(await blob.text())[1].rows[1][4]).toBe(long);
   });
 });

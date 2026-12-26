@@ -146,6 +146,7 @@ jobs:
       NODE_USE_ENV_PROXY: '1'
       TOOLBOX_MEDIA_CORE_DIR: .media-core/runtime
       TOOLBOX_REQUIRE_MEDIA_CORE: '1'
+      TOOLBOX_REQUIRE_CUTOUT: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -188,6 +189,10 @@ jobs:
         with:
           path: .media-core/runtime
           key: toolbox-media-core-v1-${{ hashFiles('media-core.lock.json') }}
+
+      - name: Prepare the pinned local IS-Net model and verify its LFS digest
+        timeout-minutes: 4
+        run: node scripts/prepare-cutout-model.mjs
 
       - name: Build the exact application revision with the required core
         timeout-minutes: 6

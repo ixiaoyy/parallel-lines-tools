@@ -30,8 +30,15 @@ it('shows grouped results and flags them as stale until the next comparison', ()
   expect(onlyA.getByText('1 Alice Alice')).toBeVisible();
   fireEvent.click(screen.getByRole('checkbox', { name: '忽略英文字母大小写' }));
   expect(screen.getByRole('alert')).toHaveTextContent('下方仍是上次');
+  expect(screen.getByRole('button', {name:'下载仅 A 有'})).toBeDisabled();
+  expect(screen.getByRole('button', {name:/下载完整报告/})).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '开始核对' }));
   expect(screen.getByRole('heading', { name: '两边都有 · 2' })).toBeVisible();
   expect(screen.getByRole('heading', { name: '仅 A 有 · 2' })).toBeVisible();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', {name:/下载完整报告/})).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', {name:/重复项 · 1 组/}));
+  const duplicates = within(screen.getByRole('region', {name:'重复项'}));
+  expect(duplicates.getAllByText('Alice')).toHaveLength(2);
+  expect(duplicates.getByText('4')).toBeVisible();
 });

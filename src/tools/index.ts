@@ -23,6 +23,11 @@ import { convertersTools } from '../pages/tools/converters';
 import { TFunction } from 'i18next';
 import { FullI18nKey, I18nNamespaces } from '../i18n';
 import { mainSiteTools } from './mainSiteTools';
+import { resumeFit } from '../pages/tools/office/resume-fit/meta';
+import { documentStudy } from '../pages/tools/office/document-study/meta';
+import { documentTranslate } from '../pages/tools/office/document-translate/meta';
+import { documentFields } from '../pages/tools/office/document-fields/meta';
+import { documentCompare } from '../pages/tools/office/document-compare/meta';
 import { excelMergeTool } from '../pages/tools/office/excel-merge/meta';
 import { externalApps } from './externalApps';
 import { avatarStudioTool } from '../features/avatarStudio/meta';
@@ -66,6 +71,11 @@ export const tools: DefinedTool[] = [
   ...xmlTools,
   ...convertersTools,
   excelMergeTool,
+  documentCompare,
+  documentFields,
+  documentTranslate,
+  documentStudy,
+  resumeFit,
   avatarStudioTool,
   ...mainSiteTools,
   ...externalApps

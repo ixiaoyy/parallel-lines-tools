@@ -242,14 +242,12 @@ it('shows the latest three online tools without hiding earlier tools from search
   const row = within(screen.getByRole('region', { name: 'hero.newTools' }));
   const links = row.getAllByRole('link');
   expect(links.map((link) => link.getAttribute('href'))).toEqual([
-    'https://www.amap.com/',
-    'https://www.zdic.net/',
-    'https://www.latexlive.com/'
+    '/office/resume-fit',
+    '/office/document-study',
+    '/office/document-translate'
   ]);
-  for (const link of links) {
-    expect(link).toHaveAttribute('target', '_blank');
-    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-  }
+  // 本轮最近三项均为站内工具，后面的历史混排用例继续覆盖外链隔离。
+  for (const link of links) expect(link).not.toHaveAttribute('target', '_blank');
   fireEvent.change(screen.getByRole('combobox'), {
     target: { value: '游戏制作' }
   });

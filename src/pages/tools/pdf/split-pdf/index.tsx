@@ -1,183 +1,117 @@
-import { useTranslation as useExampleTranslation } from 'react-i18next';
-import { Box, Typography } from '@mui/material';
-import { useEffect, useState } from 'react';
-import ToolFileResult from '@components/result/ToolFileResult';
-import TextFieldWithDesc from '@components/options/TextFieldWithDesc';
-import ToolContent from '@components/ToolContent';
-import { ToolComponentProps } from '@tools/defineTool';
-import { parsePageRanges, splitPdf } from './service';
-import { CardExampleType } from '@components/examples/ToolExamples';
-import { PDFDocument } from 'pdf-lib';
-import ToolPdfInput from '@components/input/ToolPdfInput';
+import { useState } from 'react';
+import { Alert, Button, Grid, Paper, Stack, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import type { ToolComponentProps } from '@tools/defineTool';
+import BaseFileInput from '@components/input/BaseFileInput';
+import PictureAsPdfOutlinedIcon from '@mui/icons-material/PictureAsPdfOutlined';
+import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import PdfExport from '../PdfExport';
+import { usePdfTask } from '../usePdfTask';
+import { deskPages, selection } from './selection';
 
-type InitialValuesType = {
-  pageRanges: string;
-};
+const examples = ['1,5-8', '1,10', '3-7'];
 
-const initialValues: InitialValuesType = {
-  pageRanges: ''
-};
-
+/** 先核对页数和范围再导出。示例和工作台预填只改页码，不能替换已选文件。 */
 export default function SplitPdf({ title }: ToolComponentProps) {
-  // 示例标题和说明随界面语言更新；sampleText、sampleResult 和选项原样保留。
-  const { t: exampleText } = useExampleTranslation('pdf');
-  const exampleCards: CardExampleType<InitialValuesType>[] = [
-    {
-      title: exampleText('exampleUi.extractSpecificPages'),
-      description: exampleText('exampleUi.extractPages1567And8'),
-      sampleText: '',
-      sampleResult: '',
-      sampleOptions: {
-        pageRanges: '1,5-8'
-      }
-    },
-    {
-      title: exampleText('exampleUi.extractFirstAndLastPages'),
-      description: exampleText('exampleUi.extractOnlyTheFirstAndLastPagesFrom'),
-      sampleText: '',
-      sampleResult: '',
-      sampleOptions: {
-        pageRanges: '1,10'
-      }
-    },
-    {
-      title: exampleText('exampleUi.extractARangeOfPages'),
-      description: exampleText('exampleUi.extractAContinuousRangeOfPagesFromA'),
-      sampleText: '',
-      sampleResult: '',
-      sampleOptions: {
-        pageRanges: '3-7'
-      }
-    }
-  ];
+  const { t } = useTranslation('pdf');
+  const task = usePdfTask();
+  const [preset] = useState(() => deskPages(window.location.hash));
+  const [range, setRange] = useState(preset);
+  const source = task.sources[0];
+  const info = source && task.byId.get(source.id);
+  const chosen = range === null ? 'invalidPreset' : selection(range, task.ready ? task.total : undefined);
+  const valid = typeof chosen !== 'string';
 
-  const { t } = useTranslation(['pdf', 'translation']);
-  const [input, setInput] = useState<File | null>(null);
-  const [result, setResult] = useState<File | null>(null);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [totalPages, setTotalPages] = useState<number>(0);
-  const [pageRangePreview, setPageRangePreview] = useState<string>('');
-
-  // Get the total number of pages when a PDF is uploaded
-  useEffect(() => {
-    const getPdfInfo = async () => {
-      if (!input) {
-        setTotalPages(0);
-        return;
-      }
-
-      try {
-        const arrayBuffer = await input.arrayBuffer();
-        const pdf = await PDFDocument.load(arrayBuffer);
-        setTotalPages(pdf.getPageCount());
-      } catch (error) {
-        console.error('Error getting PDF info:', error);
-        setTotalPages(0);
-      }
-    };
-
-    getPdfInfo();
-  }, [input]);
-
-  const onValuesChange = (values: InitialValuesType) => {
-    const { pageRanges } = values;
-    if (!totalPages || !pageRanges?.trim()) {
-      setPageRangePreview('');
-      return;
-    }
-    try {
-      const count = parsePageRanges(pageRanges, totalPages).length;
-      setPageRangePreview(
-        t('splitPdf.pageExtractionPreview', {
-          count,
-          plural: count === 1 ? '' : 's'
-        })
-      );
-    } catch (error) {
-      setPageRangePreview('');
-    }
-  };
-
-  const compute = async (values: InitialValuesType, input: File | null) => {
-    if (!input) return;
-
-    try {
-      setIsProcessing(true);
-      const splitResult = await splitPdf(input, values.pageRanges);
-      setResult(splitResult);
-    } catch (error) {
-      throw new Error(
-        t('translation:common.splitPdfFailed', { error: String(error) })
-      );
-    } finally {
-      setIsProcessing(false);
-    }
-  };
+  /** 同步作废旧下载；仅更改文字时不重新读取 PDF。 */
+  function updateRange(value: string) {
+    task.invalidate();
+    setRange(value);
+  }
 
   return (
-    <ToolContent
-      title={title}
-      input={input}
-      setInput={setInput}
-      initialValues={initialValues}
-      compute={compute}
-      exampleCards={exampleCards}
-      inputComponent={
-        <ToolPdfInput
-          value={input}
-          onChange={setInput}
-          accept={['application/pdf']}
-          title={t('splitPdf.inputTitle')}
-        />
-      }
-      resultComponent={
-        <ToolFileResult
-          title={t('splitPdf.resultTitle')}
-          value={result}
-          extension={'pdf'}
-          loading={isProcessing}
-          loadingText={t('splitPdf.extractingPages')}
-        />
-      }
-      getGroups={({ values, updateField }) => [
-        {
-          title: t('splitPdf.pageSelection'),
-          component: (
-            <Box>
-              {totalPages > 0 && (
-                <Typography variant="body2" sx={{ mb: 1 }}>
-                  {t('splitPdf.pdfPageCount', {
-                    count: totalPages,
-                    plural: totalPages === 1 ? '' : 's'
-                  })}
+    <Stack id="tool" aria-label={title} spacing={2}>
+      <Typography color="text.secondary">{t('pdfTask.local')}</Typography>
+      <Grid container rowSpacing={2}>
+        <Grid item xs={12} md={6} sx={{ pr: { md: 3 }, minWidth: 0 }}>
+          <BaseFileInput
+            type="pdf"
+            key={source?.id ?? 'empty'}
+            title={t('pdfTask.source')}
+            value={task.ready ? source.file : null}
+            onChange={file => {
+              // 文件选择器也可能返回空或错误的 MIME；本机预览只按 PDF 打开。
+              if (!file) return task.change([]);
+              const pdf = file.type === 'application/pdf' ? file :
+                new File([file], file.name, { type: 'application/pdf', lastModified: file.lastModified });
+              task.select([pdf]);
+            }}
+            accept={['application/pdf']}
+          >
+            {({ preview }) => (
+              <Stack alignItems="center" justifyContent="center" spacing={1.5}
+                sx={{ bgcolor: 'background.paper', width: '100%', height: '100%', px: 2 }}>
+                <PictureAsPdfOutlinedIcon color="primary" sx={{ fontSize: 44 }} />
+                <Typography fontWeight={600} textAlign="center" sx={{ overflowWrap: 'anywhere', maxWidth: '100%' }}>
+                  {source.file.name} · {t('pdfTask.pages', { count: task.total })}
                 </Typography>
-              )}
-              <TextFieldWithDesc
-                value={values.pageRanges}
-                onOwnChange={(val) => {
-                  updateField('pageRanges', val);
-                }}
-                description={t('splitPdf.pageRangesDescription')}
+                <Button component="a" href={preview} target="_blank" rel="noopener noreferrer"
+                  endIcon={<OpenInNewIcon />} variant="outlined">
+                  {t('pdfTask.previewSource')}
+                </Button>
+              </Stack>
+            )}
+          </BaseFileInput>
+          {source && !task.ready && (
+            <Typography sx={{ overflowWrap: 'anywhere' }}>
+              {source.file.name}
+            </Typography>
+          )}
+          {source && !task.ready && !task.stage && (
+            <Button onClick={() => task.change([])}>{t('pdfTask.clear')}</Button>
+          )}
+          {info && 'issue' in info && (
+            <Alert severity="error" sx={{ mt: 1 }}>{t(`pdfTask.${info.issue}` as const)}</Alert>
+          )}
+        </Grid>
+        <Grid item xs={12} md={6} sx={{ minWidth: 0 }}>
+          <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 } }}>
+            <Stack spacing={2}>
+              {preset && range === preset && <Alert severity="info">{t('pdfTask.preset')}</Alert>}
+              <TextField
+                fullWidth
+                label={t('pdfTask.range')}
+                value={range ?? ''}
+                onChange={event => updateRange(event.target.value)}
                 placeholder={t('splitPdf.pageRangesPlaceholder')}
+                error={!valid}
+                helperText={valid ? t('pdfTask.hint') : t(`pdfTask.${chosen}` as const)}
               />
-              {pageRangePreview && (
-                <Typography
-                  variant="body2"
-                  sx={{ mt: 1, color: 'primary.main' }}
-                >
-                  {pageRangePreview}
+              <Stack id="examples" direction="row" alignItems="center" gap={0.75} flexWrap="wrap">
+                <Typography variant="body2" color="text.secondary">{t('pdfTask.examples')}</Typography>
+                {examples.map(example => (
+                  <Button key={example} variant="outlined" size="small" onClick={() => updateRange(example)}>
+                    {example}
+                  </Button>
+                ))}
+                <Button size="small" onClick={() => updateRange('')}>{t('pdfTask.all')}</Button>
+              </Stack>
+              {valid && task.ready && (
+                <Typography role="status" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>
+                  {range?.trim()
+                    ? t('pdfTask.rangeSummary', { range: chosen.summary, count: chosen.count })
+                    : t('pdfTask.fullSummary', { count: task.total })}
                 </Typography>
               )}
-            </Box>
-          )
-        }
-      ]}
-      onValuesChange={onValuesChange}
-      toolInfo={{
-        title: t('splitPdf.toolInfo.title'),
-        description: t('splitPdf.toolInfo.description')
-      }}
-    />
+              <PdfExport
+                task={task}
+                action="extract"
+                count={valid ? chosen.count : 0}
+                onExport={() => { if (range !== null && valid) task.extract(range); }}
+              />
+            </Stack>
+          </Paper>
+        </Grid>
+      </Grid>
+    </Stack>
   );
 }

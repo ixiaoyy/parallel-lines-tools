@@ -1,34 +1,9 @@
 import { read, SSF, utils, write, type CellObject } from 'xlsx';
 
-export const limits = {
-  files: 20,
-  bytes: 20 * 1024 * 1024,
-  rows: 25_000,
-  columns: 100,
-  cells: 500_000
-};
+import { readCsv } from './csv';
+import { checkHeaders, limits, MergeError, type Cell, type Origin, type ReadTable, type Row } from './table';
 
-export type MergeIssue =
-  | 'fileCount'
-  | 'fileType'
-  | 'fileSize'
-  | 'sameName'
-  | 'invalidWorkbook'
-  | 'noSheet'
-  | 'tooLarge'
-  | 'mergedCells'
-  | 'blankHeader'
-  | 'duplicateHeader'
-  | 'noRows';
-
-export class MergeError extends Error {
-  constructor(
-    readonly issue: MergeIssue,
-    readonly detail: { file?: string; column?: string; header?: string } = {}
-  ) {
-    super(issue);
-  }
-}
+export { limits, MergeError } from './table';
 
 interface InputFile {
   name: string;
@@ -36,24 +11,22 @@ interface InputFile {
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
-type Cell = { value: string | number | boolean; dateFormat?: string };
-type Row = (Cell | null)[];
-interface ReadTable {
+export type SourceTable = ReadTable & { filename: string };
+export interface SheetData {
   headers: string[];
   rows: Row[];
-  formulasWithoutValue: number;
 }
-export interface MergedWorkbook {
-  headers: string[];
-  rows: Row[];
+export interface MergedWorkbook extends SheetData {
   formulasWithoutValue: number;
 }
 
 const hasValue = (cell: CellObject | undefined) =>
   cell?.v !== undefined && cell.v !== null && cell.v !== '';
 
+/** Excel 只读首张表，CSV 不猜测数据类型；两者都记录原始行号。 */
 async function readTable(file: InputFile): Promise<ReadTable> {
   const buffer = await file.arrayBuffer();
+  if (/\.csv$/i.test(file.name)) return readCsv(buffer, file.name);
   const start = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
   if (start.join(',') !== '80,75,3,4')
     throw new MergeError('invalidWorkbook', { file: file.name });
@@ -105,35 +78,43 @@ async function readTable(file: InputFile): Promise<ReadTable> {
   if (firstRow < 0) throw new MergeError('noSheet', { file: file.name });
 
   const headers: string[] = [];
-  const seen = new Set<string>();
   for (let c = left; c <= right; c++) {
     const cell = getCell(firstRow, c);
     const header = hasValue(cell) ? String(cell!.v).trim() : '';
-    const detail = { file: file.name, column: utils.encode_col(c), header };
-    if (!header) throw new MergeError('blankHeader', detail);
-    if (seen.has(header)) throw new MergeError('duplicateHeader', detail);
     headers.push(header);
-    seen.add(header);
   }
 
+  checkHeaders(headers, file.name, left);
   const rows: Row[] = [];
+  const origins: Origin[] = [];
   let formulasWithoutValue = 0;
   const date1904 = !!workbook.Workbook?.WBProps?.date1904;
   for (let r = firstRow + 1; r <= used.e.r; r++) {
     let nonempty = false;
     const row: Row = [];
+    const origin: Origin = { line: r + 1 };
     for (let c = left; c <= right; c++) {
       const cell = getCell(r, c);
       if (cell?.f) nonempty = true;
       if (!hasValue(cell)) {
-        if (cell?.f && cell.v == null) formulasWithoutValue++;
+        if (cell?.f && cell.v == null) {
+          formulasWithoutValue++;
+          origin.issue = 'formula';
+        }
         row.push(null);
         continue;
       }
       nonempty = true;
       const value = cell!.v;
-      if (cell!.t === 'e') row.push({ value: cell!.w ?? '#ERROR!' });
-      else if (
+      if (cell!.t === 'e') {
+        origin.issue = 'cellError';
+        row.push({ value: cell!.w ?? '#ERROR!' });
+      } else if (typeof value === 'number' && Number.isSafeInteger(value) &&
+          typeof cell!.z === 'string' && /^0{2,}$/.test(cell!.z) &&
+          /^0\d+$/.test(cell!.w ?? '')) {
+        // 00000 等纯补零格式的编号按显示文本保留，不推测普通数值原本有几位。
+        row.push({ value: cell!.w! });
+      } else if (
         typeof value === 'number' &&
         typeof cell!.z === 'string' &&
         SSF.is_date(cell!.z)
@@ -151,63 +132,69 @@ async function readTable(file: InputFile): Promise<ReadTable> {
         row.push({ value });
       else row.push({ value: String(value) });
     }
-    if (nonempty) rows.push(row);
+    if (nonempty) {
+      rows.push(row);
+      origins.push(origin);
+    }
   }
-  return { headers, rows, formulasWithoutValue };
+  return { headers, rows, origins, formulasWithoutValue };
 }
 
-export async function mergeWorkbooks(
-  files: InputFile[],
-  sourceHeader: string
-): Promise<MergedWorkbook> {
-  if (files.length < 2 || files.length > limits.files)
-    throw new MergeError('fileCount');
+/** 一次读取，后续调整映射和去重不重新解压工作簿。单文件可单独清洗。 */
+export async function readBatch(files: InputFile[]): Promise<SourceTable[]> {
+  if (!files.length || files.length > limits.files) throw new MergeError('fileCount');
   if (files.reduce((total, file) => total + file.size, 0) > limits.bytes)
     throw new MergeError('fileSize');
 
   const chosen = new Set<string>();
-  const headers: string[] = [];
-  const positions = new Map<string, number>();
-  const blocks: { columns: number[]; rows: Row[]; filename: string }[] = [];
-  let rowCount = 0;
-  let formulasWithoutValue = 0;
+  const headers = new Set<string>();
+  const tables: SourceTable[] = [];
+  let count = 0;
   for (const file of files) {
-    if (!file.name.toLowerCase().endsWith('.xlsx'))
-      throw new MergeError('fileType', { file: file.name });
-    if (chosen.has(file.name))
-      throw new MergeError('sameName', { file: file.name });
+    if (!/\.(xlsx|csv)$/i.test(file.name)) throw new MergeError('fileType', { file: file.name });
+    if (chosen.has(file.name)) throw new MergeError('sameName', { file: file.name });
     chosen.add(file.name);
     const table = await readTable(file);
-    const columns = table.headers.map((header) => {
-      if (!positions.has(header)) {
-        positions.set(header, headers.length);
-        headers.push(header);
-      }
-      return positions.get(header)!;
-    });
-    rowCount += table.rows.length;
-    formulasWithoutValue += table.formulasWithoutValue;
-    if (
-      rowCount > limits.rows ||
-      headers.length > limits.columns ||
-      rowCount * (headers.length + 1) > limits.cells
-    )
-      throw new MergeError('tooLarge');
-    blocks.push({ columns, rows: table.rows, filename: file.name });
+    table.headers.forEach(header => headers.add(header));
+    count += table.rows.length;
+    if (count > limits.rows || headers.size > limits.columns || count * (headers.size + 1) > limits.cells)
+      throw new MergeError('tooLarge', { file: file.name });
+    tables.push({ ...table, filename: file.name });
   }
-  if (!rowCount) throw new MergeError('noRows');
+  if (!count) throw new MergeError('noRows');
+  return tables;
+}
 
+/** 按文件和原始行序对齐，拒绝同一张表内的列覆盖。最后一列始终是独立的来源标签。 */
+export function alignTables(tables: SourceTable[], columns: string[][], sourceHeader: string) {
+  const headers = [...new Set(columns.flat())];
+  const positions = new Map(headers.map((name, index) => [name, index]));
   let label = sourceHeader;
-  for (let n = 2; positions.has(label); n++) label = `${sourceHeader} (${n})`;
+  for (let n = 2; positions.has(label); n++) label = sourceHeader + ' (' + n + ')';
   headers.push(label);
-  const rows = blocks.flatMap(({ columns, rows, filename }) =>
-    rows.map((row) => {
+  const rows: Row[] = [];
+  const origins: Origin[] = [];
+  let formulasWithoutValue = 0;
+  tables.forEach((table, i) => {
+    checkHeaders(columns[i], table.filename);
+    const targets = columns[i].map(name => positions.get(name)!);
+    formulasWithoutValue += table.formulasWithoutValue;
+    table.rows.forEach((row, j) => {
       const full: Row = Array(headers.length).fill(null);
-      columns.forEach((column, c) => (full[column] = row[c]));
-      full[headers.length - 1] = { value: filename };
-      return full;
-    })
-  );
+      targets.forEach((column, c) => (full[column] = row[c]));
+      full[headers.length - 1] = { value: table.filename };
+      rows.push(full);
+      origins.push(table.origins[j]);
+    });
+  });
+  return { headers, rows, formulasWithoutValue, origins };
+}
+
+/** 保留原按表头合并入口的双文件起点、不去重及结果结构。 */
+export async function mergeWorkbooks(files: InputFile[], sourceHeader: string): Promise<MergedWorkbook> {
+  if (files.length < 2) throw new MergeError('fileCount');
+  const tables = await readBatch(files);
+  const { headers, rows, formulasWithoutValue } = alignTables(tables, tables.map(t => t.headers), sourceHeader);
   return { headers, rows, formulasWithoutValue };
 }
 
@@ -223,11 +210,9 @@ export function previewValue(cell: Cell | null): string {
   return String(cell.value);
 }
 
-export function exportWorkbook(
-  { headers, rows }: MergedWorkbook,
-  sheetName: string
-): ArrayBuffer {
-  const sheet = utils.aoa_to_sheet(
+/** 所有文字（包括等号开头的 CSV 字段）按字符串写入，不执行原表公式。 */
+function toSheet({ headers, rows }: SheetData) {
+  return utils.aoa_to_sheet(
     [
       headers,
       ...rows.map((row) =>
@@ -248,8 +233,15 @@ export function exportWorkbook(
     ],
     { dense: true }
   );
+}
+
+/** 仅有复核行时追加明细；原来的普通合并仍输出单工作表。 */
+export function exportWorkbook(
+  result: MergedWorkbook, sheetName: string, audit?: SheetData & { name: string }
+): ArrayBuffer {
   const workbook = utils.book_new();
-  utils.book_append_sheet(workbook, sheet, sheetName);
+  utils.book_append_sheet(workbook, toSheet(result), sheetName);
+  if (audit?.rows.length) utils.book_append_sheet(workbook, toSheet(audit), audit.name);
   return write(workbook, {
     type: 'array',
     bookType: 'xlsx',

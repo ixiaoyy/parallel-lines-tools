@@ -10,8 +10,9 @@ async function renderIndex(server: ViteDevServer): Promise<string> {
   const { catalogTools } = await server.ssrLoadModule('/src/tools/index.ts') as {
     catalogTools: DefinedTool[];
   };
-  const { getToolHref } = await server.ssrLoadModule('/src/tools/toolCatalog.ts') as {
+  const { getToolHref, getToolFormats } = await server.ssrLoadModule('/src/tools/toolCatalog.ts') as {
     getToolHref: (tool: DefinedTool) => string;
+    getToolFormats: (tool: DefinedTool) => string[];
   };
   const messages = new Map<string, Record<string, unknown>>();
   const translate = (locale: 'zh' | 'en', name: string): string => {
@@ -38,6 +39,11 @@ async function renderIndex(server: ViteDevServer): Promise<string> {
       title: chinese || english,
       url,
       keywords: [...new Set([english, tool.path, ...tool.keywords].filter(Boolean))],
+      description: translate('zh', tool.description) || translate('en', tool.description),
+      formats: getToolFormats(tool),
+      platforms: tool.platforms,
+      pricing: tool.pricing,
+      action: tool.entryAction ?? 'online',
     };
   });
   return JSON.stringify({ version: 1, tools }) + '\n';

@@ -7,6 +7,7 @@ import { tool as escapeJson } from './escape-json/meta';
 import { tool as jsonComparison } from './json-comparison/meta';
 import { tool as sortJson } from './sort/meta';
 import { tool as jsonToCsv } from './json-to-csv/meta';
+import { tool as extractFields } from './extract-fields/meta';
 
 export const jsonTools = [
   validateJson,
@@ -15,6 +16,7 @@ export const jsonTools = [
   jsonStringify,
   jsonToXml,
   jsonToCsv,
+  extractFields,
   escapeJson,
   jsonComparison,
   sortJson

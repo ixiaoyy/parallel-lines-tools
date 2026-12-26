@@ -7,13 +7,6 @@
     "meta": "src/pages/tools/image/generic/image-to-text/meta.ts"
   },
   {
-    "path": "image-generic/remove-background",
-    "name": "Remove Background from Image",
-    "zhName": "从图像中删除背景",
-    "reason": "resources",
-    "meta": "src/pages/tools/image/generic/remove-background/meta.ts"
-  },
-  {
     "path": "pdf/compress-pdf",
     "name": "Compress PDF",
     "zhName": "压缩PDF",

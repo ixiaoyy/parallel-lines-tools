@@ -30,7 +30,32 @@ export interface CompareInput extends CompareOptions {
   listB: string;
 }
 
+export interface SourceLine {
+  line: number;
+  raw: string;
+  text: string;
+}
+
+export interface Pair {
+  a: SourceLine;
+  b: SourceLine;
+}
+
+export interface DuplicateGroup {
+  side: "A" | "B";
+  items: SourceLine[];
+}
+
+export interface ComparisonTrace {
+  options: CompareOptions;
+  both: Pair[];
+  onlyA: SourceLine[];
+  onlyB: SourceLine[];
+  duplicates: DuplicateGroup[];
+}
+
 export interface CompareSuccess {
+  trace: ComparisonTrace;
   ok: true;
   both: string[];
   onlyA: string[];
@@ -76,12 +101,13 @@ export function toDownloadText(lines: readonly string[]): string {
  */
 export function summarizeList(source: string, options: CompareOptions): ListSummary {
   const parsed = parseEntries(source);
-  const prepared = options.dedupe ? dedupeEntries(parsed.entries, options.ignoreCase) : parsed.entries.slice();
+  const entries = parsed.items.map(item => item.text);
+  const prepared = options.dedupe
+    ? [...indexLines(parsed.items, options.ignoreCase).values()].map(group => group[0].text)
+    : entries.slice();
   return {
-    entries: parsed.entries,
-    blankLines: parsed.blankLines,
-    prepared,
-    removedDuplicates: parsed.entries.length - prepared.length,
+    entries, prepared, blankLines: parsed.blankLines,
+    removedDuplicates: entries.length - prepared.length,
   };
 }
 
@@ -91,28 +117,29 @@ export function compareNameLists(input: CompareInput): CompareResult {
   if (input.listB.length > LIST_COMPARE_MAX_CHARS) return { ok: false, reason: "too-large", side: "B" };
 
   const options: CompareOptions = { dedupe: input.dedupe, ignoreCase: input.ignoreCase };
-  const summaryA = summarizeList(input.listA, options);
-  const summaryB = summarizeList(input.listB, options);
-  if (summaryA.entries.length > LIST_COMPARE_MAX_ENTRIES) {
-    return { ok: false, reason: "too-many", side: "A", count: summaryA.entries.length, limit: LIST_COMPARE_MAX_ENTRIES };
+  const a = parseEntries(input.listA);
+  const b = parseEntries(input.listB);
+  for (const [side, list] of [["A", a], ["B", b]] as const) {
+    if (list.items.length > LIST_COMPARE_MAX_ENTRIES) {
+      return { ok: false, reason: "too-many", side, count: list.items.length, limit: LIST_COMPARE_MAX_ENTRIES };
+    }
   }
-  if (summaryB.entries.length > LIST_COMPARE_MAX_ENTRIES) {
-    return { ok: false, reason: "too-many", side: "B", count: summaryB.entries.length, limit: LIST_COMPARE_MAX_ENTRIES };
+  if (!a.items.length || !b.items.length) {
+    return { ok: false, reason: "empty", side: a.items.length ? "B" : b.items.length ? "A" : "both" };
   }
-  if (summaryA.entries.length === 0 && summaryB.entries.length === 0) return { ok: false, reason: "empty", side: "both" };
-  if (summaryA.entries.length === 0) return { ok: false, reason: "empty", side: "A" };
-  if (summaryB.entries.length === 0) return { ok: false, reason: "empty", side: "B" };
 
-  const groups = diffEntries(summaryA.prepared, summaryB.prepared, input.ignoreCase);
+  const trace = matchLines(a.items, b.items, options);
+  const countA = trace.both.length + trace.onlyA.length;
+  const countB = trace.both.length + trace.onlyB.length;
   return {
-    ok: true,
-    ...groups,
-    blankA: summaryA.blankLines,
-    blankB: summaryB.blankLines,
-    countA: summaryA.prepared.length,
-    countB: summaryB.prepared.length,
-    removedA: summaryA.removedDuplicates,
-    removedB: summaryB.removedDuplicates,
+    ok: true, trace,
+    both: trace.both.map(pair => pair.a.text),
+    onlyA: trace.onlyA.map(item => item.text),
+    onlyB: trace.onlyB.map(item => item.text),
+    blankA: a.blankLines, blankB: b.blankLines,
+    countA, countB,
+    removedA: a.items.length - countA,
+    removedB: b.items.length - countB,
   };
 }
 
@@ -129,71 +156,59 @@ export function explainCompareFailure(failure: CompareFailure): string {
   return `名单 ${failure.side} 还没有可核对的内容。空行和只有空格的行会忽略，请至少输入一条。`;
 }
 
-function parseEntries(source: string): { entries: string[]; blankLines: number } {
-  if (source.length === 0) return { entries: [], blankLines: 0 };
+/** 空行仍占原始行号。只为匹配和兼容 TXT 输出清理首尾空白，明细保留原文。 */
+function parseEntries(source: string) {
   const lines = source.split(/\r\n|\n|\r/);
   if (lines[lines.length - 1] === "") lines.pop();
-  const entries: string[] = [];
-  let blankLines = 0;
-  for (const line of lines) {
-    const text = line.trim();
-    if (text.length === 0) {
-      blankLines += 1;
-      continue;
-    }
-    entries.push(text);
-  }
-  return { entries, blankLines };
+  const items: SourceLine[] = [];
+  lines.forEach((raw, index) => {
+    const text = raw.trim();
+    if (text) items.push({ line: index + 1, raw, text });
+  });
+  return { items, blankLines: lines.length - items.length };
 }
 
-/** 去重保留第一次出现的原文，顺序不变。忽略大小写时按英文折叠后的键判断重复。 */
-function dedupeEntries(entries: readonly string[], ignoreCase: boolean): string[] {
-  const seen = new Set<string>();
-  const prepared: string[] = [];
-  for (const text of entries) {
-    const key = comparisonKey(text, ignoreCase);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    prepared.push(text);
+/** 同一键下的记录按原行序排列，去重时也不丢掉后续行的证据。 */
+function indexLines(items: SourceLine[], ignoreCase: boolean) {
+  const groups = new Map<string, SourceLine[]>();
+  for (const item of items) {
+    const key = comparisonKey(item.text, ignoreCase);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
   }
-  return prepared;
+  return groups;
 }
 
-/**
- * 按出现次数配对，而不是只看“有没有”。
- * A 有 2 次、B 有 1 次时，1 次进入两边都有，多出的 1 次留在仅 A 有。
- * 两边都有和仅 A 有沿用 A 的顺序与写法；仅 B 有沿用 B 的顺序与写法。
- */
-function diffEntries(left: readonly string[], right: readonly string[], ignoreCase: boolean): Pick<CompareSuccess, "both" | "onlyA" | "onlyB"> {
-  const rightCounts = countEntries(right, ignoreCase);
-  const leftCounts = countEntries(left, ignoreCase);
-  const both: string[] = [];
-  const onlyA: string[] = [];
-  for (const text of left) {
-    const key = comparisonKey(text, ignoreCase);
-    const remaining = rightCounts.get(key) ?? 0;
-    if (remaining > 0) {
-      both.push(text);
-      rightCounts.set(key, remaining - 1);
-    } else {
-      onlyA.push(text);
+/** 两侧同值的第 n 次出现互相配对；各结果沿用所属名单原序，不能按分组重新排序。 */
+function matchLines(a: SourceLine[], b: SourceLine[], options: CompareOptions): ComparisonTrace {
+  const left = indexLines(a, options.ignoreCase);
+  const right = indexLines(b, options.ignoreCase);
+  const duplicates: DuplicateGroup[] = [];
+  for (const [side, groups] of [["A", left], ["B", right]] as const) {
+    for (const items of groups.values()) {
+      if (items.length > 1) duplicates.push({ side, items });
     }
   }
-  const onlyB: string[] = [];
-  for (const text of right) {
-    const key = comparisonKey(text, ignoreCase);
-    const remaining = leftCounts.get(key) ?? 0;
-    if (remaining > 0) leftCounts.set(key, remaining - 1);
-    else onlyB.push(text);
-  }
-  return { both, onlyA, onlyB };
-}
 
-function countEntries(entries: readonly string[], ignoreCase: boolean): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const text of entries) {
-    const key = comparisonKey(text, ignoreCase);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+  const both: Pair[] = [];
+  const onlyA: SourceLine[] = [];
+  const byOccurrence = new Map<string, number>();
+  const pairedB = new Set<number>();
+  for (const item of a) {
+    const key = comparisonKey(item.text, options.ignoreCase);
+    const n = byOccurrence.get(key) ?? 0;
+    if (options.dedupe && n > 0) continue;
+    byOccurrence.set(key, n + 1);
+    const partner = right.get(key)?.[n];
+    if (partner) {
+      pairedB.add(partner.line);
+      both.push({ a: item, b: partner });
+    } else onlyA.push(item);
   }
-  return counts;
+  const onlyB = b.filter(item => {
+    if (pairedB.has(item.line)) return false;
+    return !options.dedupe || right.get(comparisonKey(item.text, options.ignoreCase))?.[0] === item;
+  });
+  return { options, both, onlyA, onlyB, duplicates };
 }
