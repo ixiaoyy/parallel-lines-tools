@@ -1,4 +1,4 @@
-import { limits, parseRules, type Mode, type Rule } from './rules';
+import { limits, parseRules, textLabels, type Mode, type Rule } from './rules';
 
 export type ExtractionRow = {
   line?: number;
@@ -77,26 +77,65 @@ function queryRecord(record: unknown, root: string, line: number | undefined, ru
   if (recursive && !found) missing(root);
 }
 
-/** 文本逐行按标签匹配；字段名已限定字符集，不接受用户正则。引号内允许空格和 JSON 转义。 */
-function textPattern(rule: Rule) {
-  const names = rule.keys.map(name => name.replaceAll('$', '\\$')).join('|');
-  return new RegExp('(?:^|[\\s,，;；|])(?:' + names + ')(?:[ \\t]*[:：=为是][ \\t]*|[ \\t]+)' +
-    '("(?:[^"\\\\]|\\\\.)*"(?=$|[\\s,，;；|。])|[^\\s,，;；|。]*)', 'g');
+/** 每次任务只编译一次。字段已由 parseRules 限定字符集，仍需转义其中的 $。 */
+function textPatterns(rules: Rule[]) {
+  const names = (keys: string[]) => keys.map(name => name.replaceAll('$', '\\$')).join('|');
+  const labels = [...new Set([...textLabels, ...rules.flatMap(rule => rule.keys)])];
+  const nextLabel = new RegExp('(?:' + names(labels) + ')[ \\t]*[:：=为是]', 'y');
+  return rules.map(rule => ({
+    field: rule.field,
+    // 先遇到引号就整段跳过，不能把未选字段的引文当作新标签。
+    pattern: new RegExp(
+      '"|(?:^|[\\s,，;；|])(?:' + names(rule.keys) + ')(?:[ \\t]*[:：=为是][ \\t]*|[ \\t]+)', 'g'
+    ),
+    nextLabel,
+    unquoted: /[^\s,，;；|。"]*/y
+  }));
+}
+
+/** 返回双引号值的结束位置（不含），反斜杠转义不结束引文。未闭合时仅隔离本行余下内容。 */
+function quoteEnd(text: string, start: number) {
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '"') return i + 1;
+  }
+  return text.length;
 }
 
 /** 空字段和坏引号是格式错误，显式的 "" 则是合法空字符串。 */
-function readText(text: string, line: number, rule: Rule, pattern: RegExp, emit: Emit) {
-  const field = rule.field;
+function readText(
+  text: string, line: number, rule: ReturnType<typeof textPatterns>[number], emit: Emit
+) {
+  const { field, pattern, nextLabel, unquoted } = rule;
   let found = false;
-  for (const match of text.matchAll(pattern)) {
+  pattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text))) {
+    if (match[0] === '"') {
+      pattern.lastIndex = quoteEnd(text, match.index);
+      continue;
+    }
     found = true;
-    const raw = match[1];
-    if (!raw || raw.includes('"') && !(raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2)) {
+    const start = pattern.lastIndex;
+    // 「订单号: 订单号:0009」中首个值为空。保留分隔空白，让本条规则也能读到下一项。
+    nextLabel.lastIndex = start;
+    if (/[ \t]$/.test(match[0]) && nextLabel.test(text)) {
+      pattern.lastIndex = start - 1;
+      emit({ line, field, status: 'invalid' });
+      continue;
+    }
+    // 从值起点连续读到分隔符；半截引号或闭引号紧接其他文字时不输出残片。
+    const quoted = text[start] === '"';
+    unquoted.lastIndex = start;
+    const end = quoted ? quoteEnd(text, start) : start + unquoted.exec(text)![0].length;
+    pattern.lastIndex = end;
+    const raw = text.slice(start, end);
+    if (!raw || (end < text.length && !/[\s,，;；|。]/.test(text[end]))) {
       emit({ line, field, status: 'invalid' });
       continue;
     }
     let value = raw;
-    if (raw.startsWith('"')) {
+    if (quoted) {
       try {
         value = JSON.parse(raw);
       } catch {
@@ -150,11 +189,11 @@ export function extract(source: string, mode: Mode, fields: string) {
 
   if (mode === 'json') readJson(source);
   else {
-    const patterns = mode === 'text' ? rules.map(textPattern) : [];
+    const patterns = mode === 'text' ? textPatterns(rules) : null;
     source.split(/\r\n?|\n/).forEach((text, index) => {
       if (!text.trim()) return;
-      if (mode === 'jsonl') readJson(text, index + 1);
-      else rules.forEach((rule, i) => readText(text, index + 1, rule, patterns[i], emit));
+      if (patterns) patterns.forEach(pattern => readText(text, index + 1, pattern, emit));
+      else readJson(text, index + 1);
     });
   }
   if (!rows.length) throw new ExtractionError('noRecords');

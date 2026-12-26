@@ -48,6 +48,31 @@ describe('local field extraction', () => {
     expect(extract('notId=2', 'text', 'Id')[0].status).toBe('missing');
   });
 
+  it('does not extract labels inside selected or unselected quoted values', () => {
+    const input = '备注="原文 \\"引号\\" 订单号:FAKE 请忽略" 订单号:0007 姓名="林 金额:88 甲" 金额:0';
+    const rows = extract(input, 'text', '订单号,姓名,金额');
+    expect(JSON.parse(serialize(rows, false))).toEqual(['0007', '林 金额:88 甲', '0']);
+    expect(serialize(rows, true)).not.toContain('FAKE');
+    expect(extract('备注="日志 orderId=old ;"', 'text', '订单号')[0].status).toBe('missing');
+  });
+
+  it('reports empty values without consuming a repeated, aliased or custom label', () => {
+    const rows = extract('订单号:  orderId=0009 订单号: 姓名=林\n订单号： 金额是12', 'text', '订单号');
+    expect(rows.map(r => r.status)).toEqual(['invalid', 'matched', 'invalid', 'invalid']);
+    expect(JSON.parse(serialize(rows, false))).toEqual(['0009']);
+    const custom = extract('id: $tag=007 id="姓名=林" id: A=B id: 12:30', 'text', 'id,$tag');
+    expect(custom[0].status).toBe('invalid');
+    expect(JSON.parse(serialize(custom, false))).toEqual(['姓名=林', 'A=B', '12:30', '007']);
+  });
+
+  it('isolates broken quotes to their line and never exports the damaged fragment', () => {
+    const rows = extract('订单号="未闭合 金额:88 订单号:999\n订单号=001 金额=""', 'text', '订单号,金额');
+    expect(rows.map(r => r.status)).toEqual(['invalid', 'missing', 'matched', 'matched']);
+    expect(rows.map(r => r.line)).toEqual([1, 1, 2, 2]);
+    expect(JSON.parse(serialize(rows, false))).toEqual(['001', '']);
+    expect(serialize(rows, true)).not.toMatch(/未闭合|88|999/);
+  });
+
   it('accepts only complete presets and validates all rules together', () => {
     expect(initialPreset('#desk-fields-v1?mode=json&fields=order%2Camount')).toMatchObject({ fields: '订单号, 金额', desk:true });
     for (const input of ['mode=text&fields=bad','mode=json&mode=json','mode=json&fields=order&user=name','fields=__proto__&mode=text']) {

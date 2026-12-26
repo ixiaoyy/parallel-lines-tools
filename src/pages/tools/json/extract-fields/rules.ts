@@ -3,6 +3,8 @@ export type Mode = typeof modes[number];
 export const limits = { characters: 1_000_000, fields: 8, rows: 20_000, output: 4_000_000 };
 export const orderKeys = ['订单号', '订单编号', 'orderId', 'order_id', 'orderNo', 'order_no'];
 const presetKeys = { order: '订单号', phone: '手机号', name: '姓名', email: '邮箱', id: '编号', amount: '金额', camel: 'orderId', snake: 'order_id' } as const;
+// 即使只选一列，也要识别相邻的已登记标签，防止前一列空值吞掉后一列。
+export const textLabels = [...Object.values(presetKeys), ...orderKeys];
 
 export interface Rule {
   field: string;
