@@ -24,7 +24,7 @@ const hasValue = (cell: CellObject | undefined) =>
   cell?.v !== undefined && cell.v !== null && cell.v !== '';
 
 /** Excel 只读首张表，CSV 不猜测数据类型；两者都记录原始行号。 */
-async function readTable(file: InputFile): Promise<ReadTable> {
+async function readTable(file: InputFile, inspectCells = false): Promise<ReadTable> {
   const buffer = await file.arrayBuffer();
   if (/\.csv$/i.test(file.name)) return readCsv(buffer, file.name);
   const start = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
@@ -38,6 +38,7 @@ async function readTable(file: InputFile): Promise<ReadTable> {
       dense: true,
       sheets: 0,
       sheetRows: limits.rows + 2,
+      ...(inspectCells ? { sheetStubs: true } : {}),
       cellNF: true,
       cellHTML: false
     });
@@ -70,7 +71,7 @@ async function readTable(file: InputFile): Promise<ReadTable> {
   for (let r = used.s.r; r <= used.e.r; r++)
     for (let c = used.s.c; c <= used.e.c; c++) {
       const cell = getCell(r, c);
-      if (!hasValue(cell) && !cell?.f) continue;
+      if (!hasValue(cell) && !cell?.f && !(inspectCells && cell?.F)) continue;
       if (firstRow < 0) firstRow = r;
       left = Math.min(c, left);
       right = Math.max(c, right);
@@ -80,6 +81,8 @@ async function readTable(file: InputFile): Promise<ReadTable> {
   const headers: string[] = [];
   for (let c = left; c <= right; c++) {
     const cell = getCell(firstRow, c);
+    if (inspectCells && (cell?.f || cell?.F || cell?.t === 'e'))
+      throw new MergeError('invalidHeader', { file: file.name, column: utils.encode_col(c) });
     const header = hasValue(cell) ? String(cell!.v).trim() : '';
     headers.push(header);
   }
@@ -96,6 +99,14 @@ async function readTable(file: InputFile): Promise<ReadTable> {
     for (let c = left; c <= right; c++) {
       const cell = getCell(r, c);
       if (cell?.f) nonempty = true;
+      // 核对不把公式缓存或解析器补出的值当原始事实，单独记录受影响的列。
+      if (inspectCells && (cell?.f || cell?.F || cell?.t === 'e')) {
+        nonempty = true;
+        const hasError = cell.t === 'e' && (!(cell.f || cell.F) || hasValue(cell));
+        (origin.diagnostics ??= []).push({ column: c - left, issue: hasError ? 'cellError' : 'formula' });
+        row.push(hasError ? { value: cell.w ?? '#ERROR!' } : null);
+        continue;
+      }
       if (!hasValue(cell)) {
         if (cell?.f && cell.v == null) {
           formulasWithoutValue++;
@@ -138,6 +149,14 @@ async function readTable(file: InputFile): Promise<ReadTable> {
     }
   }
   return { headers, rows, origins, formulasWithoutValue };
+}
+
+/** 核对单表，保留逐列异常；两份同名文件可分别放进 A、B。 */
+export async function readSourceTable(file: InputFile): Promise<SourceTable> {
+  if (!/\.(xlsx|csv)$/i.test(file.name)) throw new MergeError('fileType', { file: file.name });
+  if (file.size > limits.bytes) throw new MergeError('fileSize');
+  if (!file.size) throw new MergeError('noSheet', { file: file.name });
+  return { ...await readTable(file, true), filename: file.name };
 }
 
 /** 一次读取，后续调整映射和去重不重新解压工作簿。单文件可单独清洗。 */

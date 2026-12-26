@@ -1078,6 +1078,11 @@
     "shortDescription": "比较 PDF、Word 或文本版本，追溯原页和段落。",
     "description": "选一份基准，找出其他版本新增、删除和修改的文字。只在本机处理，不会改写原件。"
   },
+  "sheetReconcile": {
+    "title": "两表数据核对",
+    "shortDescription": "按关联键核对两份 Excel 或 CSV，逐项定位差异和异常。",
+    "description": "对应两表的关联键和核对字段，查看一致、差异、单侧和异常，再导出带原表行号的 Excel 明细。文件仅在浏览器内处理。"
+  },
   "excelMerge": {
     "title": "Excel 按表头合并",
     "shortDescription": "按表头合并 Excel 和 CSV，清洗、去重并生成月度图表报告。",
@@ -1109,6 +1114,7 @@
       "tooLarge": "表格超过处理上限（25,000 行、100 个数据列或 50 万格）。请减少范围或拆成小批次。",
       "mergedCells": "「{{file}}」的第一张工作表含合并单元格。请先取消合并并填好对应数据。",
       "blankHeader": "「{{file}}」的 {{column}} 列没有表头，请补上列名。",
+      "invalidHeader": "「{{file}}」的 {{column}} 列表头含公式或错误值，请改成普通文本后重试。",
       "duplicateHeader": "「{{file}}」的 {{column}} 列表头「{{header}}」重复，请修改列名。",
       "noRows": "所有文件都只有表头，没有可合并的数据行。",
       "unexpected": "未能读取文件，请检查内容和格式后重试。",

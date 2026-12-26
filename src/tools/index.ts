@@ -29,6 +29,7 @@ import { documentTranslate } from '../pages/tools/office/document-translate/meta
 import { documentFields } from '../pages/tools/office/document-fields/meta';
 import { documentCompare } from '../pages/tools/office/document-compare/meta';
 import { excelMergeTool } from '../pages/tools/office/excel-merge/meta';
+import { sheetReconcileTool } from '../pages/tools/office/sheet-reconcile/meta';
 import { externalApps } from './externalApps';
 import { avatarStudioTool } from '../features/avatarStudio/meta';
 
@@ -71,6 +72,7 @@ export const tools: DefinedTool[] = [
   ...xmlTools,
   ...convertersTools,
   excelMergeTool,
+  sheetReconcileTool,
   documentCompare,
   documentFields,
   documentTranslate,

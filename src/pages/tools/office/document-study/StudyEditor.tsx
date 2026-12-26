@@ -7,6 +7,7 @@ import type { DocumentText } from '../../../../features/documents/source';
 import { batchLimit, location, safeText, segmentsOf, type Segment } from '../../../../features/documents/segments';
 import { warnings } from '../../../../features/documents/references';
 import { useDocumentReview } from '../../../../features/documents/useDocumentReview';
+import { downloadPersonalExcerpts } from '../../../../features/documents/personalExcerpts';
 import { nextBatch, orderedGroups, packet, parseReply, report, type Group, type Mode, type Payload } from './model';
 
 const pageSize = 6;
@@ -135,9 +136,16 @@ export default function StudyEditor({ doc, initial, zh }: { doc: DocumentText; i
             <Button variant="contained" disabled={!shared || !request || blocked} onClick={() => request && channel.open(request)}>
               {msg('前往工作台核对本批', 'Review this batch in Desk')}
             </Button>
+            <Button variant="outlined" disabled={!selected.length || channel.waiting}
+              onClick={() => downloadPersonalExcerpts(doc, selected)}>
+              {msg('下载所选摘录（工作台提问）', 'Download selected excerpts for Desk')}
+            </Button>
             {!!checked.size && <Button disabled={blocked} onClick={() => selection(new Set())}>{msg('清除所选', 'Clear selection')}</Button>}
             {channel.waiting && <Button onClick={channel.cancel}>{msg('取消连接', 'Disconnect')}</Button>}
           </Stack>
+          {!!selected.length && <Typography variant="body2" color="text.secondary">
+            {msg('摘录文件只包含所选文字和原位置，可在工作台导入，不会调用模型。', 'The local file contains only selected text and source locations. Import it in Desk without calling a model.')}
+          </Typography>}
           {status && <Alert severity={channel.locked || channel.state === 'unavailable' ? 'warning' : 'info'}>{status}</Alert>}
         </Stack>
       </Paper>

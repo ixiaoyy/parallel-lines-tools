@@ -18,6 +18,7 @@ export type MergeIssue =
   | 'tooLarge'
   | 'mergedCells'
   | 'blankHeader'
+  | 'invalidHeader'
   | 'duplicateHeader'
   | 'noRows'
   | 'csvEncoding'
@@ -34,7 +35,12 @@ export class MergeError extends Error {
   }
 }
 
-export type Origin = { line: number; issue?: 'formula' | 'cellError' };
+export type CellIssue = 'formula' | 'cellError';
+export type Origin = {
+  line: number;
+  issue?: CellIssue;
+  diagnostics?: { column: number; issue: CellIssue }[];
+};
 export type Cell = { value: string | number | boolean; dateFormat?: string };
 export type Row = (Cell | null)[];
 export interface ReadTable {
