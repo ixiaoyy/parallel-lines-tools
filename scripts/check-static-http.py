@@ -1,7 +1,9 @@
 """验收 CI loopback 静态容器的实际 HTTP 合同，不连接生产或自动跟随外站重定向。"""
 
 import argparse
+import hashlib
 import json
+import os
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -98,6 +100,26 @@ def entry_path(resource):
     require(not value.scheme and not value.netloc and value.path.startswith("/assets/") and not value.query and not value.fragment, f"Unexpected entry resource: {resource}")
     require(".." not in value.path.split("/"), f"Unsafe resource path: {resource}")
     return value.path
+
+
+def cutout_assets(dist):
+    """正式发行必须包含原始权重、同源运行模块和配套许可，不能静默降级为手动模式。"""
+    lock = json.loads((ROOT / "scripts/cutout-model-lock.json").read_text(encoding="utf-8"))
+    assets = dist / "assets"
+    model = assets / ("isnet-" + lock["sha256"][:16] + ".onnx")
+    require(model.stat().st_size == lock["bytes"], "IS-Net size mismatch")
+    with model.open("rb") as stream:
+        require(hashlib.file_digest(stream, "sha256").hexdigest() == lock["sha256"], "IS-Net digest mismatch")
+    files = [(model, "application/octet-stream")]
+    for ext, mime in (("wasm", "application/wasm"), ("mjs", "application/javascript")):
+        runtime = list(assets.glob("ort-wasm-simd-threaded-*." + ext))
+        require(len(runtime) == 1 and runtime[0].stat().st_size > 0, "Missing or ambiguous ONNX runtime: " + ext)
+        files.append((runtime[0], mime))
+    for name in ("NOTICE.txt", "ThirdPartyLicenses.json", "IMG-LY-AGPL.md", "DIS-LICENSE.md"):
+        target = assets / ("cutout-" + name)
+        require(target.read_bytes() == (ROOT / "licenses/cutout" / name).read_bytes(), "Mismatched cutout notice: " + name)
+        files.append((target, None))
+    return files
 
 
 def run_check(dist, base_url):
@@ -197,6 +219,15 @@ def run_check(dist, base_url):
     require(headers.get("Content-Range") == f"bytes 0-7/{core_wasm.stat().st_size}", "WASM Content-Range is incorrect")
     assert_cache(headers, True)
     checks.append("wasm-range-206")
+
+    if os.environ.get("TOOLBOX_REQUIRE_CUTOUT") == "1":
+        for file, mime in cutout_assets(dist):
+            status, headers, _ = client.request("/assets/" + file.name, method="HEAD")
+            require(status == 200 and int(headers.get("Content-Length", "-1")) == file.stat().st_size,
+                    "Incomplete cutout asset: " + file.name)
+            require(media_type(headers) != "text/html" and (not mime or media_type(headers) == mime),
+                    "Incorrect cutout MIME: " + file.name)
+        checks.append("cutout-pinned-model-runtime-and-notices")
 
     for filename, mime in (("THIRD_PARTY_NOTICES.txt", "text/plain"),):
         local = dist / filename
