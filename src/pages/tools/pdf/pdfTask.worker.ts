@@ -1,4 +1,4 @@
-import { EncryptedPDFError, PDFDocument, PDFName } from 'pdf-lib';
+import { EncryptedPDFError, ParseSpeeds, PDFDocument, PDFName } from 'pdf-lib';
 import { splitPdf } from './split-pdf/service';
 import { mergePdf } from './merge-pdf/service';
 
@@ -24,8 +24,9 @@ async function inspect({ id, file }: Source): Promise<Info> {
   const cached = documents.get(id);
   if (cached) return { id, pages: cached.getPageCount() };
   try {
+    // 独立线程按库的快速批次解析；页面取消和超时仍从主线程终止 Worker。
     const doc = await PDFDocument.load(await file.arrayBuffer(), {
-      updateMetadata: false, throwOnInvalidObject: true
+      updateMetadata: false, throwOnInvalidObject: true, parseSpeed: ParseSpeeds.Fast
     });
     const pages = doc.getPageCount();
     if (!pages) return { id, issue: 'invalid' };
