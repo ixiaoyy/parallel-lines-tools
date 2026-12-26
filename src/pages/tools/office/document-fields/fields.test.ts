@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { read, utils } from 'xlsx';
 import { collect } from '../../../../features/documents/source';
 import { extractDocument, invoice, parseFields, readPreset, resolveCell, type Decision } from './fields';
-import { locationOf, workbook } from './evidence';
+import { excerpt, locationOf, workbook } from './evidence';
 
 const fields = parseFields(invoice)!;
 
@@ -20,6 +20,35 @@ describe('document fields', () => {
     expect(row.cells.map(items => items.map(item => item.value))).toEqual([['0008'],['2026-01-12'],['1,200.00','0']]);
     expect(resolveCell(row.cells[2]).state).toBe('pending');
     expect(resolveCell(row.cells[2], row.cells[2][1]).chosen?.value).toBe('0');
+  });
+
+  it('ignores quoted examples, preserves quoted values and never borrows through another label', () => {
+    const doc = fixture([
+      '备注="样例 \\"旧版\\" 发票号码:DEMO 忽略"', '说明：“示例 发票号：OLD 请勿使用”',
+      '发票号码: 姓名=林', '不应借用', '发票号:0007 开票日期:2026-12-24 价税合计:1,200.00'
+    ]);
+    const [row] = extractDocument(doc, 0, fields, false);
+    expect(row.cells[0].map(c => c.value)).toEqual(['0007']);
+    expect(resolveCell(row.cells[0]).state).toBe('found');
+    const terms = parseFields('甲方\n乙方')!;
+    const [contract] = extractDocument(fixture(['甲方：“甲公司；研发 乙方：示例” 乙方：乙公司']), 0, terms, false);
+    expect(contract.cells.map(group => group.map(c => c.value))).toEqual([['“甲公司；研发 乙方：示例”'], ['乙公司']]);
+    const [broken] = extractDocument(fixture(['甲方：甲公司 乙方：「未结束 甲方：示例']), 0, terms, false);
+    expect(broken.cells.map(c => resolveCell(c).state)).toEqual(['found','pending']);
+    const [custom] = extractDocument(fixture(['「编码」：AB=007']), 0, parseFields('「编码」')!, false);
+    expect(custom.cells[0][0].value).toBe('AB=007');
+    expect(resolveCell(custom.cells[0]).state).toBe('pending');
+  });
+
+  it('locates repeated values beside the actual label in both previews and downloaded evidence', async () => {
+    const doc = fixture(['备注：0007 ' + '其他说明'.repeat(36) + ' 发票号码：0007']);
+    const records = extractDocument(doc, 0, fields, false);
+    const item = records[0].cells[0][0];
+    const context = excerpt(doc, item);
+    expect(context).toContain('发票号码：0007');
+    expect(context).not.toContain('备注');
+    const file = read(await workbook({docs:[doc], fields, records}, new Map(), true));
+    expect(file.Sheets['字段依据'].G2.v).toBe(context);
   });
 
   it('normalizes spacing only between label characters, never within identifiers or source values', () => {
