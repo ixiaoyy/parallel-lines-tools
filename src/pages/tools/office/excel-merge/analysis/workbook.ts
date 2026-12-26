@@ -62,7 +62,8 @@ export async function buildReport(data: Analysis, explanation: string, zh: boole
     [month, ...names],
     ...data.months.map((m, i) => [m.month, ...metrics(m, i + 2, sourceName, false)])
   ], [14, 20, 20, 20, 16, 12, 20]);
-  append(msg('分组对比', 'Groups'), [
+  const groupSheet = msg('分组对比', 'Groups');
+  append(groupSheet, [
     [month, msg('代号', 'Code'), group, ...names],
     ...data.products.map((p, i) => [p.month, 'P' + p.code, p.name, ...metrics(p, i + 2, sourceName, true)])
   ], [14, 10, 28, 20, 20, 20, 16, 12, 20]);
@@ -76,6 +77,18 @@ export async function buildReport(data: Analysis, explanation: string, zh: boole
   ], [26, 10, 22, 28, 22, 35]);
 
   const largest = data.declines[0];
+  // 排序沿用预览的整数分结果，公式按原分组行取数。同一商品跨月不能只用商品代号定位。
+  const groupRows = new Map(data.products.map((item, index) => [item, index + 2]));
+  const ranking = data.declines.map(item => {
+    const row = groupRows.get(item)!;
+    const sheet = "'" + groupSheet + "'!";
+    return [
+      formula('-' + sheet + 'F' + row, -item.delta! / 100),
+      item.name, item.month, 'P' + item.code,
+      formula(sheet + 'E' + row, item.prior!.cents / 100),
+      formula(sheet + 'D' + row, item.cents / 100), row
+    ];
+  });
   append(msg('报告说明', 'Notes'), [
     [msg('统计口径', 'Method'), msg('按自然月汇总，金额以整数分求和。图表展示最近 12 个有数据的月份。', 'Calendar months, summed in cents. Chart: last 12 observed months.')],
     [msg('字段', 'Columns'), [data.fields.date, data.fields.group, data.fields.amount].filter(Boolean).join(' / ')],
@@ -83,8 +96,14 @@ export async function buildReport(data: Analysis, explanation: string, zh: boole
     [msg('输入 / 计入 / 未计入', 'Input / Included / Excluded'), [data.input, data.included.length, data.skipped.length].join(' / ')],
     [msg('最大降额', 'Largest decrease'), largest ? largest.month + ' · P' + largest.code + ' · ' + (-largest.delta! / 100).toFixed(2)
       : msg('无可比降额', 'No comparable decrease')],
-    [msg('分析说明（仅供核对）', 'Commentary for review'), explanation.trim()]
-  ], [30, 100]);
+    [msg('分析说明（仅供核对）', 'Commentary for review'), explanation.trim()],
+    ...(ranking.length ? [
+      [],
+      [msg('降额（生成时从大到小）', 'Drop (sorted on export)'), msg('商品 / 分组', 'Product / Group'),
+        month, msg('代号', 'Code'), names[1], names[0], msg('分组对比行号', 'Groups row')],
+      ...ranking
+    ] : [])
+  ], [30, 100, 14, 10, 20, 20, 18]);
 
   const bytes: ArrayBuffer = write(book, { type: 'array', bookType: 'xlsx', compression: true });
   return addMonthlyChart(bytes, data.months, zh);

@@ -25,22 +25,30 @@ export async function addMonthlyChart(workbook: ArrayBuffer, months: Total[], zh
     points.map((t, i) => '<c:pt idx="' + i + '"><c:v>' +
       (amounts ? t.cents / 100 : t.month) + '</c:v></c:pt>').join('');
 
+  // 桌面 Excel 对缺少 delete 标记的两条轴按隐藏处理，即使数据源和缓存都正确。
   const chart = xml + `<c:chartSpace xmlns:c="${drawing}/chart" xmlns:a="${drawing}/main">
     <c:chart>
-      <c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${zh ? '月度金额（最近 12 期）' : 'Monthly amounts (last 12 periods)'}</a:t></a:r></a:p></c:rich></c:tx></c:title>
+      <c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${zh ? '月度金额（最近 12 期）' : 'Monthly amounts (last 12 periods)'}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>
       <c:plotArea><c:layout/><c:barChart>
         <c:barDir val="col"/><c:grouping val="clustered"/>
         <c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>${zh ? '金额' : 'Amount'}</c:v></c:tx>
           <c:spPr><a:solidFill><a:srgbClr val="2463AC"/></a:solidFill></c:spPr>
           <c:cat><c:strRef><c:f>${range('A')}</c:f><c:strCache>${cache(false)}</c:strCache></c:strRef></c:cat>
           <c:val><c:numRef><c:f>${range('B')}</c:f><c:numCache><c:formatCode>0.00</c:formatCode>${cache(true)}</c:numCache></c:numRef></c:val>
-        </c:ser><c:axId val="1"/><c:axId val="2"/>
+        </c:ser><c:gapWidth val="85"/><c:axId val="1"/><c:axId val="2"/>
       </c:barChart>
       <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling>
-        <c:axPos val="b"/><c:tickLblPos val="low"/><c:crossAx val="2"/></c:catAx>
+        <c:delete val="0"/><c:axPos val="b"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/>
+        <c:tickLblPos val="low"/><c:crossAx val="2"/><c:crosses val="autoZero"/>
+        <c:auto val="0"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:tickLblSkip val="1"/>
+      </c:catAx>
       <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling>
-        <c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="#,##0.00" sourceLinked="0"/>
-        <c:crossAx val="1"/><c:crossBetween val="between"/></c:valAx>
+        <c:delete val="0"/><c:axPos val="l"/>
+        <c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>
+        <c:numFmt formatCode="#,##0.00" sourceLinked="0"/>
+        <c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>
+        <c:crossAx val="1"/><c:crosses val="autoZero"/><c:crossBetween val="between"/>
+      </c:valAx>
       </c:plotArea><c:plotVisOnly val="1"/>
     </c:chart>
   </c:chartSpace>`;
