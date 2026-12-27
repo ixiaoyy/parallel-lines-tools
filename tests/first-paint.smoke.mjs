@@ -20,17 +20,17 @@ try {
       });
       const page = await context.newPage();
       await page.goto(origin, { waitUntil: 'commit' });
-      const initial = page.locator('.search-entry-home');
-      await initial.getByRole('link', { name: '时区换算' }).waitFor();
-      const color = await initial.evaluate((el) => getComputedStyle(el).backgroundColor);
+      // 等 HTML 解析完再检查，避免把尚未收到的简版首页误判为已移除。
+      await page.waitForFunction(() => document.readyState !== 'loading');
+      assert.equal(await page.locator('#root:empty').count(), 1);
+      assert.equal(await page.locator('body').innerText(), '');
+      const color = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
       assert.equal(color, colorScheme === 'light' ? 'rgb(251, 248, 243)' : 'rgb(28, 31, 32)');
-      assert.equal(await initial.getByRole('link', { name: '简历优化' }).getAttribute('href'), '/office/resume-optimizer/');
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       const prefix = process.env.TOOLBOX_SMOKE_SCREENSHOT_DIR;
       if (prefix) await page.screenshot({ path: path.join(prefix, `before-${width}.png`) });
       release();
-      await initial.waitFor({ state: 'detached' });
-      await page.getByRole('combobox').last().waitFor();
+      await page.locator('main').getByRole('combobox').waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(await page.locator('main').first().evaluate((el) => getComputedStyle(el).backgroundColor), color);
       if (prefix) await page.screenshot({ path: path.join(prefix, `after-${width}.png`) });
     } finally {
@@ -49,8 +49,10 @@ try {
     await page.getByRole('link', { name: '时区换算' }).click();
     await page.getByRole('heading', { name: '时区换算', exact: true }).waitFor();
     await page.goto(origin);
-    await page.getByRole('link', { name: '简历优化' }).click();
+    const resume = page.getByRole('link', { name: '简历优化' });
+    assert.equal(await resume.getAttribute('href'), '/office/resume-optimizer/');
+    await resume.click();
     await page.getByRole('heading', { name: '在线简历优化' }).waitFor();
   } finally { await withoutScripts.close(); }
-  console.log('Toolbox first paint matches home palette and keeps public links without scripts');
+  console.log('No temporary homepage before React; home palette and no-script links preserved');
 } finally { await browser.close(); }
