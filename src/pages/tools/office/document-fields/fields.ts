@@ -18,12 +18,15 @@ const presets = {
 };
 export const invoice = [presets.number, presets.date, presets.total].join('\n');
 export const agreement = [presets.contract, presets.partyA, presets.partyB, presets.price, presets.signed].join('\n');
+const knownLabels = new Set([...Object.values(presets).flatMap(names => names.split('|')), '备注', '说明']);
 
 export interface Field { name: string; labels: string[] }
 export interface Candidate {
   value: string;
   start: number;
   end: number;
+  /** 标签命中值在原段内的起点，避免同段相同文字定位到别处。 */
+  offset?: number;
   confidence: 'direct' | 'nearby' | 'loose' | 'manual';
 }
 export interface RecordUnit {
@@ -74,6 +77,28 @@ export function parseFields(input: string): Field[] | null {
   return fields;
 }
 
+/** 引号内的标签和分号属于原值。仅遮盖用于找边界的副本，保留 UTF-16 下标和原文。 */
+function labelView(text: string, labels: ReadonlyMap<string, number>) {
+  const parts: string[] = [];
+  let cursor = 0;
+  for (let i = 0; i < text.length; i++) {
+    const close = text[i] === '"' ? '"' : text[i] === '“' ? '”' : text[i] === '「' ? '」' : '';
+    if (!close) continue;
+    const start = i;
+    for (i++; i < text.length && text[i] !== close && text[i] !== '\n'; i++) {
+      if (text[i] === '\\' && (text[i + 1] === close || text[i + 1] === '\\')) i++;
+    }
+    const closed = text[i] === close;
+    const end = closed ? i + 1 : i;
+    // 用户明确填写带引号的自定义标签时仍按字面查找。未闭合引号保留开头，标记本候选待核对。
+    if (closed && end - start <= 40 && labels.has(compactLabel(text.slice(start, end)))) continue;
+    const from = closed ? start : start + 1;
+    parts.push(text.slice(cursor, from), '\uFFFC'.repeat(end - from));
+    cursor = end;
+  }
+  return parts.length ? parts.join('') + text.slice(cursor) : text;
+}
+
 /** 仅在同一页内为独立标签寻找紧邻的下一段。此类结果不能自动采用。 */
 function nearby(blocks: Block[], i: number, pattern: RegExp) {
   const next = blocks[i + 1];
@@ -100,26 +125,34 @@ export function extractDocument(doc: DocumentText, document: number, fields: Fie
   doc.blocks.forEach((block, i) => {
     const record = records[byPage ? block.page! - 1 : 0];
     pattern.lastIndex = 0;
-    const hits = [...block.text.matchAll(pattern)];
+    const view = labelView(block.text, labels);
+    const hits = [...view.matchAll(pattern)];
     hits.forEach((hit, n) => {
       const start = hit.index! + hit[0].length;
-      const rest = block.text.slice(start, hits[n + 1]?.index).trim();
-      const direct = /^[:：=]/.test(rest);
+      const rest = view.slice(start, hits[n + 1]?.index);
+      const content = rest.replace(/^\s*[:：=为是]?\s*/, '');
+      const offset = start + rest.length - content.length;
+      const direct = /^\s*[:：=]/.test(rest);
       // 只在明确的新标签前切开，不把「1,200.00 备注：」中的千位逗号当作标签边界。
-      const content = rest.replace(/^[:：=为是]\s*/, '');
-      let value = content.split(/[;；\n]|[\s,，|][\p{L}_][\p{L}\p{N}_()（）-]{0,19}[:：=]/u, 1)[0].trim();
-      if (hits[n + 1]) value = value.replace(/[,，|]$/, '').trim();
+      let span = content.split(/[;；\n]|[\s,，|][\p{L}_][\p{L}\p{N}_()（）-]{0,19}[:：=]/u, 1)[0].trimEnd();
+      // 已登记的相邻标签不能当值。未知的「AB=007」也可能是原编号，保留原文供核对。
+      const adjacent = /^([\p{L}_][\p{L}\p{N}_()（）-]{0,39})[ \t]*[:：=](?!\/\/)/u.exec(span);
+      if (adjacent && knownLabels.has(adjacent[1])) return;
+      if (hits[n + 1]) span = span.replace(/[,，|]$/, '').trimEnd();
+      let value = block.text.slice(offset, offset + span.length);
       let end = i;
-      if (!value && !hits[n + 1]) {
+      // 只有真正独立的空标签才能向下寻找；同段已有其他字段时不能借用下段。
+      if (!content && !hits[n + 1]) {
         value = nearby(doc.blocks, i, pattern);
         end++;
       }
       if (!value) return;
       if (++found > 10000 || value.length > 32767) throw new Error('fieldLimit');
       record.cells[labels.get(compactLabel(hit[1]))!].push({
-        value, start: i, end,
+        value, start: i, end, offset: end === i ? offset : doc.blocks[end].text.indexOf(value),
         confidence: end !== i ? 'nearby' :
-          direct && !doc.uncertainPages.includes(block.page ?? 0) ? 'direct' : 'loose'
+          direct && !adjacent && !/["“「]/.test(span) &&
+            !doc.uncertainPages.includes(block.page ?? 0) ? 'direct' : 'loose'
       });
     });
   });

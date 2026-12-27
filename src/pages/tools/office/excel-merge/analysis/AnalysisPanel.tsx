@@ -13,7 +13,7 @@ function suggest(names: string[], pattern: RegExp, none = -1) {
 export default function AnalysisPanel({ data, zh }: { data: Reviewed; zh: boolean }) {
   const names = data.result.headers.slice(0, -1);
   const msg = (cn: string, en: string) => zh ? cn : en;
-  const [date, setDate] = useState(() => suggest(names, /^(日期|销售日期|月份|交易日期|订单日期|下单日期|年月|date|month|order date)$/i));
+  const [date, setDate] = useState(() => suggest(names, /^(日期|销售日期|月份|交易日期|订单日期|下单日期|年月|date|month|order date|下单时间|订单时间|交易时间|销售时间|order time)$/i));
   const [group, setGroup] = useState(() => suggest(names, /^(商品|商品名称|商品编号|商品名|产品|产品名称|品类|项目|部门|分类|product|item|sku|group|category)$/i, -2));
   const [amount, setAmount] = useState(() => suggest(names, /^(金额|销售额|销售金额|收入|支出|费用|实付金额|金额\(元\)|金额（元）|sales|amount|revenue)$/i));
   const [report, setReport] = useState<Analysis>();
@@ -39,7 +39,7 @@ export default function AnalysisPanel({ data, zh }: { data: Reviewed; zh: boolea
       <Stack spacing={2}>
         <Typography variant="h6" component="h2">{msg('月度分析与报告', 'Monthly analysis and report')}</Typography>
         <Typography variant="body2" color="text.secondary">
-          {msg('按自然月汇总。日期用年-月、年-月-日或 Excel 日期；金额用同一单位，最多两位小数。缺月不补零。', 'Use YYYY-MM, YYYY-MM-DD or Excel dates. Use one unit and up to two decimals. Missing months are not zeros.')}
+          {msg('按自然月汇总，缺月不补零。可用年-月、完整日期或 Excel 日期。日期后可带时分秒，带时区的时间请先统一为本地时间。金额用同一单位，最多两位小数。', 'Use YYYY-MM, a full date with optional local time, or an Excel date. Convert zoned times first. Use one unit and up to two decimals. Missing months are not zeros.')}
         </Typography>
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
           {[

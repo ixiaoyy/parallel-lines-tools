@@ -35,9 +35,9 @@ function normal(text: string) { return text.normalize('NFKC').toLowerCase(); }
 function searchTerm(term: string) {
   const value = normal(term);
   const literal = value.replace(/[$.*+?^{}()|[\]\\]/g, '\\$&');
-  // ASCII 技能按词界找，避免把 JavaScript 当成 Java、C++ 当成 C，也不拆中文名称。
+  // 单个 + 常用来连接技术栈；连续的 ++ 和 # 仍属于词内，不能把 C++、C# 当成 C。
   return new RegExp(/^[a-z0-9+#.]+(?:[ \t]+[a-z0-9+#.]+)*$/.test(value)
-    ? '(^|[^a-z0-9_+#])' + literal + '(?=$|[^a-z0-9_+#])'
+    ? '(^|[^a-z0-9_+#]|[^+]\\+)' + literal + '(?=$|[^a-z0-9_+#]|\\+(?!\\+))'
     : literal, 'u');
 }
 
@@ -47,9 +47,17 @@ export function suggest(requirement: string) {
   return vocabulary.filter(term => searchTerm(term).test(text)).slice(0,8);
 }
 
+/** 按查找时的大小写和全半角规则去重，保留首次拼写，避免同一词多次影响原文排序。 */
 export function terms(text: string) {
-  return [...new Set(text.split(/[,，、\n]/).map(item => item.trim()).filter(Boolean))].slice(0,8)
-    .filter(item => item.length <= 80);
+  const unique = new Map<string, string>();
+  for (const word of text.split(/[,，、\n]/)) {
+    const term = word.trim();
+    if (!term || term.length > 80) continue;
+    const key = normal(term);
+    if (!unique.has(key)) unique.set(key, term);
+    if (unique.size === 8) break;
+  }
+  return [...unique.values()];
 }
 
 /** 返回真实原文索引和命中词；不同条件可能在不同段落，绝不自动判为满足。 */
@@ -68,7 +76,7 @@ export function mayMark(status: Status, sources: number[]) {
   return (status !== 'supported' && status !== 'partial') || !!sources.length;
 }
 
-/** 限定本机、纯文字的核对副本；不导出未选简历正文，不给录用或适岗分。 */
+/** 只保留已核对的摘录及位置，不附带可能含联系方式的简历文件名，不给录用或适岗分。 */
 export function report(doc: DocumentText, segments: Segment[], rows: Requirement[], reviews: ReadonlyMap<number, Review>, zh: boolean) {
   const label = (cn: string, en: string) => zh ? cn : en;
   const title = label('简历与岗位自查','Resume and role self-check');
@@ -88,7 +96,7 @@ export function report(doc: DocumentText, segments: Segment[], rows: Requirement
     '<meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'">' +
     '<title>' + title + '</title><style>body{font:16px/1.65 system-ui;max-width:800px;margin:32px auto;padding:0 22px;color:#17283f}' +
     'p{white-space:pre-wrap;overflow-wrap:anywhere} section{border-top:1px solid #dce3eb;margin-top:24px}blockquote{margin:12px 0;background:#f1f5f9;padding:10px 18px}small{color:#465b75}</style></head>' +
-    '<body><h1>' + title + '</h1><p>' + escapeMarkup(doc.name) + '</p><p>' + label('已核对 ', 'Reviewed ') + reviewed + ' / ' + rows.length +
+    '<body><h1>' + title + '</h1><p>' + label('已核对 ', 'Reviewed ') + reviewed + ' / ' + rows.length +
     label(' 条。未体现只指本次正文未找到依据，不推断实际能力。此报告用于求职自查，不是招聘决定。',' requirements. No evidence means none was identified in this source. This is a self-check, not an employment decision.') +
     '</p>' + warnings(doc,zh).map(note => '<p>' + escapeMarkup(note) + '</p>').join('') + body + '</body></html>';
 }

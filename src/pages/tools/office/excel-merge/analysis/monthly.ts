@@ -26,19 +26,28 @@ export interface Total {
 }
 export const maxCents = 999_999_999_999_999;
 
-/** 原表中的值已统一到 Excel 1900 基准；拒绝纯时间、无效日期和月日顺序不明确的文本。 */
+/** 按原表日历归月。只接受完整日期后的无时区时刻，不通过设备时区换月。 */
 export function monthOf(cell: Cell | null): string | null {
   if (!cell || typeof cell.value === 'boolean') return null;
   let raw = String(cell.value).trim();
   if (cell.dateFormat) {
-    if (!/[yd]/i.test(cell.dateFormat) || typeof cell.value !== 'number') return null;
+    // 读表时已统一到 1900 基准。颜色 [Red]、转义字符和引号内的单位都不是日期标记。
+    const format = cell.dateFormat.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, '');
+    if (!/[yd]/i.test(format) || typeof cell.value !== 'number') return null;
     raw = SSF.format('yyyy-mm-dd', cell.value);
   }
-  const parts = /^(\d{4})(?:[-/.年](\d{1,2})(?:[-/.月](\d{1,2})日?|月)?|(\d{2})(\d{2})?)$/.exec(raw);
+  // 与 2026-01-01 00:00、2026-01-01T00:00:00.000 一类导出值兼容，不能截断坏时间。
+  const clock = /(?: +|T)(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.exec(raw);
+  if (clock) raw = raw.slice(0, clock.index);
+  const date = raw.replace(/^(\d{4})年(\d{1,2})(?:月(?:(\d{1,2})日?)?)?$/,
+    (_, year, month, day) => year + '-' + month + (day ? '-' + day : ''));
+  const parts = /^(\d{4})(?:([-/.])(\d{1,2})(?:\2(\d{1,2}))?|(\d{2})(\d{2})?)$/.exec(date);
   if (!parts) return null;
   const year = Number(parts[1]);
-  const month = Number(parts[2] ?? parts[4]);
-  const day = Number(parts[3] ?? parts[5] ?? 1);
+  const month = Number(parts[3] ?? parts[5]);
+  const dayPart = parts[4] ?? parts[6];
+  if (clock && !dayPart) return null;
+  const day = Number(dayPart ?? 1);
   if (year < 1900 || month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return null;
   return year + '-' + String(month).padStart(2, '0');
 }

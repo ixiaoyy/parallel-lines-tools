@@ -4,20 +4,21 @@ import {
 } from '@mui/material';
 import type { DocumentText } from '../../../../features/documents/source';
 import type { Change } from './compare';
-import { citation, htmlReport, names, warnings, type Batch } from './report';
+import { citation, htmlReport, names, passageParts, warnings, type Batch } from './report';
 
 const pageSize = 12;
 const types = ['all', 'edit', 'delete', 'add'] as const;
 
 /** 原文片段均由 React 按文本渲染；保留原文与引用，不能把文件内容直接作为 HTML。 */
-function Passage({ doc, left, change, zh }: {
-  doc: DocumentText; left: boolean; change: Change; zh: boolean
+function Passage({ doc, left, change, zh, normalize }: {
+  doc: DocumentText; left: boolean; change: Change; zh: boolean; normalize: boolean
 }) {
   const index = left ? change.before : change.after;
   if (index === undefined) return <Box aria-hidden sx={{ display: { xs: 'none', sm: 'block' } }} />;
   const block = doc.blocks[index];
   const label = left ? (zh ? '基准' : 'Reference') : (zh ? '对照' : 'Version');
-  const parts = change.parts ?? [{ value: block.text, removed: left, added: !left }];
+  const parts = passageParts(change, block.text, left, normalize);
+  const Mark = left ? 'del' : 'ins';
   return (
     <Box sx={{ minWidth: 0 }}>
       <Typography color="text.secondary" variant="body2">{label} · {citation(doc, block, zh)}</Typography>
@@ -25,11 +26,7 @@ function Passage({ doc, left, change, zh }: {
         mt: 0.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 240, overflow: 'auto',
         '& del': { bgcolor: '#ffe4e6', color: '#881337' }, '& ins': { bgcolor: '#dcfce7', color: '#14532d' }
       }}>
-        {parts.map((part, i) => {
-          if (part.removed) return left ? <del key={i}>{part.value}</del> : null;
-          if (part.added) return left ? null : <ins key={i}>{part.value}</ins>;
-          return part.value;
-        })}
+        {parts.map((part, i) => part.changed ? <Mark key={i}>{part.text}</Mark> : part.text)}
       </Box>
     </Box>
   );
@@ -110,8 +107,8 @@ export default function Differences({ batch, zh }: { batch: Batch; zh: boolean }
               </Typography>}
             </Stack>
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 1.5 }}>
-              <Passage doc={docs[0]} change={change} zh={zh} left />
-              <Passage doc={docs[index + 1]} change={change} zh={zh} left={false} />
+              <Passage doc={docs[0]} change={change} zh={zh} left normalize={batch.normalize} />
+              <Passage doc={docs[index + 1]} change={change} zh={zh} left={false} normalize={batch.normalize} />
             </Box>
           </Stack>
         ))}

@@ -16,7 +16,8 @@ export function locationOf(doc: DocumentText, item: Candidate, zh: boolean) {
 /** 报告保留定位和命中前后的原文摘录，不拼入整份文档，也不把省略的上下文当作完整原句。 */
 export function excerpt(doc: DocumentText, item: Candidate) {
   const text = doc.blocks[item.end].text;
-  const offset = Math.max(0, text.indexOf(item.value));
+  // 自动提取使用本次实际命中位置。手工补选只指定段落和原句，沿用段内首次匹配。
+  const offset = item.offset ?? Math.max(0, text.indexOf(item.value));
   const begin = Math.max(offset - 60, 0);
   const end = offset + Math.min(item.value.length, 240) + 60;
   const label = item.start === item.end ? '' : doc.blocks[item.start].text.slice(-60) + '\n';

@@ -58,16 +58,20 @@ export function report(doc: DocumentText, segments: Segment[], groups: Group[], 
   const locate = (id: number) => escapeMarkup(location(doc, segments[id - 1], zh));
   const seen = new Set<number>();
   const sent = new Set(groups.flatMap(group => group.ids));
+  // 核对标记仍按原批首段和原要点序号取。批次可能交错，成品的排序和标题只看实际采用的引文。
+  const cited = groups.flatMap(group => {
+    const points = group.points.filter((_, i) => reviewed.has(group.ids[0] + ':' + i));
+    return points.length ? [{ ids: points.flatMap(point => point.refs), points }] : [];
+  });
   let included = 0;
-  const body = orderedGroups(groups).map(group => {
-    const rows = group.points.flatMap((point, i) => {
-      if (!reviewed.has(group.ids[0] + ':' + i)) return [];
+  const body = orderedGroups(cited).map(group => {
+    const rows = group.points.map(point => {
       included++;
       point.refs.forEach(ref => seen.add(ref));
       const refs = point.refs.map(id => '<a href="#s-' + id + '">' + locate(id) + '</a>').join(' · ');
-      return ['<li><h3>' + escapeMarkup(point.title) + '</h3><p>' + escapeMarkup(point.text) + '</p><small>' + refs + '</small></li>'];
+      return '<li><h3>' + escapeMarkup(point.title) + '</h3><p>' + escapeMarkup(point.text) + '</p><small>' + refs + '</small></li>';
     });
-    return rows.length ? '<section><h2>' + locate(Math.min(...group.ids)) + '</h2><ol>' + rows.join('') + '</ol></section>' : '';
+    return '<section><h2>' + locate(Math.min(...group.ids)) + '</h2><ol>' + rows.join('') + '</ol></section>';
   }).join('');
   return '<!doctype html><html lang="' + (zh ? 'zh-CN' : 'en') +
     '"><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +

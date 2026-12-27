@@ -39,4 +39,26 @@ describe('cited notes from long documents', () => {
     expect(html).toContain('&lt;img&gt;');
     expect(html).not.toMatch(/Unused|<img>|第1 段数据/);
   });
+
+  it('orders interleaved batches by the earliest adopted reference, not by the first selected source', () => {
+    const first = {
+      ids: [1, 6, 7],
+      points: [
+        { title: 'Not approved', text: 'Omit this', refs: [1] },
+        { title: 'Later', text: 'Two references', refs: [7, 6] }
+      ]
+    };
+    const second = { ids: [2, 4], points: [{ title: 'Earlier', text: 'One reference', refs: [4] }] };
+    const empty = { ids: [8], points: [] };
+    const groups = [first, empty, second];
+    const html = report(doc, segments, groups, new Set(['1:1', '2:0']), 'outline', true);
+    expect(html.match(/<h2>[^<]+<\/h2>/g)).toEqual([
+      '<h2>第 4 页 · 文字行 4</h2>', '<h2>第 6 页 · 文字行 6</h2>', '<h2>引用原文</h2>'
+    ]);
+    expect(html.indexOf('<h3>Earlier</h3>')).toBeLessThan(html.indexOf('<h3>Later</h3>'));
+    expect(html).toContain('已处理 6 / 8 段；已核对要点 2 条，引用 3');
+    expect(html).not.toMatch(/Not approved|Omit this|第[128] 段数据/);
+    expect(html.match(/id="s-\d+"/g)).toEqual(['id="s-4"', 'id="s-6"', 'id="s-7"']);
+    expect(first.points[1].refs).toEqual([7, 6]);
+  });
 });

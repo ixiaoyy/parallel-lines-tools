@@ -2,7 +2,20 @@ import JSZip from 'jszip';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { collect, DocumentError, limits } from './source';
 
-type XmlNode = Record<string, XmlNode[] | string>;
+type XmlNode = {
+  ':@'?: { '@_val'?: string };
+  [key: string]: XmlNode[] | string | Record<string, string> | undefined;
+};
+
+/** 只看当前文字片段的直接格式，不能把旧格式修订或段落标记的隐藏属性套给正文。 */
+function isHiddenRun(run: XmlNode[]) {
+  return run.some(node => Array.isArray(node.rPr) && node.rPr.some(property => {
+    if (!Array.isArray(property.vanish)) return false;
+    // Word 的空元素表示开启；显式关闭须保留文字。
+    const value = property[':@']?.['@_val'];
+    return !value || !/^(?:0|false|off)$/i.test(value.trim());
+  }));
+}
 
 /** 从压缩包只流式解压正文 XML，到上限即停，不读取宏、媒体或外链。 */
 function bodyXml(part: JSZip.JSZipObject): Promise<string> {
@@ -52,7 +65,9 @@ export async function readWord(file: File) {
   }
   const parser = new XMLParser({
     preserveOrder: true, removeNSPrefix: true, trimValues: false,
-    parseTagValue: false, ignoreAttributes: true, maxNestedTags: 128
+    // 由解析器一次还原十进制和十六进制字符引用，避免把转义后的字面实体二次解码。
+    parseTagValue: false, htmlEntities: true, maxNestedTags: 128,
+    ignoreAttributes: (name, path) => name !== 'val' || !/(?:^|[.:])vanish$/.test(String(path))
   });
   const tree = parser.parse(xml) as XmlNode[];
   const root = tree.find(item => Array.isArray(item.document))?.document;
@@ -68,6 +83,12 @@ export async function readWord(file: File) {
         if (!Array.isArray(items)) continue;
         if (['ins','del','moveFrom','moveTo','delText'].includes(tag)) document.revisions = true;
         if (['del','moveFrom','delText','instrText'].includes(tag)) continue;
+        if (tag === 'r' && isHiddenRun(items)) {
+          document.hiddenText = true;
+          continue;
+        }
+        // 段落样式的 tabs/tab 只指定制表位；正文 r/tab 才产生可见的制表符。
+        if (tag === 'tabs') continue;
         if (['drawing','pict','object','AlternateContent'].includes(tag)) {
           document.graphics = true;
           continue;
@@ -79,7 +100,8 @@ export async function readWord(file: File) {
           add({ line, text: parts.join('') });
         } else if (tag === 't' && runs) {
           for (const part of items) if (typeof part['#text'] === 'string') runs.push(part['#text']);
-        } else if (tag === 'tab') runs?.push('\t');
+        } else if (tag === 'tab' || tag === 'ptab') runs?.push('\t');
+        else if (tag === 'noBreakHyphen') runs?.push('\u2011');
         else if (tag === 'br' || tag === 'cr') runs?.push('\n');
         else visit(items, runs);
       }

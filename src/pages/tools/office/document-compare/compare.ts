@@ -53,10 +53,11 @@ export function compare(base: DocumentText, other: DocumentText, normalize: bool
     for (let j = 0; j < lost; j++) {
       const before = from + j;
       const after = to + j;
-      const left = base.blocks[before].text;
-      const right = other.blocks[after].text;
-      const detail = left.length + right.length <= 12000
-        ? diffChars(left, right, { timeout: 40, maxEditLength: 600 }) : undefined;
+      const left = base.blocks[before];
+      const right = other.blocks[after];
+      // 同一段还有正文变化时，也要沿用段落对齐的空白规则。预算仍按原文长度计算。
+      const detail = left.text.length + right.text.length <= 12000
+        ? diffChars(key(left), key(right), { timeout: 40, maxEditLength: 600 }) : undefined;
       const parts = detail?.map(({ value, added, removed }) => ({ value, added: !!added, removed: !!removed }));
       changes.push({ type: 'edit', before, after, uncertain: lost > 1 || !parts || !parts.some(p => !p.added && !p.removed), parts });
     }
