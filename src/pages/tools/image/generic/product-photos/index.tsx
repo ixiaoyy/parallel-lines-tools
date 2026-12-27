@@ -30,7 +30,9 @@ export default function ProductPhotos({ title }: ToolComponentProps) {
   const timer = useRef<number>();
   const chooser = useRef<HTMLInputElement>(null);
   const total = files.reduce((sum, item) => sum + item.file.size, 0);
-  const settingsValid = validLayout(layout) && validPrefix(prefix);
+  // 按完整输入校验；原生 maxLength 会静默截掉粘贴的商品编号尾号，导致不同商品重名。
+  const prefixValid = validPrefix(prefix);
+  const settingsValid = validLayout(layout) && prefixValid;
 
   function release() {
     active.current?.abort();
@@ -148,7 +150,7 @@ export default function ProductPhotos({ title }: ToolComponentProps) {
               <Chip size="small" label={index === 0 ? msg('主图','Cover') : String(index + 1).padStart(2,'0')} variant="outlined" />
               <Box sx={{ flex: '1 1 104px', minWidth: 0, overflowWrap: 'anywhere' }}>
                 <Typography variant="body2">{file.name}</Typography>
-                <Typography variant="caption" color="text.secondary">{entryName(validPrefix(prefix) ? prefix : '', index, layout.format)}</Typography>
+                {prefixValid && <Typography variant="caption" color="text.secondary">{entryName(prefix, index, layout.format)}</Typography>}
               </Box>
               <Stack direction="row">
                 <IconButton size="small" disabled={!!job || index === 0} aria-label={msg('上移 ','Move up ') + file.name} onClick={() => reorder(index, -1)}><ArrowUpwardIcon fontSize="small" /></IconButton>
@@ -188,10 +190,10 @@ export default function ProductPhotos({ title }: ToolComponentProps) {
           <Typography variant="caption" color="text.secondary">{msg('留边按画布短边计算。白底只填留边和透明区，不会清除原图背景。','Padding uses the shorter side. White fills the padding and transparent areas only; it does not remove the source background.')}</Typography>
           <FormControlLabel control={<Checkbox size="small" disabled={!!job} checked={layout.upscale} onChange={(_, upscale) => update({ upscale })} />}
             label={msg('允许放大小图','Allow upscaling')} />
-          <TextField label={msg('文件名前缀（选填）','Filename prefix (optional)')} size="small" value={prefix} disabled={!!job} error={!validPrefix(prefix)}
-            helperText={validPrefix(prefix) ? msg('例如 SKU-A12，主图将命名为 SKU-A12-01。','For example, SKU-A12 will produce SKU-A12-01 as the cover.')
+          <TextField label={msg('文件名前缀（选填）','Filename prefix (optional)')} size="small" value={prefix} disabled={!!job} error={!prefixValid}
+            helperText={prefixValid ? msg('例如 SKU-A12，主图将命名为 SKU-A12-01。','For example, SKU-A12 will produce SKU-A12-01 as the cover.')
               : msg('最多 48 个字符，以字母或数字开头，可用中文、字母、数字、短横线和下划线。','Up to 48 letters, numbers, hyphens or underscores. Start with a letter or number.')}
-            inputProps={{ maxLength: 48 }} onChange={event => { invalidate(); setPrefix(event.target.value); }} />
+            onChange={event => { invalidate(); setPrefix(event.target.value); }} />
           <Button variant="contained" disabled={!settingsValid || !files.length || !!job} onClick={() => void render()}>{msg('生成商品图预览','Generate product previews')}</Button>
         </Stack>
       </Paper>
