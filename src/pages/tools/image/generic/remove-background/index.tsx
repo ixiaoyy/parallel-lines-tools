@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { Alert, Box, Button, Paper, Slider, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import type { ToolComponentProps } from '@tools/defineTool';
@@ -107,6 +107,13 @@ export default function RemoveBackground({ title }: ToolComponentProps) {
     setHasMask(false);setAccepted(false);setReview('');
   }
 
+  /** 方式按钮只负责切换。再次点击当前方式不等于要求重跑，保留手工修过的轮廓。 */
+  function changeMode(next:Mode) {
+    if(next===mode)return;
+    setMode(next);
+    clearMask();
+  }
+
   /** 显示输出像素但不改写原图数据，统一供画笔和 PNG 导出使用。 */
   function draw() {
     if(!original || !mask.current || !resultCanvas.current)return;
@@ -156,7 +163,7 @@ export default function RemoveBackground({ title }: ToolComponentProps) {
     }catch{stop();setStatus('');setIssue(msg('设备暂不支持这项处理。','This device could not run the operation.'));}
   }
 
-  function coordinates(event:PointerEvent<HTMLCanvasElement>) {
+  function coordinates(event:MouseEvent<HTMLCanvasElement>) {
     const rect=event.currentTarget.getBoundingClientRect();
     return {
       x:Math.min(event.currentTarget.width-1,Math.max(0,Math.floor((event.clientX-rect.x)*event.currentTarget.width/rect.width))),
@@ -211,15 +218,15 @@ export default function RemoveBackground({ title }: ToolComponentProps) {
           </Stack>
           {original && <Typography variant="body2">{msg('原始尺寸：','Source: ')}{sourceSize} · {msg('成品画布：','Output canvas: ')}{original.width} × {original.height}</Typography>}
           <Stack direction="row" gap={1} flexWrap="wrap">
-            <Button size="small" variant={mode==='auto'?'contained':'outlined'} disabled={!capable||!!status} onClick={()=>{setMode('auto');clearMask();}}>{msg('自动识别主体','Detect subject')}</Button>
-            <Button size="small" variant={mode==='color'?'contained':'outlined'} disabled={!!status} onClick={()=>{setMode('color');clearMask();}}>{msg('清除纯色背景','Remove solid background')}</Button>
+            <Button size="small" variant={mode==='auto'?'contained':'outlined'} disabled={!capable||!!status} onClick={()=>changeMode('auto')}>{msg('自动识别主体','Detect subject')}</Button>
+            <Button size="small" variant={mode==='color'?'contained':'outlined'} disabled={!!status} onClick={()=>changeMode('color')}>{msg('清除纯色背景','Remove solid background')}</Button>
           </Stack>
           {!capable && <Alert severity="info">{msg('此版本或设备未启用自动模型。纯色清除和手动画笔仍可用。','The automatic model is not enabled in this build or device. Color removal and manual editing still work.')}</Alert>}
           {original && mode==='color' && <Stack>
             <Typography variant="body2">{msg('点击原图选背景色。只删除与图像边缘连通的相近色。容差：','Pick a color on the source. Only similar regions connected to an edge are removed. Tolerance: ')}{tolerance}</Typography>
             <Box role="img" aria-label={msg('已选背景色','Selected background color')} sx={{width:28,height:18,border:1,bgcolor:'rgb('+color.join(',')+')'}}/>
             <Slider aria-label={msg('颜色容差','Color tolerance')} min={0} max={100} value={tolerance} disabled={!!status}
-              onChange={(_,n)=>{if(typeof n==='number'){setTolerance(n);clearMask();}}}/>
+              onChange={(_,n)=>{if(typeof n==='number'&&n!==tolerance){setTolerance(n);clearMask();}}}/>
           </Stack>}
           <Stack direction="row" gap={1} flexWrap="wrap">
             <Button variant="contained" disabled={!original||!!status} onClick={run}>{msg('开始清除背景','Remove background')}</Button>
@@ -239,10 +246,12 @@ export default function RemoveBackground({ title }: ToolComponentProps) {
               <Typography>{msg('原图','Original')}</Typography>
               <canvas ref={sourceCanvas} width={original.width} height={original.height} aria-label={msg('原图，纯色模式可点选背景','Original image, click to sample in color mode')}
                 style={{...checker,cursor:mode==='color'?'crosshair':'default'}}
-                onPointerDown={(e:PointerEvent<HTMLCanvasElement>)=>{
+                onClick={e=>{
+                  // 触屏滚动也会触发按下；只有完成点击且取到不同颜色才使原结果失效。
                   if(mode!=='color'||status)return;
                   const {x,y}=coordinates(e);
                   const at=(y*original.width+x)*4;
+                  if(color.every((channel,i)=>channel===original.data[at+i]))return;
                   setColor([original.data[at],original.data[at+1],original.data[at+2]]);
                   clearMask();
                 }}/>
