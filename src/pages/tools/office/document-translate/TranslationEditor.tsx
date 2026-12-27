@@ -25,7 +25,10 @@ export default function TranslationEditor({ doc, zh, target }: { doc: DocumentTe
   const chosen = segments.filter(segment => selected.has(segment.id));
   const batch = packet(language, chosen);
   const notes = warnings(doc, zh);
-  const count = [...drafts.values()].filter(draft => draft.reviewed).length;
+  // 按所有页的实际内容锁定语言。清空后仍有编辑记录，不能用 Map 的大小判断是否有译文。
+  const entries = [...drafts.values()];
+  const hasTranslation = entries.some(draft => draft.text.trim());
+  const count = entries.filter(draft => draft.reviewed).length;
   const partial = count !== segments.length || notes.length > 0;
   const start = page * pageSize;
   const end = Math.min(start + pageSize, segments.length);
@@ -42,7 +45,7 @@ export default function TranslationEditor({ doc, zh, target }: { doc: DocumentTe
     opening: msg('正在打开主站确认页…', 'Opening Desk…'),
     review: msg('请在工作台核对发送内容和额度。尚未提交模型。', 'Review the contents and charges in Desk. No model request yet.'),
     submitted: msg('等待工作台返回，请勿重复提交。', 'Waiting for Desk. Do not resubmit.'),
-    received: msg('译文已带回，仍是草稿。核对每段后再导出。', 'Drafts received. Review them before exporting.'),
+    received: hasTranslation ? msg('译文已带回，仍是草稿。核对每段后再导出。', 'Drafts received. Review them before exporting.') : '',
     closed: msg('已关闭连接。原文及已有译文保留。', 'Connection closed. Your text and drafts are retained.'),
     unavailable: msg('没有连上工作台。请检查弹窗权限和两站版本，也可手动填译文。', 'Could not reach Desk. Check pop-up permissions or enter translations manually.'),
     unknown: msg('本次请求可能已提交。已停止此文档的 AI 提交，请先核对钱包。仍可手工编辑和导出。', 'The request may have been submitted. AI is locked for this document. Check your wallet. Manual editing and export still work.')
@@ -95,12 +98,12 @@ export default function TranslationEditor({ doc, zh, target }: { doc: DocumentTe
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Stack spacing={1.5}>
           <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.5} alignItems={{ sm: 'center' }}>
-            <TextField select size="small" label={msg('目标语言', 'Target language')} value={language} disabled={disabled || drafts.size > 0}
+            <TextField select size="small" label={msg('目标语言', 'Target language')} value={language} disabled={disabled || hasTranslation}
               SelectProps={{ native: true }} onChange={e => setLanguage(e.target.value as Language)}>
               {Object.entries(languages).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
             </TextField>
-            {drafts.size > 0 && <Typography variant="body2" color="text.secondary">
-              {msg('已有草稿。要更换目标语言，请重新打开原件。', 'Drafts exist. Reopen the source to change languages.')}
+            {hasTranslation && <Typography variant="body2" color="text.secondary">
+              {msg('已有译文，目标语言已锁定。清空所有段落的译文后可切换。', 'The target language is locked until all translations are cleared.')}
             </Typography>}
           </Stack>
           <Typography role="status" fontWeight={600}>
