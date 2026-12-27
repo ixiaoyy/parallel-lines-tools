@@ -159,13 +159,27 @@ test('代码编辑器和PDF Blob预览只加载本地资源', async ({ page }) =
   await page.goto('/json/prettify');
   await expect(page.locator('.monaco-editor').first()).toBeVisible();
   await page.goto('/pdf/merge-pdf');
-  // 用库生成两份非敏感PDF，验证原有结果iframe未被新CSP误伤。
+  // 选件后不主动加载阅读器；手动生成后，预览和下载应使用同一份本地 PDF。
   const { PDFDocument } = await import('pdf-lib'); const pdf = await PDFDocument.create(); pdf.addPage();
   const data = Buffer.from(await pdf.save());
   await page.locator('input[type=file]').setInputFiles([
     { name: 'one.pdf', mimeType: 'application/pdf', buffer: data }, { name: 'two.pdf', mimeType: 'application/pdf', buffer: data }
   ]);
-  await expect(page.locator('iframe[src^="blob:"]')).toBeVisible();
+  const tool = page.locator('#tool');
+  await expect(tool.locator('iframe[src^="blob:"], a[download]')).toHaveCount(0);
+  await tool.getByRole('button', { name: /合并为新 PDF|Merge into new PDF/ }).click();
+  const link = tool.locator('a[download]');
+  await expect(link).toHaveAttribute('href', /^blob:/);
+  const preview = tool.getByRole('link', { name: /结果预览|Result preview/i });
+  await expect(preview).toHaveAttribute('href', (await link.getAttribute('href'))!);
+  const opened = page.waitForEvent('popup');
+  await preview.click();
+  const reader = await opened;
+  await reader.waitForURL((await link.getAttribute('href'))!, { waitUntil: 'commit' });
+  await reader.close();
+  const saving = page.waitForEvent('download');
+  await link.click();
+  expect((await PDFDocument.load(await bytes(await saving))).getPageCount()).toBe(2);
 });
 
 test('FFmpeg本地核心实际处理音频', async ({ page }) => {

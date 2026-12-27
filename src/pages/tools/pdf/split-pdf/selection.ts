@@ -1,5 +1,5 @@
 type Interval = [number, number];
-type Selection = { ranges: Interval[]; count: number; summary: string };
+export type Selection = { ranges: Interval[]; count: number; summary: string };
 
 /** 按原文档顺序合并重复、相邻或交叠的范围。预览只计算区间，不展开所有页。 */
 function collect(intervals: Interval[]): Selection {
@@ -39,6 +39,23 @@ export function selection(text: string, total?: number, strict = true) {
     }
   }
   return collect(intervals);
+}
+
+/** 只拆开或并入被点到的页段。未手选时从一页开始，不展开整份 PDF 的页码。 */
+export function togglePage(chosen: Selection | undefined, page: number): string {
+  if (!chosen) return String(page);
+  const ranges: Interval[] = [];
+  let removed = false;
+  for (const [lo, hi] of chosen.ranges) {
+    if (page < lo || page > hi) ranges.push([lo, hi]);
+    else {
+      removed = true;
+      if (page > lo) ranges.push([lo, page - 1]);
+      if (page < hi) ranges.push([page + 1, hi]);
+    }
+  }
+  if (!removed || !ranges.length) ranges.push([page, page]);
+  return collect(ranges).summary;
 }
 
 /** 仅在已核对文件页数、准备复制时展开为从 1 开始的实际页码。 */

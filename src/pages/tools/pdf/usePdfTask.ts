@@ -3,20 +3,27 @@ import type { Info, Request, Response, Source } from './pdfTask.worker';
 
 type Stage = 'reading' | 'writing';
 type Notice = 'failed' | 'cancelled' | 'timeout';
+type List = { sources: Source[]; byId: Map<number, Info> };
+type Work = Exclude<Request, { type: 'release' }>;
 
-/** 两个 PDF 页面各自持有一份工作会话，隔离文件、核对状态和仅对本次输入有效的下载。 */
+/** 页数和失败原因都属于选择时生成的编号。主线程一次只交给 Worker 一份待读原件。 */
 export function usePdfTask() {
-  const [sources, setSources] = useState<Source[]>([]);
-  const [info, setInfo] = useState<Info[]>([]);
+  const latest = useRef<List>({ sources: [], byId: new Map() });
+  const [{ sources, byId }, setList] = useState(latest.current);
   const [stage, setStage] = useState<Stage>();
   const [notice, setNotice] = useState<Notice>();
   const [result, setResult] = useState<File>();
   const serial = useRef(0);
   const worker = useRef<Worker>();
-  const pending = useRef<Stage>();
+  const pending = useRef<Work>();
   const timer = useRef<number>();
 
-  /** 卸载、换批或中止时释放文档与工作线程，不允许迟到消息恢复旧结果。 */
+  /** 读取回执可能先于下一次 React 渲染，始终按最新清单排下一份。 */
+  function publish(list: List) {
+    latest.current = list;
+    setList(list);
+  }
+
   function stop() {
     window.clearTimeout(timer.current);
     worker.current?.terminate();
@@ -25,7 +32,7 @@ export function usePdfTask() {
   }
   useEffect(() => stop, []);
 
-  /** 保留文件供修改或重试；任何失败都不提供旧文件下载。 */
+  /** 取消或异常会释放整个线程，旧回执不能覆盖新选择。保留原件供手动重试。 */
   function cancel(reason: Notice) {
     stop();
     setStage(undefined);
@@ -33,11 +40,11 @@ export function usePdfTask() {
     setNotice(reason);
   }
 
-  /** 同步锁住重复点击，整次读取或导出最多等待两分钟，不自动重试。 */
-  function run(request: Request) {
-    if (pending.current || !request.sources.length) return;
-    pending.current = request.type === 'read' ? 'reading' : 'writing';
-    setStage(pending.current);
+  /** 每个读取批次共用两分钟上限，包括途中追加的文件，不按文件重置。 */
+  function run(request: Work) {
+    if (pending.current) return;
+    pending.current = request;
+    setStage(request.type === 'read' ? 'reading' : 'writing');
     setResult(undefined);
     setNotice(undefined);
     try {
@@ -45,12 +52,29 @@ export function usePdfTask() {
       worker.current = active;
       active.onmessage = ({ data }: MessageEvent<Response>) => {
         if (worker.current !== active) return;
+        if (data.type === 'failed') return cancel('failed');
+        if (data.type === 'read') {
+          const current = latest.current;
+          const info = new Map(current.byId);
+          for (const item of data.info) info.set(item.id, item);
+          publish({ sources: current.sources, byId: info });
+          // 调序、追加、移除只改变下一项，已核对过的坏文件也不自动重试。
+          const next = current.sources.find(item => !info.has(item.id));
+          if (next) {
+            pending.current = { type: 'read', source: next };
+            try {
+              active.postMessage(pending.current);
+            } catch {
+              cancel('failed');
+            }
+            return;
+          }
+        } else {
+          setResult(data.file);
+        }
         window.clearTimeout(timer.current);
         pending.current = undefined;
         setStage(undefined);
-        if (data.type === 'read') setInfo(data.info);
-        else if (data.type === 'saved') setResult(data.file);
-        else cancel('failed');
       };
       active.onerror = active.onmessageerror = () => {
         if (worker.current === active) cancel('failed');
@@ -58,52 +82,69 @@ export function usePdfTask() {
       timer.current = window.setTimeout(() => cancel('timeout'), 120000);
       active.postMessage(request);
     } catch {
-      // 浏览器可能在创建 Worker 或复制文件消息时同步拒绝，恢复成可重试状态。
       cancel('failed');
     }
   }
 
-  /** 页码编辑不打断页数读取，也不会触发导出。 */
+  /** 页码编辑不打断原件读取，也不会自动导出。 */
   function invalidate() {
-    if (pending.current === 'writing') {
+    if (pending.current && pending.current.type !== 'read') {
       stop();
       setStage(undefined);
     }
     setResult(undefined);
-    if (info.length) setNotice(undefined);
+    if (latest.current.byId.size === latest.current.sources.length) setNotice(undefined);
   }
 
-  /** 选择、追加或移除时重新核对清单。只调序时复用原页数，不读文件。 */
+  /** 保留列表里的已读项，重排不读取文件；删除在读项时才重启后续读取。 */
   function change(next: Source[]) {
+    const current = latest.current;
+    if (next.length === current.sources.length && next.every((s, i) => current.sources[i] === s)) return;
     invalidate();
-    setSources(next);
-    if (next.length === sources.length && next.every(item => sources.includes(item))) return;
-    if (pending.current || !next.length) {
+    const ids = new Set(next.map(s => s.id));
+    const removed = current.sources.filter(s => !ids.has(s.id));
+    const info = new Map(current.byId);
+    for (const s of removed) info.delete(s.id);
+    publish({ sources: next, byId: info });
+
+    const job = pending.current;
+    // 仅当在读的文件本身被移除或清空时终止；原件仍在的情况下保持缓存和进度。
+    if (!next.length || (job?.type === 'read' && !ids.has(job.source.id))) {
       stop();
       setStage(undefined);
+    } else if (worker.current && removed.length) {
+      try {
+        worker.current.postMessage({ type: 'release', ids: removed.map(s => s.id) } satisfies Request);
+      } catch {
+        return cancel('failed');
+      }
     }
-    setInfo([]);
+    if (!removed.length && next.length === current.sources.length) return;
     setNotice(undefined);
-    if (next.length) run({ type: 'read', sources: next });
+    const source = next.find(s => !info.has(s.id));
+    if (source && !pending.current) run({ type: 'read', source });
   }
 
-  /** 每次选择生成独立编号，允许合并同名或重复选择的文件。 */
+  /** 同名或重复选择的 PDF 保持独立，追加时不覆盖尚未渲染的上一批。 */
   function select(files: File[], append = false) {
     const added = files.map(file => ({ id: ++serial.current, file }));
-    change(append ? [...sources, ...added] : added);
+    change(append ? [...latest.current.sources, ...added] : added);
   }
 
-  const byId = new Map(info.map(item => [item.id, item]));
-  const ready = sources.length > 0 && sources.every(item => {
-    const metadata = byId.get(item.id);
-    return metadata && 'pages' in metadata;
+  const ready = !!sources.length && sources.every(({ id }) => {
+    const info = byId.get(id);
+    return info && 'pages' in info;
   });
-  const total = info.reduce((sum, item) => sum + ('pages' in item ? item.pages : 0), 0);
+  let total = 0;
+  for (const info of byId.values()) if ('pages' in info) total += info.pages;
 
   return {
     sources, byId, total, ready, stage, notice, result, invalidate, change, select,
     cancel: () => cancel('cancelled'),
-    retry: () => run({ type: 'read', sources }),
+    retry: () => {
+      const source = sources.find(s => !byId.has(s.id));
+      if (source) run({ type: 'read', source });
+    },
     extract: (range: string) => run({ type: 'extract', sources, range }),
     merge: () => run({ type: 'merge', sources })
   };

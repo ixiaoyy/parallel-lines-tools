@@ -1,4 +1,4 @@
-import { Alert, Box, Button, CircularProgress, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, LinearProgress, Stack, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -24,11 +24,12 @@ function SavedPdf({ file }: { file: File }) {
 
   return (
     <Stack direction="row" gap={1} flexWrap="wrap" mt={1}>
-      <Button component="a" href={url} variant="contained" download={file.name}
+      <Button component="a" href={url} variant="contained" download={file.name} size="large" disableElevation
+        sx={{ flex: '1 1 120px', borderRadius: 2 }}
         data-traffic-action="tool_download" disabled={!url} startIcon={<DownloadIcon />}>
         {t('resultFooter.download')}
       </Button>
-      <Button component="a" href={url} target="_blank" rel="noopener noreferrer"
+      <Button component="a" href={url} target="_blank" rel="noopener noreferrer" variant="outlined" sx={{ borderRadius: 2 }}
         disabled={!url} endIcon={<OpenInNewIcon />}>
         {t('toolFileResult.preview')}
       </Button>
@@ -40,6 +41,7 @@ function SavedPdf({ file }: { file: File }) {
 export default function PdfExport({ task, action, count, onExport }: ExportProps) {
   const { t } = useTranslation('pdf');
   const { stage, result, notice, ready } = task;
+  const progress = stage === 'reading' && task.sources.length > 1;
   return (
     <Stack spacing={1.5}>
       {notice && (
@@ -48,26 +50,35 @@ export default function PdfExport({ task, action, count, onExport }: ExportProps
         </Alert>
       )}
       {stage ? (
-        <Stack direction="row" alignItems="center" spacing={1.5}>
-          <CircularProgress size={18} />
-          <Typography role="status">{t(`pdfTask.${stage}` as const)}</Typography>
-          <Button onClick={task.cancel}>{t('pdfTask.cancel')}</Button>
+        <Stack spacing={0.5}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+            <Typography role="status" variant="body2">{t(`pdfTask.${stage}` as const)}
+              {progress && ` ${task.byId.size} / ${task.sources.length}`}
+            </Typography>
+            <Button onClick={task.cancel}>{t('pdfTask.cancel')}</Button>
+          </Stack>
+          <LinearProgress variant={progress ? 'determinate' : 'indeterminate'}
+            value={progress ? task.byId.size / task.sources.length * 100 : undefined} />
         </Stack>
       ) : result ? (
         <Box>
-          <Typography role="status" color="success.main" sx={{ overflowWrap: 'anywhere', mb: 1 }}>
-            {t('pdfTask.complete', { file: result.name, count })}
+          <Typography role="status" variant="body2" color="success.main" sx={{ overflowWrap: 'anywhere', mb: 1 }}>
+            {t('pdfTask.complete', { file: result.name, count })} ·{' '}
+            <Box component="span" sx={{ whiteSpace: 'nowrap' }}>{(result.size / 1024).toFixed(1)} KiB</Box>
           </Typography>
           <SavedPdf file={result} />
         </Box>
       ) : notice && !ready ? (
         <Button variant="outlined" onClick={task.retry}>{t('pdfTask.retry')}</Button>
       ) : (
-        <Button variant="contained" size="large" disabled={!ready || !count} onClick={onExport}>
+        <Button variant="contained" size="large" disableElevation sx={{ borderRadius: 2, minHeight: 44 }}
+          disabled={!ready || !count} onClick={onExport}>
           {t(action === 'merge' ? 'pdfTask.merge' : 'pdfTask.extract')}
         </Button>
       )}
-      <Typography variant="body2" color="text.secondary">{t('pdfTask.preserve')}</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ pr: { xs: 4, sm: 0 } }}>
+        {t('pdfTask.preserve')}
+      </Typography>
     </Stack>
   );
 }

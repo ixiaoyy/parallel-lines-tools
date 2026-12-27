@@ -1,6 +1,6 @@
 import { PDFDocument } from 'pdf-lib';
 import { parsePageRanges, splitPdf } from './service';
-import { deskPages, selection } from './selection';
+import { deskPages, selection, togglePage } from './selection';
 
 describe('parsePageRanges', () => {
   test('should return all pages when input is empty', () => {
@@ -45,6 +45,17 @@ describe('parsePageRanges', () => {
 });
 
 describe('selection before export', () => {
+  test('picks across groups without dropping pages or clearing a lone page into a full export', () => {
+    expect(togglePage(undefined, 12)).toBe('12');
+    const one = selection('12', 4000);
+    const intervals = selection('1,10-15,3800-4000', 4000);
+    if (typeof one === 'string' || typeof intervals === 'string') throw new Error('fixture');
+    expect(togglePage(one, 12)).toBe('12');
+    expect(togglePage(one, 13)).toBe('12–13');
+    expect(togglePage(intervals, 12)).toBe('1, 10–11, 13–15, 3800–4000');
+    expect(togglePage(intervals, 1)).toBe('10–15, 3800–4000');
+  });
+
   test('shows the actual ordered pages, including reversed, repeated and full-width ranges', () => {
     expect(selection('５－３、1, 5, 6', 6)).toMatchObject({ count: 5, summary: '1, 3–6' });
     expect(selection('', 10)).toMatchObject({ count: 10, summary: '1–10' });

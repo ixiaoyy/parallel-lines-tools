@@ -8,7 +8,8 @@ export type Info = { id: number } & (
   | { issue: 'encrypted' | 'restricted' | 'invalid' }
 );
 export type Request =
-  | { type: 'read'; sources: Source[] }
+  | { type: 'read'; source: Source }
+  | { type: 'release'; ids: number[] }
   | { type: 'extract'; sources: Source[]; range: string }
   | { type: 'merge'; sources: Source[] };
 export type Response =
@@ -43,14 +44,13 @@ async function inspect({ id, file }: Source): Promise<Info> {
 }
 
 /** 确认前只读页数，确认后才写一份副本。取消后重试时可用原文件重建缓存。 */
-async function perform(request: Request): Promise<Response> {
+async function perform(request: Exclude<Request, { type: 'release' }>): Promise<Response> {
+  // 逐份回传页数，其他已确认文件保留在本次会话内，直到显式移除或终止。
+  if (request.type === 'read') return { type: 'read', info: [await inspect(request.source)] };
   const { sources } = request;
-  const ids = new Set(sources.map(item => item.id));
-  for (const id of documents.keys()) if (!ids.has(id)) documents.delete(id);
-
   const info: Info[] = [];
   for (const source of sources) info.push(await inspect(source));
-  if (request.type === 'read' || info.some(item => 'issue' in item)) return { type: 'read', info };
+  if (info.some(item => 'issue' in item)) return { type: 'read', info };
 
   const ordered = sources.map(item => documents.get(item.id)!);
   const bytes = request.type === 'extract'
@@ -70,7 +70,11 @@ async function perform(request: Request): Promise<Response> {
   return { type: 'saved', file };
 }
 
-// 调用方同一时间仅派发一个任务；换批或取消直接终止旧 Worker。
+// 主线程只在未移除当前待读文件时发清理消息。释放缓存不结束在读任务。
 self.onmessage = ({ data }: MessageEvent<Request>) => {
+  if (data.type === 'release') {
+    for (const id of data.ids) documents.delete(id);
+    return;
+  }
   perform(data).then(result => self.postMessage(result), () => self.postMessage({ type: 'failed' }));
 };

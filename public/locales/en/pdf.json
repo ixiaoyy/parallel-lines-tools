@@ -1,6 +1,14 @@
 {
   "pdfTask": {
     "previewSource": "Preview original",
+    "replace": "Replace PDF",
+    "dropOne": "Or drop a PDF here",
+    "output": "Export settings",
+    "outputPages": "In output: {{range}}",
+    "pick": "Select pages",
+    "page": "Page {{page}}",
+    "previous": "Previous pages",
+    "next": "Next pages",
     "local": "Files stay in this browser. Export a new copy without changing the originals.",
     "preserve": "Pages only. Bookmarks, attachments and internal links may not carry over.",
     "reading": "Reading page counts…",
@@ -16,7 +24,7 @@
     "syntax": "Enter whole page numbers or complete ranges, e.g. 1,5-8.",
     "outside": "Page numbers must start at 1 and not exceed the document length.",
     "invalidPreset": "Could not read the Desk selection. Enter pages or choose all pages explicitly.",
-    "preset": "Pages from Desk are ready. Check them against your file.",
+    "preset": "Pages from Desk are ready. Adjust them before exporting.",
     "range": "Pages to extract",
     "hint": "Separate with commas. Pages are deduplicated in document order. Blank selects all pages.",
     "all": "All pages",
