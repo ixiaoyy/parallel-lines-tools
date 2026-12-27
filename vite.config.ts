@@ -97,7 +97,11 @@ export default defineConfig({
       { find: /^@iconify\/react$/, replacement: '@iconify/react/offline' }
     ]
   },
-  build: { copyPublicDir: false },
+  build: {
+    copyPublicDir: false,
+    // 工作台只加载本机执行模块，不加载工具目录、分析脚本或第三方页面。
+    rollupOptions: { input: ['index.html', 'file-runtime.html'] }
+  },
   define: {
     'process.env': {},
     __APP_VERSION__: JSON.stringify(packageJson.version),

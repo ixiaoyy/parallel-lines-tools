@@ -1,0 +1,170 @@
+import { limits } from '../../pages/tools/office/excel-merge/table';
+import type { Pair, Rules } from '../../pages/tools/office/sheet-reconcile/reconcile';
+import type { PreviewRow, Reply, Request } from '../../pages/tools/office/sheet-reconcile/reconcile.worker';
+import { reasonLabel } from '../../pages/tools/office/sheet-reconcile/wording';
+
+type Headers = [string[], string[]];
+type Failure = 'missing_column' | 'duplicate_column' | 'invalid_rules' | 'file_count' | 'file_size' |
+  'too_large' | 'empty' | 'invalid_file' | 'report_size' | 'timeout' | 'worker_failed';
+type Command = { [K in Request['kind']]: Omit<Extract<Request, {kind: K}>, 'id'> }[Request['kind']];
+type Ask = (command: Command) => Promise<Reply>;
+
+/** 区分列映射与原表异常；原列名仅供本机定位，不放入异常消息。 */
+export class SheetCheckError extends Error {
+  constructor(readonly code: Failure, readonly side?: 'A' | 'B', readonly column?: string) {
+    super(code);
+  }
+}
+
+/** 只按对应侧的实际表头精确映射。关联键和对照字段不能重复占用同一列。 */
+function mapRules(value: unknown, headers: Headers): Rules {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 4 ||
+      !('keys' in value) || !('values' in value) || !('trimKeys' in value) || !('literal' in value) ||
+      typeof value.trimKeys !== 'boolean' || typeof value.literal !== 'boolean') {
+    throw new SheetCheckError('invalid_rules');
+  }
+  const used = [new Set<number>(), new Set<number>()];
+  function column(name: unknown, side: 0 | 1) {
+    if (typeof name !== 'string' || !name.trim()) throw new SheetCheckError('invalid_rules');
+    const index = headers[side].indexOf(name);
+    const label = side === 0 ? 'A' : 'B';
+    if (index < 0) throw new SheetCheckError('missing_column', label, name);
+    if (used[side].has(index)) throw new SheetCheckError('duplicate_column', label, name);
+    used[side].add(index);
+    return index;
+  }
+  function pairs(list: unknown, max: number): Pair[] {
+    if (!Array.isArray(list) || !list.length || list.length > max) throw new SheetCheckError('invalid_rules');
+    return Array.from(list, (pair): Pair => {
+      if (!Array.isArray(pair) || pair.length !== 2) throw new SheetCheckError('invalid_rules');
+      return [column(pair[0], 0), column(pair[1], 1)];
+    });
+  }
+  return { keys: pairs(value.keys, 3), values: pairs(value.values, limits.columns - 1),
+    trimKeys: value.trimKeys, literal: value.literal };
+}
+
+/** 使用原两表核对 Worker，表头、预览和下载都基于同一次读取。取消或失败不交付部分结果。 */
+async function readPair<T>(files: File[], signal: AbortSignal,
+  consume: (headers: Headers, ask: Ask) => Promise<T>): Promise<T> {
+  const cancelled = () => new DOMException('sheet_cancelled', 'AbortError');
+  if (signal.aborted) throw cancelled();
+  if (files.length !== 2) throw new SheetCheckError('file_count');
+  if (files[0].size + files[1].size > limits.bytes) throw new SheetCheckError('file_size');
+  let worker: Worker;
+  try {
+    worker = new Worker(new URL('../../pages/tools/office/sheet-reconcile/reconcile.worker.ts', import.meta.url), { type: 'module' });
+  } catch { throw new SheetCheckError('worker_failed'); }
+  const deadline = Date.now() + 90_000;
+  let sequence = 0;
+  const ask: Ask = async command => {
+    if (signal.aborted) throw cancelled();
+    const id = ++sequence;
+    // 整批共用时限，获取各类示例时不重新计时。
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new SheetCheckError('timeout');
+    return new Promise<Reply>((resolve, reject) => {
+      const abort = () => finish(cancelled());
+      const timer = window.setTimeout(() => finish(new SheetCheckError('timeout')), remaining);
+      function finish(result: Reply | Error) {
+        window.clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        if (result instanceof Error) reject(result);
+        else resolve(result);
+      }
+      signal.addEventListener('abort', abort, { once: true });
+      worker.onerror = worker.onmessageerror = () => finish(new SheetCheckError('worker_failed'));
+      worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+        if (data.id !== id) return;
+        if (data.kind === 'invalidFile') {
+          finish(new SheetCheckError(data.issue === 'tooLarge' ? 'too_large' : 'invalid_file', data.side));
+        } else if (data.kind === 'failed') {
+          const code = { mapping: 'invalid_rules', size: 'too_large', empty: 'empty',
+            reportSize: 'report_size', unexpected: 'worker_failed' } as const;
+          finish(new SheetCheckError(code[data.issue]));
+        } else finish(data);
+      };
+      try { worker.postMessage({ ...command, id }); }
+      catch { finish(new SheetCheckError('worker_failed')); }
+    });
+  };
+  try {
+    const read = await ask({ kind: 'read', files: [files[0], files[1]] });
+    if (read.kind !== 'loaded') throw new SheetCheckError('worker_failed');
+    return await consume([read.tables[0].headers, read.tables[1].headers], ask);
+  } finally { worker.terminate(); }
+}
+
+/** 仅返回 A、B 两表列名用于澄清；不从样例行猜测字段关系。 */
+export async function sheetHeaders(files: File[], signal: AbortSignal): Promise<Headers> {
+  return readPair(files, signal, async headers => headers);
+}
+
+/** 对话预览只取每类问题的一组，明细中的原文、类型和行号由原报告完整保留。 */
+function describe(row: PreviewRow, rules: Rules, headers: Headers, names: string[]) {
+  const short = (text: string) => text.length > 48 ? text.slice(0, 48) + '…' : text;
+  const cell = (item: PreviewRow['keys'][number], showType = false) => {
+    if (item.reason) return reasonLabel[item.reason][0];
+    const type: Record<string, string> = { string: '文本', number: '数字', boolean: '布尔', date: '日期' };
+    return item.type === 'blank' ? '空值' : short(item.text) + (showType ? '（' + type[item.type] + '）' : '');
+  };
+  const lines = row.sources.map(({ count, lines }, side) =>
+    names[side] + ' 第 ' + lines.join('、') + ' 行' + (count > lines.length ? '等共 ' + count + ' 行' : ''));
+  const side = row.sources[0].count ? 0 : 1;
+  const keys = row.keys.map((value, i) => short(headers[side][rules.keys[i][side]]) + ' ' + cell(value));
+  const label = keys.join('、') + '：';
+  const change = row.changes[0];
+  if (change) {
+    const types = change.a.type !== change.b.type || change.a.text === change.b.text;
+    return label + lines[0] + '的' + short(change.aLabel) + '为 ' + cell(change.a, types) +
+      '，' + lines[1] + '的' + short(change.bLabel) + '为 ' + cell(change.b, types) +
+      (row.changes.length > 1 ? '，另有 ' + (row.changes.length - 1) + ' 列不同' : '') + '。';
+  }
+  if (row.status === 'onlyA' || row.status === 'onlyB') return label + '只在' + lines[side] + '找到。';
+  const locations = lines.filter((_, i) => row.sources[i].count);
+  const reasons = row.reasons.map(reason => reasonLabel[reason][0]);
+  const note = row.notes[0];
+  if (note) reasons.push(names[note.side] + ' 第 ' + note.line + ' 行 ' + short(note.label));
+  return label + [...locations, ...reasons].join('，') + '。';
+}
+
+/** 在本机按用户确认的四项规则精确核对。只有完整五表工作簿生成后才返回摘要与示例。 */
+export async function checkSheets(files: File[], rules: unknown, signal: AbortSignal) {
+  return readPair(files, signal, async (headers, ask) => {
+    const mapped = mapRules(rules, headers);
+    const result = await ask({ kind: 'compare', rules: mapped });
+    if (result.kind !== 'compared') throw new SheetCheckError('worker_failed');
+    const { same, changed, onlyA, onlyB, review } = result.counts;
+    const names = files.map((file, i) => files[0].name === files[1].name ? '第 ' + (i + 1) + ' 份文件' : '《' + file.name + '》');
+    const fields = mapped.values.map(([a, b]) => headers[0][a] === headers[1][b] ? headers[0][a]
+      : headers[0][a] + ' / ' + headers[1][b]);
+    const compared = fields.length > 2 ? fields[0] + '等 ' + fields.length + ' 列' : fields.join('、');
+    const issues = [
+      changed && changed + ' 组的' + compared + '存在差异',
+      onlyA + onlyB && (onlyA + onlyB) + ' 组只在一份文件中出现',
+      review && review + ' 组待复核'
+    ].filter(Boolean);
+    const summary = (issues.length ? issues.join('，') + '。' + (same ? '另有 ' + same + ' 组一致。' : '')
+      : '共 ' + same + ' 组记录，' + compared + '全部一致。') +
+      (result.unresolved.some(Boolean) ? '有记录无法确定对应关系，详见待复核原行。' : '');
+    const details: string[] = [];
+    for (const filter of ['changed', 'onlyA', 'onlyB', 'review'] as const) {
+      if (!result.counts[filter]) continue;
+      // 首页可能全部一致，不能因此漏掉后页的差异或待复核项。
+      let row = result.page.rows.find(item => item.status === filter);
+      if (!row) {
+        const page = await ask({ kind: 'page', filter, index: 0 });
+        if (page.kind !== 'page' || !page.page.rows.length) throw new SheetCheckError('worker_failed');
+        row = page.page.rows[0];
+      }
+      details.push(describe(row, mapped, headers, names));
+    }
+    const output = await ask({ kind: 'export', zh: true });
+    if (output.kind !== 'export' || !output.buffer.byteLength) throw new SheetCheckError('worker_failed');
+    const label = fields[0].replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').slice(0, 32);
+    const file = new File([output.buffer], label + (fields.length > 1 ? '等' : '') + '核对明细.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    return { file, summary, details };
+  });
+}

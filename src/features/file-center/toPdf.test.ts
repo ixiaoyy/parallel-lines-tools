@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { convertSources, wrapBody } from './pdfPages';
+import { pdfInputs, toPdf } from './toPdf';
+
+const source = (name: string, value = '示例正文') => new File([value], name);
+
+/** 只记录主线程向 Worker 的交接和释放；实际绘制、解码与 PDF 回读由浏览器验收。 */
+function intercept() {
+  const sent = vi.fn();
+  const terminated = vi.fn();
+  vi.stubGlobal('Worker', class {
+    postMessage = sent;
+    terminate = terminated;
+  });
+  return { sent, terminated };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('file center PDF', () => {
+  it('preserves line breaks, tabs and Unicode at wrapping boundaries', () => {
+    const lines = [...wrapBody('甲乙旅🧭丙\r\n\n末尾\t字', 4, line => Array.from(line).length)];
+    expect(lines).toEqual(['甲乙旅🧭', '丙', '', '末尾  ', '  字']);
+  });
+
+  it('refuses an empty batch, unsupported or empty files, and a 21st file before spawning', async () => {
+    const { sent } = intercept();
+    for (const files of [[], [source('item.gif')], [source('empty.docx', '')], Array(21).fill(source('a.png'))]) {
+      await expect(toPdf(files, new AbortController().signal)).rejects.toThrow();
+    }
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('passes mixed input in order and terminates on cancellation', async () => {
+    const { sent, terminated } = intercept();
+    const signal = new AbortController();
+    const files = pdfInputs.map(ext => source('same.' + ext.toUpperCase()));
+    const job = toPdf(files, signal.signal);
+    expect(sent).toHaveBeenCalledWith(files.map((file, i) => ({
+      file, imageType: ['image/png', 'image/jpeg', 'image/jpeg', 'image/webp', '', ''][i]
+    })));
+    signal.abort();
+    await expect(job).rejects.toMatchObject({ name: 'AbortError' });
+    expect(terminated).toHaveBeenCalledOnce();
+    await expect(toPdf(files, signal.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sent).toHaveBeenCalledOnce();
+  });
+
+  it('terminates an unresponsive conversion instead of delivering a late result', async () => {
+    vi.useFakeTimers();
+    const { terminated } = intercept();
+    const job = toPdf([source('a.txt')], new AbortController().signal);
+    vi.advanceTimersByTime(120_000);
+    await expect(job).rejects.toThrow('pdf_failed');
+    expect(terminated).toHaveBeenCalledOnce();
+  });
+
+  it('never synthesizes a default page or skips a corrupt source', async () => {
+    await expect(convertSources([])).rejects.toThrow('pdf_empty');
+    await expect(convertSources([{ file: source('blank.txt', '  \n'), imageType: '' }])).rejects.toThrow('noText');
+    await expect(convertSources([{ file: source('bad.docx'), imageType: '' }])).rejects.toThrow();
+    await expect(convertSources([
+      { file: source('bad.png'), imageType: 'image/png' }, { file: source('ok.txt'), imageType: '' }
+    ])).rejects.toThrow('invalidImage');
+  });
+});

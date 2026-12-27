@@ -1,0 +1,62 @@
+const deskOrigin = 'https://pingxingxian.space';
+const handshake = 'pingx-file-center:v1';
+let active = false;
+
+/** 只处理工作台交给本页的 File 副本。不解析 URL 参数，不读取登录信息或访问业务接口。 */
+async function run(data: unknown, signal: AbortSignal) {
+  if (!data || typeof data !== 'object' || !('op' in data) || !('files' in data) ||
+      !Array.isArray(data.files) || !data.files.length || !data.files.every(file => file instanceof File))
+    throw new Error('invalid');
+  const files: File[] = data.files;
+  if (data.op === 'pdf' && Object.keys(data).length === 2) {
+    const { toPdf } = await import('./toPdf');
+    return { file: await toPdf(files, signal) };
+  }
+  if (files.length !== 2) throw new Error('invalid');
+  if (data.op === 'headers' && Object.keys(data).length === 2) {
+    const { sheetHeaders } = await import('./checkSheets');
+    return { headers: await sheetHeaders(files, signal) };
+  }
+  if (data.op === 'check' && 'rules' in data && Object.keys(data).length === 3) {
+    const { checkSheets } = await import('./checkSheets');
+    return checkSheets(files, data.rules, signal);
+  }
+  throw new Error('invalid');
+}
+
+/** 每个临时窗口只接受一次指定父窗口的握手。所有数据都在专用端口传输，完成后不接受复用。 */
+function connect(event: MessageEvent) {
+  if (active || parent === window || event.source !== parent || event.origin !== deskOrigin ||
+      event.data !== handshake || event.ports.length !== 1) return;
+  active = true;
+  window.removeEventListener('message', connect);
+  const port = event.ports[0];
+  const request = new AbortController();
+  const finish = () => {
+    request.abort();
+    clearTimeout(timer);
+    port.close();
+  };
+  const timer = window.setTimeout(finish, 130000);
+  window.addEventListener('pagehide', finish, { once: true });
+  port.onmessageerror = finish;
+  port.onmessage = async ({ data }) => {
+    port.onmessage = cancel => { if (cancel.data === 'cancel') finish(); };
+    try {
+      const result = await run(data, request.signal);
+      if (!request.signal.aborted) port.postMessage({ ok: true, ...result });
+    } catch (error) {
+      // 不跨域转发异常对象、文件名、原文或调试信息。
+      const reason = error instanceof Error ? error.message : '';
+      const rules = ['missing_column', 'duplicate_column', 'invalid_rules'];
+      if (!request.signal.aborted) port.postMessage({ ok: false,
+        reason: rules.includes(reason) ? 'mapping' : 'failed' });
+    } finally {
+      finish();
+    }
+  };
+  port.postMessage(handshake);
+}
+
+window.addEventListener('message', connect);
+export {};
