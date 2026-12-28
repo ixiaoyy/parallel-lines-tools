@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { requestFileReview } from './review';
 import { executeTask, type FileTask, type Result } from './execute';
-import { repeatRequest, type Plan } from './intent';
+import { continuesPdf, repeatRequest, type Plan } from './intent';
 import PlayCircleOutline from '@mui/icons-material/PlayCircleOutline';
 import questionMark from '../../assets/workbench/question.svg';
 import { PaperStack } from './PaperStack';
@@ -147,27 +147,31 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     }
   }
 
-  /** 文件可先于或晚于要求送达。更换整批附件时撤下旧引用，避免把新问题套在旧文件上。 */
+  /** 只有明确追加才保留上一版 PDF，换批重跑也不能带上旧成品。 */
   function submit() {
     if (!canSend || controller.current) return;
     const text = draft.trim();
     const state = session.current;
+    // 先说追加、下一条再发附件时，不能把已处理过的原件重复拼入上一版。
+    const waitingForAddition = !uploads.length && state.last?.type === 'application/pdf' &&
+      !!state.previous && continuesPdf(text);
+    if (waitingForAddition) state.messages = [];
+    const goal = [uploads.length ? state.pendingGoal : '', text].filter(Boolean).join('，');
     if (uploads.length) {
       state.files = uploads;
-      state.last = undefined;
-      if (!repeatRequest(text)) state.previous = undefined;
+      if (state.last?.type !== 'application/pdf' || !continuesPdf(goal)) state.last = undefined;
+      if (!repeatRequest(goal)) state.previous = undefined;
       if (!state.pendingGoal) state.messages = [];
     }
     onActivity(true);
     append({ mine:true, files:uploads, text });
     setDraft(''); setUploads([]); setReview(undefined);
     if (text) state.messages.push('用户：' + text);
-    if (!state.files.length) {
+    if (!state.files.length || waitingForAddition) {
       state.pendingGoal = text;
       append({text:say('把要处理的文件发来吧。', 'Please attach the files.')});
       return;
     }
-    const goal = [state.pendingGoal, text].filter(Boolean).join('，');
     state.pendingGoal = '';
     void execute({ text:goal, messages:state.messages.slice(-6), files:state.files, last:state.last, previous:state.previous, english });
   }

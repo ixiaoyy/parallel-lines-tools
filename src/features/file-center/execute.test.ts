@@ -1,8 +1,45 @@
 import { describe, expect, it } from 'vitest';
 import { executeTask, validatePlan } from './execute';
-import { localPlan, simplePdf } from './intent';
+import { continuesPdf, localPlan, simplePdf } from './intent';
 
 describe('文件中心与工作台共用的处理约定', () => {
+  it('按附件顺序混排现有 PDF 与转换件，并对合成结果选页', () => {
+    const types = ['docx', 'pdf', 'png', 'txt', 'pdf'];
+    const plan = localPlan('把这些文件合成一份PDF，再取第2、4页', types, null);
+    expect(validatePlan(plan, types, null).steps).toEqual([
+      { op: 'pdf', from: ['f1', 'f2', 'f3', 'f4', 'f5'] },
+      { op: 'extract', from: ['s1'], pages: '2,4' }
+    ]);
+    const mix = { steps: [{ op:'pdf', from:['f2','f1'] }] };
+    expect(validatePlan(mix, ['png','pdf'], null)).toEqual(mix);
+    for (const formats of [['xlsx','pdf'], ['other','pdf'], ['pdf','pdf']]) {
+      expect(() => validatePlan(mix, formats, null)).toThrow('invalid_file_action');
+    }
+  });
+
+  it('新附件只有明确补件才带上旧成品，含额外条件时不擅自裁掉条件', () => {
+    expect(localPlan('把这张图片追加到上一版末尾', ['png'], 'pdf')?.steps)
+      .toEqual([{op:'pdf',from:['last','f1']}]);
+    expect(localPlan('把附件放在刚才的 PDF 前面', ['pdf','pdf'], 'pdf')?.steps)
+      .toEqual([{op:'merge',from:['f1','f2','last']}]);
+    expect(localPlan('追加到末尾', ['docx'], 'pdf')?.steps[0].from).toEqual(['last','f1']);
+    for (const text of ['不要追加到上一版','如何追加到上一版','把图片追加到这份PDF','这批也一样','合并成一份PDF']) {
+      expect(continuesPdf(text)).toBe(false);
+    }
+    expect(localPlan('把图片追加到上一版末尾并加水印',['png'],'pdf')).toBeUndefined();
+    expect(localPlan('把图片追加到上一版末尾',['png'],null)).toBeUndefined();
+  });
+
+  it('补件规划遗漏新附件或上一版时不交付半份结果', async () => {
+    const files = [new File(['1'],'a.txt'), new File(['2'],'b.png')];
+    const last = new File(['3'],'old.pdf');
+    for (const from of [['last','f1'],['f1','f2']]) {
+      await expect(executeTask({files, last, text:'把附件追加到上一版', messages:[],
+        decision:{steps:[{op:'pdf',from}]}
+      }, new AbortController().signal)).rejects.toThrow('invalid_file_action');
+    }
+  });
+
   it('组合转换、抽取及对上次结果的追问，不吞掉其他要求', () => {
     expect(simplePdf('把文件转pdf')).toBe(true);
     for (const text of ['如何把文件转pdf', '不要转 PDF', '把文件转 PDF 并翻译', '转成两个 PDF']) {

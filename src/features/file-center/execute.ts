@@ -1,4 +1,5 @@
-import { formatOf, localPlan, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
+import { continuesPdf, formatOf, localPlan, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
+import { pdfInputs } from './toPdf'
 
 export type Result = {
   text: string
@@ -19,7 +20,6 @@ export type FileTask = {
   english?: boolean
 }
 
-const convertible = ['txt', 'docx', 'png', 'jpg', 'jpeg', 'webp']
 const sheet = (format: string) => format === 'csv' || format === 'xlsx'
 const invalid = () => new Error('invalid_file_action')
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
@@ -53,7 +53,9 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
     const inputs = from.map(ref => sources.get(ref)!)
     const count = Object.keys(step).length
     sources.set('s' + (i + 1), step.op === 'check' ? 'xlsx' : 'pdf')
-    if (step.op === 'pdf' && count === 2 && inputs.every(f => convertible.includes(f))) return { op: 'pdf', from }
+    // 模型只需描述成品顺序。已有 PDF 保留原页，纯 PDF 仍由 merge 处理。
+    if (step.op === 'pdf' && count === 2 && inputs.some(f => f !== 'pdf') &&
+        inputs.every(f => f === 'pdf' || pdfInputs.includes(f))) return { op: 'pdf', from }
     if (step.op === 'merge' && count === 2 && from.length >= 2 && inputs.every(f => f === 'pdf')) return { op: 'merge', from }
     if (step.op === 'extract' && count === 3 && from.length === 1 && inputs[0] === 'pdf' &&
       typeof step.pages === 'string' && step.pages && step.pages.length <= 512) {
@@ -84,11 +86,11 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal): Promise
       const { summary, details, file } = await checkSheets(input, step.rules, signal)
       result = { file, details, text: summary }
     } else if (step.op === 'pdf') {
-      const { toPdf } = await import('./toPdf')
+      const { assemblePdf } = await import('./assemblePdf')
       const text = input.some(file => /\.(docx|txt)$/i.test(file.name))
       bodyCopy ||= text
       wordSource ||= input.some(file => /\.docx$/i.test(file.name))
-      result = { text: '', file: await toPdf(input, signal), pages: text ? undefined : input.length }
+      result = { text: '', ...await assemblePdf(input, signal, task.english) }
     } else {
       const { processPdf } = await import('./pdfOperations')
       const action = step.op === 'merge' ? { op: 'merge' as const } : { op: 'extract' as const, pages: step.pages }
@@ -107,9 +109,10 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal): Promise
     }
   }
   if (bodyCopy && result.file?.type === 'application/pdf') {
+    // 混排保留原有 PDF 页的文字层，转换限制只适用于本次从文档生成的正文。
     result.text = wordSource
-      ? (task.english ? 'Word layout and illustrations are not retained. Text is not selectable.' : '这是正文版 PDF，不含 Word 原版式和插图，文字不可选中。')
-      : (task.english ? 'Text in this PDF is not selectable.' : '这份 PDF 中的文字不可选中。')
+      ? (task.english ? 'Word layout and illustrations are not retained. Converted text is not selectable.' : 'Word 仅保留正文，不含原版式和插图。转换后的正文不可选中。')
+      : (task.english ? 'Converted text is not selectable.' : '从文本文件转换的正文不可选中。')
   }
   return { ...result, plan }
 }
@@ -149,6 +152,11 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   }
   try {
     const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf)
+    // 补件计划必须同时使用上一版和全部新附件。缺失引用时不能交付看似成功的残件。
+    if (continuesPdf(text)) {
+      const refs = new Set(plan.steps.flatMap(step => step.from))
+      if (pdf !== 'pdf' || !refs.has('last') || !files.every((_, i) => refs.has('f' + (i + 1)))) throw invalid()
+    }
     return await perform(task, plan, signal)
   } catch (err) {
     if (tables && err instanceof Error && ['missing_column', 'duplicate_column'].includes(err.message)) {

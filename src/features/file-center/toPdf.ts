@@ -4,12 +4,13 @@ const formats = new Map([
   ['webp', 'image/webp'], ['txt', ''], ['docx', '']
 ]);
 export const pdfInputs: readonly string[] = [...formats.keys()];
+export const pdfBatchBytes = 100 * 1024 * 1024;
 export type PdfSource = { file: File; imageType: string };
 
 /** 一次生成一份 PDF；任一来源失败即整批终止，不跳过原件，也不在主线程解压或绘制。 */
 export async function toPdf(files: File[], signal: AbortSignal): Promise<File> {
   if (signal.aborted) throw new DOMException('pdf_cancelled', 'AbortError');
-  if (!files.length || files.length > 20 || files.reduce((sum, file) => sum + file.size, 0) > 100 * 1024 * 1024)
+  if (!files.length || files.length > 20 || files.reduce((sum, file) => sum + file.size, 0) > pdfBatchBytes)
     throw new Error('pdf_batch');
   const sources = files.map(file => {
     const ext = /\.([^.]+)$/.exec(file.name)?.[1].toLowerCase();

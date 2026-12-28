@@ -10,6 +10,15 @@ export type Step =
 export type Plan = { steps: Step[] }
 export type Context = { messages: string[]; formats: string[]; last: string | null }
 
+/** 只在用户明确要把新附件接到上一版时保留 PDF；换批、否定或咨询不能引用旧文件。 */
+export function continuesPdf(text: string) {
+  const value = text.normalize('NFKC').replace(/\s/g, '')
+  if (/不|别|取消|无需|怎么|如何|能否|可以吗|[?？]/.test(value)) return false
+  if (/^(?:请|帮我|再)*(?:追加|附加)(?:到)?(?:末尾|最后面?|后面)?[。!]*$/.test(value)) return true
+  return /(?:追加|附加|加到|放到|放在|接到|接在|插到|插入|拼到|并入|合并到)/.test(value) &&
+    /(?:上一版|上一个|上一份|上次的|刚才的|刚生成的|之前的)/.test(value)
+}
+
 /** 有新附件、无新要求时沿用上轮；有其他条件则按新要求重新判断。 */
 export function repeatRequest(text: string) {
   return !text.trim() || /^(?:这(?:批|两份|些)也一样|这(?:批|些)也按刚才的来|照刚才的做|同样处理)[。！!]*$/.test(text.trim())
@@ -69,6 +78,15 @@ function mergeRequest(message: string) {
   return /^(?:合并|拼接)(?:这|那)?(?:两份|两个|些|几份|几个|多份)?(?:pdf|文件)(?:文件)?$/i.test(message) || /^(?:把|将)?(?:(?:这些|这两份|两个|两份|这几个|所有|全部|多份|几个)?(?:pdf|文件))?(?:按顺序|按文件顺序)?(?:合成|合并|合在一起|拼成)(?:为|成)?(?:一份|一个|1个|1份)?(?:pdf|文件)?$/i.test(message)
 }
 
+/** 仅匹配整句明确的首尾位置。指定中间页或另有要求时交回规划，不能擅自改成末尾。 */
+function placement(part: string) {
+  if (/^(?:追加|附加)(?:到)?(?:末尾|最后面?|后面)?$/.test(part)) return 'last'
+  const request = /^(?:把|将)?(?:(?:这|那|新|刚上传的)?(?:一|两|几)?(?:个|份|张|些|批)?(?:新)?(?:附件|文件|图片|图|照片|文档|材料|PDF|Word|它们|它))?(追加|附加|加|放|接|插入|插|拼|并入|合并)(?:到|在|至)?(?:上一版|上一个|上一份|上次的|刚才的|刚生成的|之前的)(?:的)?(?:PDF|文件|成品|文档|结果)?(?:的)?(前面|开头|最前面|首页前|后面|最后|末尾|尾部|最后面)?$/i.exec(part)
+  if (!request) return
+  if (request[2]) return /前|开头/.test(request[2]) ? 'first' : 'last'
+  if (/追加|附加|接/.test(request[1])) return 'last'
+}
+
 /** 将明确要求编译为依赖前一步成品的操作，首个与后续文件共用同一格式校验。 */
 export function localPlan(text: string, formats: string[], last: string | null, previous?: Plan): Plan | undefined {
   const from = formats.map((_, i) => 'f' + (i + 1))
@@ -84,7 +102,11 @@ export function localPlan(text: string, formats: string[], last: string | null, 
         : pdfs && formats.length === 1 ? 'f1' : undefined
       if (!source) return
       steps.push({ op: 'extract', from: [source], pages: selection.pages })
-    } else if (index === 0 && (simplePdf(part) || (pdfs && mergeRequest(part)))) {
+    } else if (index === 0 && last === 'pdf' && !previous && continuesPdf(part)) {
+      const where = placement(part)
+      if (!where || !from.length || from.length >= 20) return
+      steps.push({ op: pdfs ? 'merge' : 'pdf', from: where === 'first' ? [...from, 'last'] : ['last', ...from] })
+    } else if (index === 0 && (simplePdf(part) || ((pdfs || /pdf/i.test(part)) && mergeRequest(part)))) {
       if (!formats.length || (pdfs && formats.length < 2)) return
       steps.push({ op: pdfs ? 'merge' : 'pdf', from })
     } else break
