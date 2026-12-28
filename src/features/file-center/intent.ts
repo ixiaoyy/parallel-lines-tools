@@ -1,0 +1,105 @@
+export type Check = {
+  keys: [string, string][]; values: [string, string][]
+  trimKeys: boolean; literal: boolean; tolerance?: string
+}
+export type Step =
+  | { op: 'pdf'; from: string[] }
+  | { op: 'merge'; from: string[] }
+  | { op: 'extract'; from: string[]; pages: string }
+  | { op: 'check'; from: string[]; rules: Check }
+export type Plan = { steps: Step[] }
+export type Context = { messages: string[]; formats: string[]; last: string | null }
+
+/** 有新附件、无新要求时沿用上轮；有其他条件则按新要求重新判断。 */
+export function repeatRequest(text: string) {
+  return !text.trim() || /^(?:这(?:批|两份|些)也一样|这(?:批|些)也按刚才的来|照刚才的做|同样处理)[。！!]*$/.test(text.trim())
+}
+
+const clean = (s: string) => s.normalize('NFKC').trim().replace(/[\s，,、。!！]+$/g, '')
+const start = /^(?:麻烦|请)?(?:你)?(?:帮我|给我|帮忙)?(?:直接)?(?:把|将)?/
+const pdf = /^(?:(?:这|那)?(?:些|几份|两个|两份|一份|个|份|批|张|两张|几张)?(?:附件|文件|图片|图|照片|文档|word|docx|txt|材料|它们|它))?(?:都|一起|直接|先|合在一起|合并)?(?:转|转为|转成|转到|转换为|转换成|转换|生成|做成|导出为|导出成|另存为)(?:一个|一份|1个|1份)?pdf(?:文件|文档|格式)?$/i
+
+/** 明确的转换要求走本机捷径。必须整句匹配，不能把附加条件、提问或否定指令截成转 PDF。 */
+export function simplePdf(text: string) {
+  const query = clean(text).replace(/\s+/g, '').replace(start, '')
+  return pdf.test(query) || /^convert(?:the|these|this)?(?:images?|files?|documents?)?topdf$/i.test(query)
+}
+
+/** 仅在用户明确说出字段和相等关系时直达；列名来自原句，不假定业务领域和列顺序。 */
+function namedPairs(raw: string): [string, string][] | undefined {
+  if (!raw || /[?？;:；：+=<>≠%≤≥]|不含|忽略|剔除|以内|大于|小于|超过|误差|容差|允许|排除|差额|差值|偏差|不得|绝对|筛选|正则|仅限|至少|最多|不超过|只统计/.test(raw)) return
+  // 两侧异名不能把整段口述误当成列名。需要理解映射时留给会话，不生成错误的同列规则。
+  if (/对应|第一[份张]|第二[份张]|分别|映射|另一/.test(raw)) return
+  const names = raw.split(/、|,|和|以及|与/).map(name => name.trim().replace(/^[「『\u201c"']|[」』\u201d"']$/g, ''))
+  if (!names.every(name => !!name && name.length <= 80 && !/[\r\n]/.test(name))) return
+  return names.map(name => [name, name])
+}
+
+/** 业务词完全由对话提供。换一个字段时保留本轮已经确认的关联条件，不切换匹配口径。 */
+export function explicitComparison(text: string, previous?: Check): Check | undefined {
+  const tolerance = clean(text).match(/(?:,?\s*(?:绝对)?(?:相差|差额|差值|误差)(?:超过|大于)\s*(\d+(?:\.\d{1,2})?)\s*元?(?:才|就)?(?:算|视为|标为|算作|标记为)?(?:不一致|有问题|问题|差异|异常|有差异)?)$/)
+  const query = clean(text).slice(0, tolerance?.index).replace(start, '')
+    .replace(/^(?:这|那)?(?:两个|两份|两张|2个|2份|2张)(?:文件|表格|表|附件|excel|csv)[,\s]*/i, '')
+  const request = query.match(/^(?:(?:以|按照|按|用|根据)\s*(.+?)(?:为准|为键|作为关联键|进行匹配|匹配|关联|对齐)?\s*,?\s*)?(?:再|改为|换成|只|再帮我)?(?:检查|查|核对|比对|比较|对比|看看|看|找出|核实)(?:一下|下)?\s*(.+?)(?:是否一致|是不是一致|一不一致|是否相同|有没有问题|有无差异|是否有差异|有没有差异|是否一样|对不对|的差异|有无问题|是否有问题)?[?？]?$/)
+  if (!request) return
+  const keys = request[1] ? namedPairs(request[1]) : previous?.keys
+  const values = namedPairs(request[2])
+  if (!keys || !values) return
+  if (keys.length > 3 || values.length > 99) return
+  const limit = tolerance?.[1] ?? (!request[1] && previous?.tolerance)
+  return { keys, values, trimKeys: previous?.trimKeys ?? false, literal: previous?.literal ?? false,
+    ...(limit ? { tolerance: limit } : {}) }
+}
+
+/** 只保留格式枚举，不向工作台或模型发送文件名、表头、表内数字。 */
+export function formatOf(file: File): string {
+  return /\.(csv|xlsx|png|jpe?g|webp|txt|docx|pdf)$/i.exec(file.name)?.[1].toLowerCase() ?? 'other'
+}
+
+/** 用整句识别明确页码，绝不把用户未写完的限制解释成整份导出。 */
+function requestedPages(value: string) {
+  const input = clean(value).replace(/\s/g, '').replace(start,'')
+  const match = /^(?:从)?(原件|原文件|刚才的|刚生成的|合并后的|这份|上次的|上一个)?(?:pdf|文件|里|中|的)*(?:再|然后)?(?:只)?(?:提取|保留|抽取|取出|取|导出|拆出|留)(?:第)?([\d、,，至到ー–—~\-页和第]+)页$/i.exec(input)
+  if (!match) return
+  const pages = match[2].replace(/[页第]/g, '').replace(/[、和，]/g, ',').replace(/[至到ー–—~]/g,'-')
+  if (/^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(pages)) return { pages, original: /原件|原文件/.test(match[1] ?? '') }
+}
+
+function mergeRequest(message: string) {
+  return /^(?:合并|拼接)(?:这|那)?(?:两份|两个|些|几份|几个|多份)?(?:pdf|文件)(?:文件)?$/i.test(message) || /^(?:把|将)?(?:(?:这些|这两份|两个|两份|这几个|所有|全部|多份|几个)?(?:pdf|文件))?(?:按顺序|按文件顺序)?(?:合成|合并|合在一起|拼成)(?:为|成)?(?:一份|一个|1个|1份)?(?:pdf|文件)?$/i.test(message)
+}
+
+/** 将明确要求编译为依赖前一步成品的操作，首个与后续文件共用同一格式校验。 */
+export function localPlan(text: string, formats: string[], last: string | null, previous?: Plan): Plan | undefined {
+  const from = formats.map((_, i) => 'f' + (i + 1))
+  const pdfs = formats.length > 0 && formats.every(f => f === 'pdf')
+  const command = clean(text).replace(/\s/g, '').replace(start, '').replace(/^先/, '')
+  const parts = command.split(/,?(?:然后|之后|接着|再)(?:从中)?/).filter(Boolean)
+  const steps: Step[] = []
+  for (const [index, part] of parts.entries()) {
+    const selection = requestedPages(part)
+    if (selection) {
+      if (selection.original && index) return
+      const source = index ? 's' + index : last === 'pdf' && !selection.original ? 'last'
+        : pdfs && formats.length === 1 ? 'f1' : undefined
+      if (!source) return
+      steps.push({ op: 'extract', from: [source], pages: selection.pages })
+    } else if (index === 0 && (simplePdf(part) || (pdfs && mergeRequest(part)))) {
+      if (!formats.length || (pdfs && formats.length < 2)) return
+      steps.push({ op: pdfs ? 'merge' : 'pdf', from })
+    } else break
+  }
+  if (steps.length && steps.length === parts.length && steps.length <= 8) return { steps }
+  if (formats.length !== 2 || !formats.every(f => /^(xlsx|csv)$/.test(f))) return
+  const prior = previous?.steps.at(-1)
+  const check = prior?.op === 'check' ? prior.rules : undefined
+  const rules = explicitComparison(text, check)
+  if (rules) return { steps: [{ op: 'check', from, rules }] }
+  if (!check) return
+  const limit = /^(?:把)?(?:容差|阈值|误差|允许误差|差额)(?:改成|调整为|改为|设为|为|是)?(\d+(?:\.\d{1,2})?)元?$/.exec(command)
+  if (limit) return { steps: [{ op: 'check', from, rules: { ...check, tolerance: limit[1] } }] }
+  if (/^(?:改为|改成)?(?:必须)?(?:完全一致|严格一致|不允许误差)$/.test(command)) {
+    const { tolerance: _, ...exact } = check
+    return { steps: [{ op: 'check', from, rules: exact }] }
+  }
+}

@@ -29,10 +29,13 @@ try {
       const prefix = process.env.TOOLBOX_SMOKE_SCREENSHOT_DIR;
       if (prefix) await page.screenshot({ path: path.join(prefix, `before-${width}.png`) });
       release();
-      await page.locator('main').getByRole('combobox').waitFor();
+      await page.locator('main').getByRole('textbox', { name: '消息' }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(await page.locator('main').first().evaluate((el) => getComputedStyle(el).backgroundColor), color);
       if (prefix) await page.screenshot({ path: path.join(prefix, `after-${width}.png`) });
+      await page.getByRole('link', {name:'搜索与收藏'}).click();
+      await page.locator('main').getByRole('combobox').waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     } finally {
       release();
       await context.close();

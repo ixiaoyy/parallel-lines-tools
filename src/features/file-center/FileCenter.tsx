@@ -1,0 +1,236 @@
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { requestFileReview } from './review';
+import { executeTask, type FileTask, type Result } from './execute';
+import { repeatRequest, type Plan } from './intent';
+import { PaperStack } from './PaperStack';
+import './file-center.css';
+
+type Turn = {
+  text: string;
+  mine?: boolean;
+  files?: File[];
+  details?: string[];
+  attachment?: { name: string; url: string; size: number; pages?: number };
+};
+type Session = {
+  files: File[]; messages: string[]; last?: File; previous?: Plan; pendingGoal: string
+};
+
+const newSession = (): Session => ({ files: [], messages: [], pendingGoal: '' });
+
+/** 复用已核对的操作错误含义。展示处理失败不隐式升级到付费解释。 */
+function feedback(reason: unknown, en: boolean) {
+  const code = reason instanceof Error ? reason.message : '';
+  const errors: Record<string, string[]> = {
+    outside: ['页码必须从 1 开始，且不能超过原件页数。', 'Page numbers must start at 1 and cannot exceed the page count.'],
+    syntax: ['页码格式不完整，请用正整数和范围，例如 1,5-8。', 'Enter page numbers or ranges, for example 1,5-8.'],
+    encrypted: ['文件受密码保护，请使用已获授权的未加密副本。', 'This file is password protected. Use an authorized unencrypted copy.'],
+    restricted: ['文件含表单、签名或权限限制。为避免丢失内容，请改用普通 PDF 副本。', 'Use a plain PDF without forms, signatures or restrictions.'],
+    file_review_unknown: ['请求可能已提交，未自动重试。请先核对钱包记录。', 'The request may have been submitted. Check your wallet before retrying.'],
+    file_review_cancelled: ['已取消。', 'Cancelled.'],
+    file_review_not_sent: ['未能准备本次请求，尚未发送。', 'The request was not sent.'],
+    file_review_unavailable: ['未连接工作台。请检查弹窗权限和两站版本。', 'Desk unavailable. Check pop-up permissions and site versions.']
+  };
+  return (Object.hasOwn(errors, code) && errors[code][en ? 1 : 0]) ||
+    (en ? 'Could not complete the operation. Check the files and try again.' : '无法完成处理，请重新选择文件或重试。');
+}
+
+function bytes(n: number) {
+  return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+}
+
+function FileName({file}: {file: Pick<File,'name'|'size'> & {pages?:number}}) {
+  const { i18n } = useTranslation();
+  const ext = file.name.split('.').pop()?.toUpperCase() || '';
+  const color = ext === 'PDF' ? 'red' : ['CSV','XLSX'].includes(ext) ? 'green' : 'blue';
+  return <>
+    <span className={'fc-paper ' + color} aria-hidden="true"><b>{ext.slice(0, 5)}</b></span>
+    <span className="fc-name"><strong>{file.name}</strong><small>{file.pages ? file.pages +
+      (i18n.resolvedLanguage === 'zh' ? ' 页 · ' : ' pp · ') : ''}{bytes(file.size)}</small></span>
+  </>;
+}
+
+/** 一次任务里的原件、上一份成品和下载地址都只保留在本页；切换导航不重建任务。 */
+export default function FileCenter() {
+  const { i18n } = useTranslation();
+  const english = i18n.resolvedLanguage !== 'zh';
+  const say = (zh: string, en: string) => english ? en : zh;
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [uploads, setUploads] = useState<File[]>([]);
+  const [draft, setDraft] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState<{ task: FileTask; context: NonNullable<Result['review']> }>();
+  const session = useRef(newSession());
+  const controller = useRef<AbortController | undefined>(undefined);
+  const urls = useRef<string[]>([]);
+  const input = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const append = (turn: Turn) => setTurns(items => [...items, turn]);
+  const active = turns.length > 0;
+  const canRepeat = uploads.length > 0 && !!session.current.previous && !draft.trim();
+  const canSend = !busy && (!!draft.trim() || canRepeat || (uploads.length > 0 && !!session.current.pendingGoal));
+
+  function cleanup() {
+    controller.current?.abort();
+    controller.current = undefined;
+    urls.current.forEach(url => URL.revokeObjectURL(url));
+    urls.current = [];
+  }
+  function clear() {
+    cleanup();
+    session.current = newSession();
+    setTurns([]); setUploads([]); setDraft(''); setReview(undefined); setBusy(false);
+    field.current?.focus();
+  }
+  useEffect(() => cleanup, []);
+  useEffect(() => {
+    const area = log.current;
+    if (area) area.scrollTop = area.scrollHeight;
+  }, [turns, busy, review]);
+
+  function addFiles(list: FileList | null) {
+    if (controller.current || !list?.length) return;
+    const additions = Array.from(list);
+    setUploads(prior => [...prior, ...additions]);
+    setReview(undefined);
+    field.current?.focus();
+  }
+
+  /** 只有本人点击核对费用才打开主站；传到对话窗口的材料仅限对话要求和格式枚举。 */
+  async function execute(task: FileTask, context?: NonNullable<Result['review']>) {
+    if (controller.current) return;
+    const operation = new AbortController();
+    controller.current = operation;
+    const { signal } = operation;
+    setBusy(true); setReview(undefined);
+    let timer: number | undefined;
+    try {
+      const decision = context ? await requestFileReview(context, signal) : undefined;
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+      timer = window.setTimeout(() => operation.abort(), 120000);
+      const result = await executeTask({ ...task, decision }, signal);
+      if (controller.current !== operation) return;
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+      if (result.review) {
+        setReview({task, context: result.review});
+        return;
+      }
+      if (result.file) {
+        const file = result.file;
+        session.current.last = file;
+        session.current.previous = result.plan;
+        const url = URL.createObjectURL(file);
+        urls.current.push(url);
+        append({ text:result.text, details:result.details, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
+      } else {
+        if (context) session.current.messages.push('助手：' + result.text);
+        append({ text:result.text, details:result.details });
+      }
+    } catch (err) {
+      if (controller.current === operation) {
+        const unknown = err instanceof Error && err.message === 'file_review_unknown';
+        append({ text:signal.aborted && !unknown ? say('已停止', 'Stopped') : feedback(err, english) });
+      }
+    } finally {
+      window.clearTimeout(timer);
+      if (controller.current === operation) {
+        controller.current = undefined;
+        setBusy(false);
+        field.current?.focus();
+      }
+    }
+  }
+
+  /** 文件可先于或晚于要求送达。更换整批附件时撤下旧引用，避免把新问题套在旧文件上。 */
+  function submit() {
+    if (!canSend || controller.current) return;
+    const text = draft.trim();
+    const state = session.current;
+    if (uploads.length) {
+      state.files = uploads;
+      state.last = undefined;
+      if (!repeatRequest(text)) state.previous = undefined;
+      if (!state.pendingGoal) state.messages = [];
+    }
+    append({ mine:true, files:uploads, text });
+    setDraft(''); setUploads([]); setReview(undefined);
+    if (text) state.messages.push('用户：' + text);
+    if (!state.files.length) {
+      state.pendingGoal = text;
+      append({text:say('把要处理的文件发来吧。', 'Please attach the files.')});
+      return;
+    }
+    const goal = [state.pendingGoal, text].filter(Boolean).join('，');
+    state.pendingGoal = '';
+    void execute({ text:goal, messages:state.messages.slice(-6), files:state.files, last:state.last, previous:state.previous, english });
+  }
+
+  return <section className={'file-center' + (dragging ? ' dragging' : '') + (active ? ' started' : '')}
+    aria-label={say('文件处理中心','File center')}
+    onDragOver={e => {e.preventDefault(); if (!busy) setDragging(true);}}
+    onDragLeave={e => {if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragging(false);}}
+    onDrop={e => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
+    <input ref={input} type="file" multiple hidden aria-label={say('添加文件','Add files')}
+      onChange={e => {addFiles(e.target.files);e.target.value='';}} />
+    {!active ? <button className="fc-drop" onClick={() => input.current?.click()}>
+      <PaperStack />
+      <strong>{dragging ? say('松开即可添加','Drop to add') : say('把文件拖到这里','Drop your files here')}</strong>
+      <span>{say('或','or')} <u>{say('从设备选择','browse your device')}</u></span>
+    </button> : <>
+      <div className="fc-top">
+        <strong>{say('文件处理中心','File center')}</strong>
+        <button disabled={busy} onClick={clear}>{say('新对话','New conversation')}</button>
+      </div>
+      <div className="fc-thread" ref={log} role="log" aria-live="polite">
+        {turns.map((turn,i) => <div key={i} className={turn.mine ? 'fc-you' : 'fc-response'}>
+          {!!turn.files?.length && <div className="fc-sources">{turn.files.map((file,j) =>
+            <span key={j} className="fc-reference">{file.name}</span>)}</div>}
+          {turn.text && <p>{turn.text}</p>}
+          {turn.details?.length ? <details open>
+            <summary>{say('查看明细','Details')}</summary>
+            {turn.details.map((row,j) => <p key={j}>{row}</p>)}
+          </details> : null}
+          {turn.attachment && <a className="fc-download" href={turn.attachment.url} download={turn.attachment.name}>
+            <FileName file={turn.attachment}/><span>{say('下载','Download')} ↓</span>
+          </a>}
+        </div>)}
+        {review && <div className="fc-response">
+          <p>{say('理解这次要求需要使用本人额度。只发送对话和文件类型，不发送文件内容。','This request needs your model quota. Only your messages and file types will be sent.')}</p>
+          <button type="button" className="fc-review" onClick={() => void execute(review.task, review.context)}>
+            {say('核对发送内容和费用','Review request and charges')}
+          </button>
+        </div>}
+        {busy && <span role="status">•••</span>}
+      </div>
+    </>}
+    <form className="fc-prompt" onSubmit={e => { e.preventDefault(); submit(); }}>
+      {uploads.length > 0 && <div className="fc-files">{uploads.map((file,i) =>
+        <button key={i} type="button" title={file.name} aria-label={say('移除 ','Remove ') + file.name}
+          onClick={() => setUploads(items => items.filter((_,index) => index !== i))}>
+          <FileName file={file}/><span aria-hidden="true">×</span>
+        </button>)}</div>}
+      <div className="fc-composer">
+        <button type="button" aria-label={say('添加附件','Attach files')} disabled={busy} onClick={() => input.current?.click()}>
+          <svg viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.5-7.5"/></svg>
+        </button>
+        <textarea rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
+          placeholder={canRepeat ? say('直接发送沿用上次要求，或写下新要求','Send to reuse the last request, or type a new one') :
+            active ? say('继续提问或添加文件','Ask a follow-up or attach files') : say('告诉我你想要的结果','What would you like to do?')}
+          onPaste={e => {if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); }}}
+          onChange={e => {setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
+          onKeyDown={e => {
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+            e.preventDefault(); if (!e.repeat) submit();
+          }}/>
+        {busy ? <button type="button" aria-label={say('停止','Stop')} onClick={() => controller.current?.abort()}>
+          <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
+        </button> : <button className="fc-send" type="submit" aria-label={say('发送','Send')} disabled={!canSend}>
+          <svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+        </button>}
+      </div>
+    </form>
+  </section>;
+}

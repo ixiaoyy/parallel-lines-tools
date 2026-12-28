@@ -117,12 +117,14 @@ async function english(page: Page): Promise<void> {
     .getByRole('combobox', { name: zh.navbar.language, exact: true })
     .click();
   await page.getByRole('option', { name: 'English', exact: true }).click();
-  await expect(
-    page.getByRole('combobox', {
-      name: en.hero.search.placeholder,
-      exact: true
-    })
-  ).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Search & saved' })).toBeVisible();
+}
+
+/** 首页默认打开文件任务，沿真实导航进入原搜索和收藏，检查中英文切换后的名称。 */
+async function openDirectory(page: Page, language: 'zh'|'en' = 'zh') {
+  await page.getByRole('link', { name: language === 'zh' ? '搜索与收藏' : 'Search & saved' }).click();
+  const locale = language === 'zh' ? zh : en;
+  await expect(page.getByRole('combobox', {name: locale.hero.search.placeholder, exact:true})).toBeVisible();
 }
 
 /** 对同一私有浏览器上下文观察真实新标签；只断言安全替身 URL，不冒充主站 Vue 工具验收。 */
@@ -182,8 +184,9 @@ for (const language of ['zh', 'en'] as const) {
     const locale = language === 'zh' ? zh : en;
     await page.goto('/');
     if (language === 'en') await english(page);
+    await openDirectory(page, language);
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
-      locale.hero.title
+      locale.hero.brand
     );
     const search = page.getByRole('combobox', {
       name: locale.hero.search.placeholder,
@@ -206,6 +209,7 @@ test('拼豆唯一搜索结果的 Enter 选择也新开标签，不走工具箱�
   context
 }) => {
   await page.goto('/');
+  await openDirectory(page);
   const search = page.getByRole('combobox', {
     name: zh.hero.search.placeholder,
     exact: true
@@ -229,6 +233,7 @@ test('新办公分类与原图片分类真正收录外链，筛选后卡片仍�
   context
 }) => {
   await page.goto('/');
+  await openDirectory(page);
   await expect(
     page.getByRole('link', { name: '办公工具', exact: true })
   ).toHaveAttribute('href', '/categories/office');
@@ -259,6 +264,7 @@ test('收藏按钮不弹窗，只存外链工具 ID，刷新后收藏入口仍�
   context
 }) => {
   await page.goto('/');
+  await openDirectory(page);
   const search = page.getByRole('combobox', {
     name: zh.hero.search.placeholder,
     exact: true
@@ -312,6 +318,7 @@ test('旧内置 Markdown 与图片压缩入口仍在当前标签，不被外链�
   context
 }) => {
   await page.goto('/');
+  await openDirectory(page);
   await page
     .getByRole('combobox', { name: zh.hero.search.placeholder, exact: true })
     .fill('Markdown');

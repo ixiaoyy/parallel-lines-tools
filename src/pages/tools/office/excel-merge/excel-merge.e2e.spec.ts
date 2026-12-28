@@ -33,6 +33,7 @@ test('从工具首页搜索，合并真实工作簿并下载，全程无文件�
   });
 
   await page.goto('/');
+  await page.getByRole('link', { name: '搜索与收藏' }).click();
   await page
     .getByRole('combobox', { name: zh.hero.search.placeholder, exact: true })
     .fill('按表头合并');

@@ -7,6 +7,7 @@ export const statusLabel: Record<Status, [string, string]> = {
 export const reasonLabel: Record<Reason, [string, string]> = {
   duplicate: ['重复键，未配对', 'Duplicate key, not paired'],
   blankKey: ['关联键为空', 'Blank key'],
+  amount: ['金额为空、无效或超出精度范围', 'Missing, invalid or out-of-range amount'],
   formula: ['公式未作数值依据', 'Formula not compared'],
   cellError: ['单元格错误', 'Cell error']
 };

@@ -1,0 +1,170 @@
+import { formatOf, localPlan, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
+
+export type Result = {
+  text: string
+  details?: string[]
+  file?: File
+  pages?: number
+  plan?: Plan
+  review?: Context
+}
+
+export type FileTask = {
+  text: string
+  messages: string[]
+  files: File[]
+  last?: File
+  previous?: Plan
+  decision?: unknown
+  english?: boolean
+}
+
+const convertible = ['txt', 'docx', 'png', 'jpg', 'jpeg', 'webp']
+const sheet = (format: string) => format === 'csv' || format === 'xlsx'
+const invalid = () => new Error('invalid_file_action')
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/** 计划可能跨窗口传回。先校验结构，避免上轮非法参数混入本轮。实际列映射仍由核对程序验证。 */
+function isCheck(value: unknown): value is Check {
+  const pairs = (rows: unknown, max: number) => Array.isArray(rows) && rows.length > 0 &&
+    rows.length <= max && rows.every(pair => Array.isArray(pair) && pair.length === 2 &&
+      pair.every(name => typeof name === 'string' && name.trim()))
+  return object(value) && Object.keys(value).length === ('tolerance' in value ? 5 : 4) &&
+    typeof value.trimKeys === 'boolean' && typeof value.literal === 'boolean' &&
+    pairs(value.keys, 3) && pairs(value.values, 99) && (!('tolerance' in value) ||
+      (typeof value.tolerance === 'string' && /^\d{1,13}(?:\.\d{1,2})?$/.test(value.tolerance)))
+}
+
+/** 实际文件而非模型声明决定格式与引用合法性。未引用分支、未有成品、额外步骤或参数一律拒绝。 */
+export function validatePlan(raw: unknown, formats: string[], last: string | null): Plan {
+  if (!object(raw) || Object.keys(raw).length !== 1 || !Array.isArray(raw.steps) ||
+    !raw.steps.length || raw.steps.length > 8) throw invalid()
+  const sources = new Map(formats.map((f, i) => ['f' + (i + 1), f]))
+  if (last) sources.set('last', last)
+  const used = new Set<string>()
+  const steps = raw.steps.map((step, i): Step => {
+    if (!object(step) || !Array.isArray(step.from) || !step.from.length || step.from.length > 20 ||
+      new Set(step.from).size !== step.from.length) throw invalid()
+    const from = step.from.map((ref: unknown) => {
+      if (typeof ref !== 'string' || !sources.has(ref)) throw invalid()
+      used.add(ref)
+      return ref
+    })
+    const inputs = from.map(ref => sources.get(ref)!)
+    const count = Object.keys(step).length
+    sources.set('s' + (i + 1), step.op === 'check' ? 'xlsx' : 'pdf')
+    if (step.op === 'pdf' && count === 2 && inputs.every(f => convertible.includes(f))) return { op: 'pdf', from }
+    if (step.op === 'merge' && count === 2 && from.length >= 2 && inputs.every(f => f === 'pdf')) return { op: 'merge', from }
+    if (step.op === 'extract' && count === 3 && from.length === 1 && inputs[0] === 'pdf' &&
+      typeof step.pages === 'string' && step.pages && step.pages.length <= 512) {
+      return { op: 'extract', from, pages: step.pages }
+    }
+    if (step.op === 'check' && count === 3 && from.length === 2 && inputs.every(sheet) && isCheck(step.rules)) {
+      // checkSheets 在已解析的真实表头上校验完整规则、列映射和金额精度。
+      return { op: 'check', from, rules: step.rules }
+    }
+    throw invalid()
+  })
+  if (steps.slice(1).some((_, i) => !used.has('s' + (i + 1)))) throw invalid()
+  return { steps }
+}
+
+/** 顺序处理依赖，任一步出错不把中间文件当成最终交付。只在浏览器内缓存仍有后续引用的副本。 */
+async function perform(task: FileTask, plan: Plan, signal: AbortSignal): Promise<Result> {
+  const files = new Map(task.files.map((file, i) => ['f' + (i + 1), file]))
+  if (task.last) files.set('last', task.last)
+  let result: Result = { text: '' }
+  let bodyCopy = false
+  let wordSource = false
+  for (const [index, step] of plan.steps.entries()) {
+    if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+    const input = step.from.map(ref => files.get(ref)!)
+    if (step.op === 'check') {
+      const { checkSheets } = await import('./checkSheets')
+      const { summary, details, file } = await checkSheets(input, step.rules, signal)
+      result = { file, details, text: summary }
+    } else if (step.op === 'pdf') {
+      const { toPdf } = await import('./toPdf')
+      const text = input.some(file => /\.(docx|txt)$/i.test(file.name))
+      bodyCopy ||= text
+      wordSource ||= input.some(file => /\.docx$/i.test(file.name))
+      result = { text: '', file: await toPdf(input, signal), pages: text ? undefined : input.length }
+    } else {
+      const { processPdf } = await import('./pdfOperations')
+      const action = step.op === 'merge' ? { op: 'merge' as const } : { op: 'extract' as const, pages: step.pages }
+      const pdf = await processPdf(input, action, signal)
+      // 连续改页不把英文后缀层层叠在文件名上。按语义命名，输出仍是独立副本。
+      const stem = step.op === 'merge' ? (task.english ? 'Merged' : '合并文档')
+        : task.english ? 'Selected pages' : '选页副本'
+      const label = stem + ' · ' + pdf.pages + (task.english ? 'p' : '页')
+      result = { text: '', pages: pdf.pages, file: new File([pdf.file], label + '.pdf', { type: 'application/pdf' }) }
+    }
+    if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+    if (!result.file?.size) throw invalid()
+    files.set('s' + (index + 1), result.file)
+    for (const ref of step.from) {
+      if (!plan.steps.slice(index + 1).some(next => next.from.includes(ref))) files.delete(ref)
+    }
+  }
+  if (bodyCopy && result.file?.type === 'application/pdf') {
+    result.text = wordSource
+      ? (task.english ? 'Word layout and illustrations are not retained. Text is not selectable.' : '这是正文版 PDF，不含 Word 原版式和插图，文字不可选中。')
+      : (task.english ? 'Text in this PDF is not selectable.' : '这份 PDF 中的文字不可选中。')
+  }
+  return { ...result, plan }
+}
+
+/** 两个站点共用的文件处理边界。判明请求才执行，无法判断时返回最小上下文，绝不自行向外提交材料。 */
+export async function executeTask(task: FileTask, signal: AbortSignal): Promise<Result> {
+  if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+  const { files, text, last, previous, decision, english } = task
+  if (!files.length || files.some(file => !(file instanceof File))) throw invalid()
+  const formats = files.map(formatOf)
+  const pdf = last ? formatOf(last) : null
+  const tables = files.length === 2 && formats.every(sheet)
+  // 仅换一批新附件时可沿用对话中已验证的操作，必须覆盖新批次所有原件，绝不跨批引用旧成品。
+  const again = !last && previous && repeatRequest(text)
+  if (again) {
+    const refs = new Set(previous.steps.flatMap(step => step.from))
+    if (refs.has('last') || !files.every((_, i) => refs.has('f' + (i + 1))) ||
+      [...refs].some(ref => ref.startsWith('f') && Number(ref.slice(1)) > files.length)) {
+      return { text: english ? 'What should I do with these files?' : '你想怎么处理这些文件？' }
+    }
+    try { validatePlan(previous, formats, null) } catch {
+      // 附件数量相同也可能更换了类型，旧规则不适用时由用户补充目标。
+      return { text: english ? 'What should I do with these files?' : '你想怎么处理这些文件？' }
+    }
+  }
+  const proposal = decision ?? (again ? previous : localPlan(text, formats, pdf, previous))
+  if (decision && object(decision) && Object.keys(decision).length === 1 &&
+    typeof decision.question === 'string' && decision.question.trim() && decision.question.length <= 360) {
+    return { text: decision.question }
+  }
+  if (!proposal) {
+    if (tables && /查|核对|对比|一致|差异|比对/.test(text) && !/按|以|根据|规则|用|对应/.test(text) && !previous) {
+      return askForColumns(files, signal, english)
+    }
+    if (formats.includes('other')) return { text: english ? 'File type not supported. Choose an allowed format.' : '文件类型不支持，请选择允许的文件格式。' }
+    return { text: '', review: { messages: task.messages.slice(-6), formats, last: pdf } }
+  }
+  try {
+    const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf)
+    return await perform(task, plan, signal)
+  } catch (err) {
+    if (tables && err instanceof Error && ['missing_column', 'duplicate_column'].includes(err.message)) {
+      return askForColumns(files, signal, english)
+    }
+    throw err
+  }
+}
+
+/** 列名只给本人核实，不拼进后续模型输入。 */
+async function askForColumns(files: File[], signal: AbortSignal, en?: boolean) {
+  const { sheetHeaders } = await import('./checkSheets')
+  const columns = await sheetHeaders(files, signal)
+  return {
+    text: en ? 'What identifies a matching record, and which values should I compare?' :
+      '两份文件里，什么算同一条记录？你希望核对哪些内容？',
+    details: columns.map((cols, i) => files[i].name + '：' + cols.join('、')),
+  }
+}

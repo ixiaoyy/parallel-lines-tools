@@ -1,5 +1,5 @@
 import { limits } from '../../pages/tools/office/excel-merge/table';
-import type { Pair, Rules } from '../../pages/tools/office/sheet-reconcile/reconcile';
+import { amountText, toleranceCents, type Pair, type Rules } from '../../pages/tools/office/sheet-reconcile/reconcile';
 import type { PreviewRow, Reply, Request } from '../../pages/tools/office/sheet-reconcile/reconcile.worker';
 import { reasonLabel } from '../../pages/tools/office/sheet-reconcile/wording';
 
@@ -18,10 +18,17 @@ export class SheetCheckError extends Error {
 
 /** 只按对应侧的实际表头精确映射。关联键和对照字段不能重复占用同一列。 */
 function mapRules(value: unknown, headers: Headers): Rules {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 4 ||
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== ('tolerance' in value ? 5 : 4) ||
       !('keys' in value) || !('values' in value) || !('trimKeys' in value) || !('literal' in value) ||
       typeof value.trimKeys !== 'boolean' || typeof value.literal !== 'boolean') {
     throw new SheetCheckError('invalid_rules');
+  }
+  // 传入但不合规的阈值不能降级成普通核对，字符串 "0" 也要求两侧都是有效金额。
+  let tolerance: string | undefined;
+  if ('tolerance' in value) {
+    if (typeof value.tolerance !== 'string' || toleranceCents(value.tolerance) === null)
+      throw new SheetCheckError('invalid_rules');
+    tolerance = value.tolerance;
   }
   const used = [new Set<number>(), new Set<number>()];
   function column(name: unknown, side: 0 | 1) {
@@ -41,6 +48,7 @@ function mapRules(value: unknown, headers: Headers): Rules {
     });
   }
   return { keys: pairs(value.keys, 3), values: pairs(value.values, limits.columns - 1),
+    ...(tolerance !== undefined ? { tolerance } : {}),
     trimKeys: value.trimKeys, literal: value.literal };
 }
 
@@ -118,6 +126,7 @@ function describe(row: PreviewRow, rules: Rules, headers: Headers, names: string
     const types = change.a.type !== change.b.type || change.a.text === change.b.text;
     return label + lines[0] + '的' + short(change.aLabel) + '为 ' + cell(change.a, types) +
       '，' + lines[1] + '的' + short(change.bLabel) + '为 ' + cell(change.b, types) +
+      (change.differenceCents !== undefined ? '，绝对差 ' + amountText(change.differenceCents) + '，超过阈值 ' + rules.tolerance : '') +
       (row.changes.length > 1 ? '，另有 ' + (row.changes.length - 1) + ' 列不同' : '') + '。';
   }
   if (row.status === 'onlyA' || row.status === 'onlyB') return label + '只在' + lines[side] + '找到。';
@@ -128,7 +137,7 @@ function describe(row: PreviewRow, rules: Rules, headers: Headers, names: string
   return label + [...locations, ...reasons].join('，') + '。';
 }
 
-/** 在本机按用户确认的四项规则精确核对。只有完整五表工作簿生成后才返回摘要与示例。 */
+/** 在本机按确认的字段和可选金额阈值核对。只有完整五表工作簿生成后才返回摘要与示例。 */
 export async function checkSheets(files: File[], rules: unknown, signal: AbortSignal) {
   return readPair(files, signal, async (headers, ask) => {
     const mapped = mapRules(rules, headers);
@@ -136,16 +145,21 @@ export async function checkSheets(files: File[], rules: unknown, signal: AbortSi
     if (result.kind !== 'compared') throw new SheetCheckError('worker_failed');
     const { same, changed, onlyA, onlyB, review } = result.counts;
     const names = files.map((file, i) => files[0].name === files[1].name ? '第 ' + (i + 1) + ' 份文件' : '《' + file.name + '》');
-    const fields = mapped.values.map(([a, b]) => headers[0][a] === headers[1][b] ? headers[0][a]
-      : headers[0][a] + ' / ' + headers[1][b]);
+    const field = ([a, b]: Pair) => headers[0][a] === headers[1][b] ? headers[0][a]
+      : headers[0][a] + ' / ' + headers[1][b];
+    const fields = mapped.values.map(field);
     const compared = fields.length > 2 ? fields[0] + '等 ' + fields.length + ' 列' : fields.join('、');
     const issues = [
       changed && changed + ' 组的' + compared + '存在差异',
       onlyA + onlyB && (onlyA + onlyB) + ' 组只在一份文件中出现',
       review && review + ' 组待复核'
     ].filter(Boolean);
-    const summary = (issues.length ? issues.join('，') + '。' + (same ? '另有 ' + same + ' 组一致。' : '')
-      : '共 ' + same + ' 组记录，' + compared + '全部一致。') +
+    const summary = (mapped.tolerance !== undefined
+      ? [changed ? changed + ' 组的' + compared + '相差超过 ' + mapped.tolerance : '没有' + compared + '差额超过 ' + mapped.tolerance + ' 的记录',
+        same && same + ' 组在允许范围内', onlyA && onlyA + ' 组仅在' + names[0] + '中出现',
+        onlyB && onlyB + ' 组仅在' + names[1] + '中出现', review && review + ' 组待复核'].filter(Boolean).join('，') + '。'
+      : issues.length ? issues.join('，') + '。' + (same ? '另有 ' + same + ' 组一致。' : '')
+        : '共 ' + same + ' 组记录，' + compared + '全部一致。') +
       (result.unresolved.some(Boolean) ? '有记录无法确定对应关系，详见待复核原行。' : '');
     const details: string[] = [];
     for (const filter of ['changed', 'onlyA', 'onlyB', 'review'] as const) {

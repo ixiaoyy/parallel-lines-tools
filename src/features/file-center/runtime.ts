@@ -8,6 +8,26 @@ async function run(data: unknown, signal: AbortSignal) {
       !Array.isArray(data.files) || !data.files.length || !data.files.every(file => file instanceof File))
     throw new Error('invalid');
   const files: File[] = data.files;
+  // 同一对话的原件、最近一次成品只在内存传递；旧版工作台的单步协议仍可独立使用。
+  if (data.op === 'conversation' && 'text' in data && typeof data.text === 'string' &&
+      'messages' in data && Array.isArray(data.messages) && data.messages.length <= 6 &&
+      data.messages.every(message => typeof message === 'string') &&
+      (!('last' in data) || data.last === undefined || data.last instanceof File)) {
+    const { executeTask, validatePlan } = await import('./execute');
+    const { formatOf, repeatRequest } = await import('./intent');
+    const last = 'last' in data && data.last instanceof File ? data.last : undefined;
+    let previous;
+    if ((last || repeatRequest(data.text)) && 'previous' in data && data.previous) {
+      try {
+        previous = validatePlan(data.previous, files.map(formatOf), last ? formatOf(last) : null);
+      } catch {
+        // 新批次和先前输入形状不同，必须重新明确需求，不能截断或套用旧文件。
+        return { text: '你想怎么处理这些文件？' };
+      }
+    }
+    return executeTask({ files, last, text: data.text, messages: data.messages, previous,
+      decision: 'decision' in data ? data.decision : undefined }, signal);
+  }
   if (data.op === 'pdf' && Object.keys(data).length === 2) {
     const { toPdf } = await import('./toPdf');
     return { file: await toPdf(files, signal) };
@@ -49,8 +69,9 @@ function connect(event: MessageEvent) {
       // 不跨域转发异常对象、文件名、原文或调试信息。
       const reason = error instanceof Error ? error.message : '';
       const rules = ['missing_column', 'duplicate_column', 'invalid_rules'];
+      const pdfErrors = ['outside', 'encrypted', 'restricted', 'syntax', 'timeout'];
       if (!request.signal.aborted) port.postMessage({ ok: false,
-        reason: rules.includes(reason) ? 'mapping' : 'failed' });
+        reason: rules.includes(reason) ? 'mapping' : pdfErrors.includes(reason) ? reason : 'failed' });
     } finally {
       finish();
     }

@@ -300,6 +300,7 @@ describe.each(['zh', 'en'] as const)('tool catalog UI in %s', (language) => {
     expect(
       filterToolsByFormat(externalApps, 'desktop').map(({ path }) => path)
     ).toEqual([
+      'developer/cc-switch',
       'office/libreoffice',
       'image-generic/sharex',
       'network/localsend',
@@ -416,9 +417,11 @@ describe.each(['zh', 'en'] as const)('tool catalog UI in %s', (language) => {
     const categories = getToolsByCategory([], translate);
     const group = categories.find(({ type }) => type === 'ai-creative')!;
     expect(group.rawTitle).toBe(language === 'zh' ? 'AI 创作' : 'AI Creation');
-    expect(group.tools.map(({ path }) => path)).toEqual(
-      expected.map(({ path }) => path)
-    );
+    // 自有工作室保留在完整目录，不能把它作为第三方资源渲染。
+    expect(group.tools.map(({ path }) => path)).toEqual([
+      'ai-creative/avatar-studio', ...expected.map(({ path }) => path)
+    ]);
+    expect(group.tools[0].externalUrl).toBeUndefined();
     expect(filterToolsByFormat(group.tools, 'online')).toEqual(group.tools);
     expect(filterToolsByFormat(group.tools, 'desktop')).toEqual([]);
     expect(filterToolsByFormat(group.tools, 'extension')).toEqual([]);

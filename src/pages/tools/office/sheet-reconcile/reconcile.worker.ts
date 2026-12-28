@@ -30,7 +30,9 @@ function preview(group: Case, sources: Tables, rules: Rules) {
     // 预览列出每侧前五行的具体异常位置，长列表由导出完整保留。
     notes: group.rows.flatMap((rows, side) => rows.slice(0, 5).flatMap(row =>
       row.notes.map(note => ({ side, line: row.line, label: clip(sources[side].headers[note.column]), reason: note.reason })))),
-    changes: group.changes.map(([left, right]) => ({
+    changes: group.changes.map(([left, right], i) => ({
+      // 金额口径下以实际计算的分值为准，不从可能被截短的预览文本反推。
+      ...(group.amounts ? { differenceCents: group.amounts.excess[i] } : {}),
       a: raw(0, left), b: raw(1, right), aLabel: clip(a.headers[left]), bLabel: clip(b.headers[right])
     }))
   };
