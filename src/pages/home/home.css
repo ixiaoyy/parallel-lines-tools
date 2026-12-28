@@ -1,0 +1,63 @@
+.px-home {
+  --home-ink: #172337;
+  --home-rule: #d69b86;
+  --home-paper-tag: #efe3ca;
+  --home-ink-note: #a84a32;
+  --home-pipe: #c9c2b8;
+  --px-bg: #fafbfd;
+  --px-paper: #fff;
+  --px-text: #4f5d75;
+  --px-muted: #758097;
+  --px-blue: #2763e9;
+  --px-line: #e5e9f1;
+  --px-sky: #eff5ff;
+  --px-mist: #e8f1ff;
+  --px-ice: #f0eeff;
+  background: var(--px-bg);
+  color: var(--home-ink);
+  min-height: calc(100svh - 180px);
+}
+.px-home.dark {
+  --home-ink: #f0f4ff;
+  --home-rule: #8a5d4e;
+  --home-paper-tag: #4e4133;
+  --home-ink-note: #e8a38b;
+  --home-pipe: #475261;
+  --px-bg: #10141d;
+  --px-paper: #1b2130;
+  --px-text: #c3cde3;
+  --px-muted: #a6b5d2;
+  --px-line: #303a50;
+  --px-blue: #82aaff;
+  --px-sky: #263552;
+  --px-mist: #152342;
+  --px-ice: #201e36;
+}
+.px-reader {
+  position: absolute;
+  overflow: hidden;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+.px-wrap {
+  width: min(1152px, 90%);
+  margin-inline: auto;
+}
+.px-directory {
+  padding-block: 28px 48px;
+}
+.px-home
+  :is(.px-discovery, .file-center)
+  :is(h2, h3, p, span, strong, a, button, textarea) {
+  font-family: 'Noto Sans SC', 'Segoe UI', 'Microsoft YaHei', sans-serif;
+}
+.px-home [hidden] {
+  display: none !important;
+}
+.px-home button:focus-visible,
+.px-home a:focus-visible {
+  outline: 3px solid #71a4ee;
+  outline-offset: 3px;
+}

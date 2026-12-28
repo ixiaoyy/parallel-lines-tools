@@ -1,3 +1,5 @@
+import HomeBar from './HomeBar';
+import LanguageRounded from '@mui/icons-material/LanguageRounded';
 import React from 'react';
 import {
   AppBar,
@@ -59,44 +61,58 @@ const Navbar: React.FC<NavbarProps> = ({ mode, onChangeMode }) => {
   const controls = (
     <>
       {/* 工具输入和当前文件均保留在本页，反馈只使用固定来源。 */}
-      <IconButton
-        component="a"
-        href="https://pingxingxian.space/feedback.html#tools"
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={t('navbar.feedback')}
-        title={t('navbar.feedback')}
-        sx={{ minWidth: 44, minHeight: 44, gap: 0.75, color: 'text.primary',
-          fontSize: 14, borderRadius: 2 }}
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3ZM8 9h8m-8 4h5" />
-        </svg>
-        <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
-          {t('navbar.feedback')}
-        </Box>
-      </IconButton>
-      {isHome && (
-        <IconButton component="a" href="https://pingxingxian.space/christmas-tree/index.html"
-          target="_blank" rel="noopener noreferrer" title={t('navbar.wishTree')}>
-          <img src="/wish-tree-lights.svg" width="26" height="26" alt={t('navbar.wishTree')} />
+      {!isHome && (
+        <IconButton
+          component="a"
+          href="https://pingxingxian.space/feedback.html#tools"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t('navbar.feedback')}
+          title={t('navbar.feedback')}
+          sx={{
+            minWidth: 44,
+            minHeight: 44,
+            gap: 0.75,
+            color: 'text.primary',
+            fontSize: 14,
+            borderRadius: 2
+          }}
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-5 3v-3a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3ZM8 9h8m-8 4h5" />
+          </svg>
+          <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+            {t('navbar.feedback')}
+          </Box>
         </IconButton>
       )}
-      <FormControl size="small" sx={{ minWidth: { xs: 96, md: 108 } }}>
+      <FormControl
+        size="small"
+        sx={{ minWidth: isHome ? 34 : { xs: 96, md: 108 } }}
+      >
         <Select
           value={i18n.resolvedLanguage || 'zh'}
           onChange={handleLanguageChange}
+          renderValue={
+            isHome ? () => <LanguageRounded fontSize="small" /> : undefined
+          }
+          title={t('navbar.language')}
           inputProps={{ 'aria-label': t('navbar.language') }}
           sx={{
             height: 34,
             fontSize: 13.5,
             borderRadius: '6px',
-            bgcolor: isHome
-              ? isDark
-                ? 'rgba(255,255,255,0.04)'
-                : 'rgba(255,255,255,0.65)'
-              : 'transparent',
+            bgcolor: 'transparent',
             '& .MuiOutlinedInput-notchedOutline': {
               borderColor: isDark ? 'rgba(255,255,255,0.2)' : '#dad3c8'
             },
@@ -107,7 +123,15 @@ const Navbar: React.FC<NavbarProps> = ({ mode, onChangeMode }) => {
               py: 0.5,
               pl: 1.5,
               pr: '28px !important'
-            }
+            },
+            ...(isHome && {
+              '& .MuiSelect-select.MuiInputBase-input': {
+                p: '7px !important',
+                display: 'grid',
+                placeItems: 'center'
+              },
+              '& .MuiSelect-icon, & fieldset': { display: 'none' }
+            })
           }}
         >
           {languages.map((language) => (
@@ -136,36 +160,28 @@ const Navbar: React.FC<NavbarProps> = ({ mode, onChangeMode }) => {
     </>
   );
 
+  if (isHome) return <HomeBar>{controls}</HomeBar>;
   return (
     <AppBar
       position="static"
       sx={{
-        background: isHome && !isDark ? '#fbf8f3' : 'transparent',
+        background: 'transparent',
         boxShadow: 'none',
         color: 'text.primary',
-        borderBottom: isHome ? 0 : '1px solid',
-        borderColor: 'divider',
-        px: isHome ? { xs: 2, sm: 4, md: 5 } : 0
+        borderBottom: '1px solid',
+        borderColor: 'divider'
       }}
     >
       <Toolbar
-        disableGutters={isHome}
         sx={{
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          '@media (max-width: 365px)': { py: 1, rowGap: 0 },
           gap: { xs: 1, md: 2 },
-          px: isHome ? 0 : { xs: 1.5, sm: 3 },
+          px: { xs: 1.5, sm: 3 },
+          '@media (max-width: 365px)': { py: 1, rowGap: 0 },
           width: '100%',
-          maxWidth: isHome ? 1120 : 1280,
-          mx: 'auto',
-          ...(isHome
-            ? {
-                minHeight: { xs: 56, md: 64 },
-                borderBottom: '1px solid',
-                borderColor: isDark ? '#8a5d4e' : '#d69b86'
-              }
-            : {})
+          maxWidth: 1280,
+          mx: 'auto'
         }}
       >
         <Box sx={{ minWidth: 0 }}>

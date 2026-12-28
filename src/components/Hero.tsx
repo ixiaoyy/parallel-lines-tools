@@ -19,6 +19,7 @@ import {
   type ReactNode,
   useEffect,
   useMemo,
+  useRef,
   useState
 } from 'react';
 import {
@@ -27,7 +28,7 @@ import {
   filterToolsByFormat,
   tools
 } from '@tools/index';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Icon } from '@iconify/react';
 import { getToolCategoryTitle } from '@utils/string';
 import { useTranslation } from 'react-i18next';
@@ -315,6 +316,15 @@ export default function Hero({
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const { format } = useToolFormatFilter();
+  // 搜索与收藏共用原目录数据，独立进入时不重复展示首页策展内容。
+  const location = useLocation();
+  const directory = showShortcuts && new URLSearchParams(location.search).get('view') === 'catalog';
+  const savedOnly = directory && location.hash === '#bookmarks';
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (savedOnly) setInputValue('');
+    else if (directory) input.current?.focus();
+  }, [directory, savedOnly, location.key]);
 
   // 公开搜索覆盖全部人群，不读取旧偏好；仍按当前使用形式筛选。
   const filteredTools = useMemo(
@@ -391,9 +401,9 @@ export default function Hero({
       ? filteredTools
       : filteredTools.slice(0, installationPreviewSize);
   const shortlist = filterToolsByFormat(catalogTools, format);
-  const editorial = showShortcuts && !hasBookmarks && !installationFormat;
+  const editorial = showShortcuts && !directory && !hasBookmarks && !installationFormat;
   const creative = editorial ? getCreativeHighlights(shortlist) : [];
-  const recent = showShortcuts ? getRecentTools(shortlist) : [];
+  const recent = showShortcuts && !directory ? getRecentTools(shortlist) : [];
 
   const searchControl = (
     <Autocomplete
@@ -427,6 +437,7 @@ export default function Hero({
       renderInput={(params) => (
         <TextField
           {...params}
+          inputRef={input}
           inputProps={{
             ...params.inputProps,
             'aria-label': t('translation:hero.search.placeholder')
@@ -561,8 +572,16 @@ export default function Hero({
           >
             {t('hero.brand')}
           </Typography>
-          {searchControl}
-          <ToolFormatFilter editorial />
+          {!savedOnly && searchControl}
+          {!savedOnly && <ToolFormatFilter editorial />}
+          {savedOnly && !hasBookmarks && (
+            <Box textAlign="center" py={6}>
+              <Typography component="h2" fontSize={20}>{t('hero.bookmarksTitle')}</Typography>
+              <Typography color="text.secondary" mt={1}>
+                {i18n.resolvedLanguage === 'zh' ? '收藏的工具会显示在这里。' : 'Your saved tools will appear here.'}
+              </Typography>
+            </Box>
+          )}
           {editorial && <WorkbenchPreview catalog={shortlist} />}
         </>
       ) : (
@@ -600,7 +619,7 @@ export default function Hero({
         />
       )}
 
-      {showShortcuts && children}
+      {showShortcuts && !savedOnly && children}
 
       {showShortcuts && (hasBookmarks || installationFormat) && (
         <Box

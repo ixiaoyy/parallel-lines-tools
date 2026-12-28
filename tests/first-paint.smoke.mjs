@@ -25,15 +25,21 @@ try {
       assert.equal(await page.locator('#root:empty').count(), 1);
       assert.equal(await page.locator('body').innerText(), '');
       const color = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-      assert.equal(color, colorScheme === 'light' ? 'rgb(251, 248, 243)' : 'rgb(28, 31, 32)');
+      assert.equal(color, colorScheme === 'light' ? 'rgb(250, 251, 253)' : 'rgb(16, 20, 29)');
       const prefix = process.env.TOOLBOX_SMOKE_SCREENSHOT_DIR;
       if (prefix) await page.screenshot({ path: path.join(prefix, `before-${width}.png`) });
       release();
       await page.locator('main').getByRole('textbox', { name: '消息' }).waitFor();
+      // 同屏保留推荐；进入文件处理后不再展示发现区。
+      const picks = page.getByRole('region', { name: '今日推荐' });
+      await picks.getByRole('link').first().waitFor();
+      assert.equal(await picks.getByRole('link').count(), 2);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(await page.locator('main').first().evaluate((el) => getComputedStyle(el).backgroundColor), color);
       if (prefix) await page.screenshot({ path: path.join(prefix, `after-${width}.png`) });
-      await page.getByRole('link', {name:'搜索与收藏'}).click();
+      await page.getByRole('navigation').getByRole('link', { name: '文件处理中心' }).click();
+      await picks.waitFor({ state: 'hidden' });
+      await page.getByRole('link', { name: '搜索与收藏' }).click();
       await page.locator('main').getByRole('combobox').waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     } finally {

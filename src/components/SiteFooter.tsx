@@ -16,8 +16,14 @@ export default function SiteFooter() {
         px: 2,
         py: 2.5,
         textAlign: 'center',
+        ...(isHome && {
+          display:'flex', alignItems:'center', flexWrap:'wrap', justifyContent:'space-between',
+          columnGap:2, px:'max(5%, calc((100% - 1152px) / 2))',
+          borderTop:'1px solid', borderTopColor:'divider', '& a':{color:'text.secondary', textDecoration:'none'},
+          '@media (max-width: 900px)': { flexDirection: 'column' }
+        }),
         bgcolor:
-          isHome && theme.palette.mode === 'light' ? '#fbf8f3' : 'transparent',
+          isHome ? (theme.palette.mode === 'light' ? '#fafbfd' : '#10141d') : 'transparent',
         // 窄屏为已有的固定返回顶部按钮留出空间，避免遮住聊天入口。
         '@media (max-width: 359px)': { pr: 9 }
       }}
@@ -87,8 +93,12 @@ export default function SiteFooter() {
           direction="row"
           justifyContent="center"
           spacing={2}
-          sx={{ fontSize: 14 }}
+          useFlexGap
+          sx={{ fontSize: 13, flexWrap:'wrap', rowGap:1 }}
         >
+          <Link href="https://pingxingxian.space/desk/" target="_blank" rel="noopener noreferrer">{chinese ? '工作台 ↗' : 'Desk ↗'}</Link>
+          <Link href="https://pingxingxian.space/feedback.html#tools" target="_blank" rel="noopener noreferrer">{t('navbar.feedback')}</Link>
+          <Link href="https://pingxingxian.space/christmas-tree/index.html" target="_blank" rel="noopener noreferrer">{t('navbar.wishTree')}</Link>
           <Link href={TIME_ZONE_PATH}>
             {chinese ? '时区换算' : 'Time Zone Converter'}
           </Link>

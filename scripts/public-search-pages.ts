@@ -33,8 +33,8 @@ const pageStyle = `<style>
 
 // React 接管前只沿用首页底色，不提前绘制另一套标题和工具区。
 const homeStyle = `<style>
-  body:has(> #root:empty){background:#fbf8f3;color:#23262b}
-  @media (prefers-color-scheme:dark){body:has(> #root:empty){background:#1c1f20;color:#f3ece1}}
+  body:has(> #root:empty){background:#fafbfd;color:#172337}
+  @media (prefers-color-scheme:dark){body:has(> #root:empty){background:#10141d;color:#f0f4ff}}
   #root + noscript a{display:inline-block;padding:0 1rem;line-height:44px;color:inherit;text-decoration:underline}
 </style>`;
 

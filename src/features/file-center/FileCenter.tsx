@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { requestFileReview } from './review';
 import { executeTask, type FileTask, type Result } from './execute';
 import { repeatRequest, type Plan } from './intent';
+import PlayCircleOutline from '@mui/icons-material/PlayCircleOutline';
+import questionMark from '../../assets/workbench/question.svg';
 import { PaperStack } from './PaperStack';
 import './file-center.css';
 
@@ -52,7 +54,7 @@ function FileName({file}: {file: Pick<File,'name'|'size'> & {pages?:number}}) {
 }
 
 /** 一次任务里的原件、上一份成品和下载地址都只保留在本页；切换导航不重建任务。 */
-export default function FileCenter() {
+export default function FileCenter({ onActivity }: { onActivity: (active: boolean) => void }) {
   const { i18n } = useTranslation();
   const english = i18n.resolvedLanguage !== 'zh';
   const say = (zh: string, en: string) => english ? en : zh;
@@ -82,6 +84,7 @@ export default function FileCenter() {
   function clear() {
     cleanup();
     session.current = newSession();
+    onActivity(false);
     setTurns([]); setUploads([]); setDraft(''); setReview(undefined); setBusy(false);
     field.current?.focus();
   }
@@ -155,6 +158,7 @@ export default function FileCenter() {
       if (!repeatRequest(text)) state.previous = undefined;
       if (!state.pendingGoal) state.messages = [];
     }
+    onActivity(true);
     append({ mine:true, files:uploads, text });
     setDraft(''); setUploads([]); setReview(undefined);
     if (text) state.messages.push('用户：' + text);
@@ -168,6 +172,23 @@ export default function FileCenter() {
     void execute({ text:goal, messages:state.messages.slice(-6), files:state.files, last:state.last, previous:state.previous, english });
   }
 
+  /** 只把示例放入草稿，用户可以核对、修改或移除。发送调用真实的文件处理链路。 */
+  function stageExample() {
+    if (uploads.length || draft.trim() || busy || active) return;
+    const notes = english ? [
+      ['Arrival', 'Friday · Arrival\nMeet in the lobby at 6 pm.'],
+      ['Draft', 'Saturday · Draft itinerary'],
+      ['Departure', 'Sunday · Departure\nMeet at 9 am and head to the station.'],
+    ] : [
+      ['抵达','周五 · 抵达\n\n18:00 在酒店大堂集合\n19:30 沿江步行至夜市'],
+      ['草稿','周六 · 返程备忘（草稿）'],
+      ['返程','周日 · 返程\n\n09:00 在饭店门口集合\n11:30 乘车前往车站'],
+    ];
+    setUploads(notes.map(([name, body]) => new File([body], name + '.txt', {type:'text/plain'})));
+    setDraft(say('把这几份文件转成 PDF，再取第 1、3 页', 'Convert these files to PDF'));
+    field.current?.focus();
+  }
+
   return <section className={'file-center' + (dragging ? ' dragging' : '') + (active ? ' started' : '')}
     aria-label={say('文件处理中心','File center')}
     onDragOver={e => {e.preventDefault(); if (!busy) setDragging(true);}}
@@ -175,11 +196,10 @@ export default function FileCenter() {
     onDrop={e => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
     <input ref={input} type="file" multiple hidden aria-label={say('添加文件','Add files')}
       onChange={e => {addFiles(e.target.files);e.target.value='';}} />
-    {!active ? <button className="fc-drop" onClick={() => input.current?.click()}>
-      <PaperStack />
-      <strong>{dragging ? say('松开即可添加','Drop to add') : say('把文件拖到这里','Drop your files here')}</strong>
-      <span>{say('或','or')} <u>{say('从设备选择','browse your device')}</u></span>
-    </button> : <>
+    {!active ? <div className="fc-question">
+      {dragging ? <PaperStack /> : <img width="43" height="46" alt="" src={questionMark}/>}
+      <span>{dragging ? say('松开即可添加','Drop to add') : say('今天想处理什么文件？','What would you like to do with your files?')}</span>
+    </div> : <>
       <div className="fc-top">
         <strong>{say('文件处理中心','File center')}</strong>
         <button disabled={busy} onClick={clear}>{say('新对话','New conversation')}</button>
@@ -213,12 +233,17 @@ export default function FileCenter() {
           <FileName file={file}/><span aria-hidden="true">×</span>
         </button>)}</div>}
       <div className="fc-composer">
-        <button type="button" aria-label={say('添加附件','Attach files')} disabled={busy} onClick={() => input.current?.click()}>
+        <button type="button" className="fc-attach" aria-label={say('添加附件','Attach files')} disabled={busy} onClick={() => input.current?.click()}>
           <svg viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.5-7.5"/></svg>
+          <span>{say('添加文件','Add files')}</span>
         </button>
+        {!active && !uploads.length && !draft.trim() && <button type="button" className="fc-example" onClick={stageExample}>
+          <PlayCircleOutline/>{say('体验示例','Try an example')}
+        </button>}
         <textarea rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
           placeholder={canRepeat ? say('直接发送沿用上次要求，或写下新要求','Send to reuse the last request, or type a new one') :
-            active ? say('继续提问或添加文件','Ask a follow-up or attach files') : say('告诉我你想要的结果','What would you like to do?')}
+            active ? say('继续提问或添加文件','Ask a follow-up or attach files') : uploads.length ? say('告诉我你想要的结果','What would you like to do?') :
+              say('拖入文件，或者直接告诉我你想要的结果…','Drop files here, or tell me what you need…')}
           onPaste={e => {if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); }}}
           onChange={e => {setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
           onKeyDown={e => {

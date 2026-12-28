@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 300" preserveAspectRatio="none" aria-hidden="true"><defs>
+<linearGradient id="fade"><stop stop-color="#6d9ff7" stop-opacity=".36"/><stop offset=".95" stop-color="#9fa8fc" stop-opacity="0"/></linearGradient>
+<linearGradient id="fade2"><stop stop-color="#a599eb" stop-opacity=".35"/><stop offset=".96" stop-color="#8d9cf8" stop-opacity="0"/></linearGradient>
+</defs><g id="lines" fill="none" stroke-width="1"><path d="M-10 42 Q 162 262 428 167" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 166 Q 182 4 432 168" stroke="url(#fade2)"/>
+<path d="M-10 49 Q 162 258 428 170" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 172 Q 182 10 432 164" stroke="url(#fade2)"/>
+<path d="M-10 56 Q 162 254 428 173" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 178 Q 182 16 432 160" stroke="url(#fade2)"/>
+<path d="M-10 63 Q 162 250 428 176" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 184 Q 182 22 432 156" stroke="url(#fade2)"/>
+<path d="M-10 70 Q 162 246 428 179" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 190 Q 182 28 432 152" stroke="url(#fade2)"/>
+<path d="M-10 77 Q 162 242 428 182" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 196 Q 182 34 432 148" stroke="url(#fade2)"/>
+<path d="M-10 84 Q 162 238 428 185" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 202 Q 182 40 432 144" stroke="url(#fade2)"/>
+<path d="M-10 91 Q 162 234 428 188" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 208 Q 182 46 432 140" stroke="url(#fade2)"/>
+<path d="M-10 98 Q 162 230 428 191" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 214 Q 182 52 432 136" stroke="url(#fade2)"/>
+<path d="M-10 105 Q 162 226 428 194" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 220 Q 182 58 432 132" stroke="url(#fade2)"/>
+<path d="M-10 112 Q 162 222 428 197" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 226 Q 182 64 432 128" stroke="url(#fade2)"/>
+<path d="M-10 119 Q 162 218 428 200" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 232 Q 182 70 432 124" stroke="url(#fade2)"/>
+<path d="M-10 126 Q 162 214 428 203" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 238 Q 182 76 432 120" stroke="url(#fade2)"/>
+<path d="M-10 133 Q 162 210 428 206" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 244 Q 182 82 432 116" stroke="url(#fade2)"/>
+<path d="M-10 140 Q 162 206 428 209" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 250 Q 182 88 432 112" stroke="url(#fade2)"/>
+<path d="M-10 147 Q 162 202 428 212" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 256 Q 182 94 432 108" stroke="url(#fade2)"/>
+<path d="M-10 154 Q 162 198 428 215" stroke="url(#fade)"/><path transform="translate(1500,0) scale(-1,1)" d="M-10 262 Q 182 100 432 104" stroke="url(#fade2)"/>
+</g></svg>
