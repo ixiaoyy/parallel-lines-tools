@@ -1,12 +1,12 @@
 import { limits, MergeError, readSourceTable } from '../excel-merge/service';
 import { pageSize, reconcile, ReconcileError, valueType, type Case, type Issue, type Reconciliation, type Rules, type Status, type Tables } from './reconcile';
-import { displayValue, exportReport } from './report';
+import { displayValue, exportReport, type Lineage } from './report';
 
 export type Filter = Status | 'all';
 export type Meta = { filename: string; headers: string[]; rows: number };
 export type Request = { id: number } & (
   { kind: 'read'; files: [File, File] } | { kind: 'compare'; rules: Rules } |
-  { kind: 'page'; filter: Filter; index: number } | { kind: 'export'; zh: boolean }
+  { kind: 'page'; filter: Filter; index: number } | { kind: 'export'; zh: boolean; origins?: Lineage }
 );
 const clip = (value: string) => value.length > 360 ? value.slice(0, 360) + '…' : value;
 
@@ -97,7 +97,7 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
         break;
       case 'export': {
         if (!current || !tables) throw new ReconcileError('unexpected');
-        const buffer = exportReport(tables, current.rules, current.result, data.zh);
+        const buffer = exportReport(tables, current.rules, current.result, data.zh, data.origins);
         send({ id, kind: 'export', buffer }, [buffer]);
         break;
       }

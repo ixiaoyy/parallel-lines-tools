@@ -21,8 +21,9 @@ async function run(data: unknown, signal: AbortSignal) {
       try {
         previous = validatePlan(data.previous, files.map(formatOf), last ? formatOf(last) : null);
       } catch {
-        // 新批次和先前输入形状不同，必须重新明确需求，不能截断或套用旧文件。
-        return { text: '你想怎么处理这些文件？' };
+        // 换批重跑必须完整适配。接续时 last 已换成新成品，旧计划可能不再适用；
+        // 仅丢弃不能复用的旧参数，本轮仍须按实际文件独立验参。
+        if (!last || repeatRequest(data.text)) return { text: '你想怎么处理这些文件？' };
       }
     }
     return executeTask({ files, last, text: data.text, messages: data.messages, previous,

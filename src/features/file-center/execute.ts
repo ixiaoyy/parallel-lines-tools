@@ -1,4 +1,6 @@
 import { continuesPdf, formatOf, localPlan, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
+import { recordStep } from './recordStep'
+import { recordSession } from './recordSession'
 import { pdfInputs } from './toPdf'
 
 export type Result = {
@@ -36,13 +38,14 @@ function isCheck(value: unknown): value is Check {
 }
 
 /** 实际文件而非模型声明决定格式与引用合法性。未引用分支、未有成品、额外步骤或参数一律拒绝。 */
-export function validatePlan(raw: unknown, formats: string[], last: string | null): Plan {
+export function validatePlan(raw: unknown, formats: string[], last: string | null, messages?: string[]): Plan {
   if (!object(raw) || Object.keys(raw).length !== 1 || !Array.isArray(raw.steps) ||
     !raw.steps.length || raw.steps.length > 8) throw invalid()
   const sources = new Map(formats.map((f, i) => ['f' + (i + 1), f]))
   if (last) sources.set('last', last)
   const used = new Set<string>()
-  const steps = raw.steps.map((step, i): Step => {
+  const rawSteps = raw.steps
+  const steps = rawSteps.map((step, i): Step => {
     if (!object(step) || !Array.isArray(step.from) || !step.from.length || step.from.length > 20 ||
       new Set(step.from).size !== step.from.length) throw invalid()
     const from = step.from.map((ref: unknown) => {
@@ -52,6 +55,13 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
     })
     const inputs = from.map(ref => sources.get(ref)!)
     const count = Object.keys(step).length
+    const record = recordStep(step, from, inputs, messages)
+    if (record) {
+      const type = record.op === 'export' ? record.as : 'rows'
+      if (type === 'rows' && i === rawSteps.length - 1) throw invalid()
+      sources.set('s' + (i + 1), type)
+      return record
+    }
     sources.set('s' + (i + 1), step.op === 'check' ? 'xlsx' : 'pdf')
     // 模型只需描述成品顺序。已有 PDF 保留原页，纯 PDF 仍由 merge 处理。
     if (step.op === 'pdf' && count === 2 && inputs.some(f => f !== 'pdf') &&
@@ -78,35 +88,48 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal): Promise
   let result: Result = { text: '' }
   let bodyCopy = false
   let wordSource = false
-  for (const [index, step] of plan.steps.entries()) {
-    if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
-    const input = step.from.map(ref => files.get(ref)!)
-    if (step.op === 'check') {
-      const { checkSheets } = await import('./checkSheets')
-      const { summary, details, file } = await checkSheets(input, step.rules, signal)
-      result = { file, details, text: summary }
-    } else if (step.op === 'pdf') {
-      const { assemblePdf } = await import('./assemblePdf')
-      const text = input.some(file => /\.(docx|txt)$/i.test(file.name))
-      bodyCopy ||= text
-      wordSource ||= input.some(file => /\.docx$/i.test(file.name))
-      result = { text: '', ...await assemblePdf(input, signal, task.english) }
-    } else {
-      const { processPdf } = await import('./pdfOperations')
-      const action = step.op === 'merge' ? { op: 'merge' as const } : { op: 'extract' as const, pages: step.pages }
-      const pdf = await processPdf(input, action, signal)
-      // 连续改页不把英文后缀层层叠在文件名上。按语义命名，输出仍是独立副本。
-      const stem = step.op === 'merge' ? (task.english ? 'Merged' : '合并文档')
-        : task.english ? 'Selected pages' : '选页副本'
-      const label = stem + ' · ' + pdf.pages + (task.english ? 'p' : '页')
-      result = { text: '', pages: pdf.pages, file: new File([pdf.file], label + '.pdf', { type: 'application/pdf' }) }
+  const records = recordSession(signal)
+  const origins = new Map<string, string[][]>()
+  try {
+    for (const [index, step] of plan.steps.entries()) {
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+      const id = 's' + (index + 1)
+      const keep = plan.steps.slice(index + 1).flatMap(next => next.from)
+      if (step.op === 'collect' || step.op === 'filter' || step.op === 'unique' || step.op === 'export') {
+        const output = await records.run(step, id, files, keep)
+        if (output.origins) origins.set(id, output.origins)
+        if (step.op !== 'export') continue
+        result = { file: output.file, text: task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。' }
+      } else {
+        const input = step.from.map(ref => files.get(ref)!)
+        if (step.op === 'check') {
+          const { checkSheets } = await import('./checkSheets')
+          const { summary, details, file } = await checkSheets(input, step.rules, signal, step.from.map(ref => origins.get(ref)))
+          result = { file, details, text: summary }
+        } else if (step.op === 'pdf') {
+          const { assemblePdf } = await import('./assemblePdf')
+          const text = input.some(file => /\.(docx|txt)$/i.test(file.name))
+          bodyCopy ||= text
+          wordSource ||= input.some(file => /\.docx$/i.test(file.name))
+          result = { text: '', ...await assemblePdf(input, signal, task.english) }
+        } else {
+          const { processPdf } = await import('./pdfOperations')
+          const action = step.op === 'merge' ? { op: 'merge' as const } : { op: 'extract' as const, pages: step.pages }
+          const pdf = await processPdf(input, action, signal)
+          // 连续改页不把英文后缀层层叠在文件名上。按语义命名，输出仍是独立副本。
+          const stem = step.op === 'merge' ? (task.english ? 'Merged' : '合并文档')
+            : task.english ? 'Selected pages' : '选页副本'
+          const label = stem + ' · ' + pdf.pages + (task.english ? 'p' : '页')
+          result = { text: '', pages: pdf.pages, file: new File([pdf.file], label + '.pdf', { type: 'application/pdf' }) }
+        }
+      }
+      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+      if (!result.file?.size) throw invalid()
+      files.set(id, result.file)
+      for (const ref of step.from) if (!keep.includes(ref)) files.delete(ref)
     }
-    if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
-    if (!result.file?.size) throw invalid()
-    files.set('s' + (index + 1), result.file)
-    for (const ref of step.from) {
-      if (!plan.steps.slice(index + 1).some(next => next.from.includes(ref))) files.delete(ref)
-    }
+  } finally {
+    records.close()
   }
   if (bodyCopy && result.file?.type === 'application/pdf') {
     // 混排保留原有 PDF 页的文字层，转换限制只适用于本次从文档生成的正文。
@@ -151,7 +174,7 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     return { text: '', review: { messages: task.messages.slice(-6), formats, last: pdf } }
   }
   try {
-    const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf)
+    const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf, task.messages)
     // 补件计划必须同时使用上一版和全部新附件。缺失引用时不能交付看似成功的残件。
     if (continuesPdf(text)) {
       const refs = new Set(plan.steps.flatMap(step => step.from))

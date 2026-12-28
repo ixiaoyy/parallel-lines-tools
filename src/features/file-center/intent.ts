@@ -1,8 +1,12 @@
+import type { RecordStep } from './recordStep'
+import { pdfInputs } from './toPdf'
+
 export type Check = {
   keys: [string, string][]; values: [string, string][]
   trimKeys: boolean; literal: boolean; tolerance?: string
 }
 export type Step =
+  | RecordStep
   | { op: 'pdf'; from: string[] }
   | { op: 'merge'; from: string[] }
   | { op: 'extract'; from: string[]; pages: string }
@@ -111,7 +115,9 @@ export function localPlan(text: string, formats: string[], last: string | null, 
       steps.push({ op: pdfs ? 'merge' : 'pdf', from })
     } else break
   }
-  if (steps.length && steps.length === parts.length && steps.length <= 8) return { steps }
+  // 表格等材料不能直接传给转换器。交由规划判断是否需要先整理记录，不能截掉非 PDF 条件。
+  if (steps.length && steps.length === parts.length && steps.length <= 8 &&
+      formats.every(f => f === 'pdf' || pdfInputs.includes(f))) return { steps }
   if (formats.length !== 2 || !formats.every(f => /^(xlsx|csv)$/.test(f))) return
   const prior = previous?.steps.at(-1)
   const check = prior?.op === 'check' ? prior.rules : undefined

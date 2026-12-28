@@ -2,6 +2,7 @@ import { limits } from '../../pages/tools/office/excel-merge/table';
 import { amountText, toleranceCents, type Pair, type Rules } from '../../pages/tools/office/sheet-reconcile/reconcile';
 import type { PreviewRow, Reply, Request } from '../../pages/tools/office/sheet-reconcile/reconcile.worker';
 import { reasonLabel } from '../../pages/tools/office/sheet-reconcile/wording';
+import type { Lineage } from '../../pages/tools/office/sheet-reconcile/report';
 
 type Headers = [string[], string[]];
 type Failure = 'missing_column' | 'duplicate_column' | 'invalid_rules' | 'file_count' | 'file_size' |
@@ -109,15 +110,22 @@ export async function sheetHeaders(files: File[], signal: AbortSignal): Promise<
 }
 
 /** 对话预览只取每类问题的一组，明细中的原文、类型和行号由原报告完整保留。 */
-function describe(row: PreviewRow, rules: Rules, headers: Headers, names: string[]) {
+function describe(row: PreviewRow, rules: Rules, headers: Headers, names: string[], origins: Lineage) {
   const short = (text: string) => text.length > 48 ? text.slice(0, 48) + '…' : text;
   const cell = (item: PreviewRow['keys'][number], showType = false) => {
     if (item.reason) return reasonLabel[item.reason][0];
     const type: Record<string, string> = { string: '文本', number: '数字', boolean: '布尔', date: '日期' };
     return item.type === 'blank' ? '空值' : short(item.text) + (showType ? '（' + type[item.type] + '）' : '');
   };
+  // 有中间结果时，预览直接标原件位置。完整对应关系由报告保留，预览仍只显示首批行。
+  const location = (side: number, line: number) => {
+    const items = origins[side]?.[line - 2];
+    return items?.length ? items[0] + (items.length > 1 ? '等 ' + items.length + ' 处' : '')
+      : names[side] + ' 第 ' + line + ' 行';
+  };
   const lines = row.sources.map(({ count, lines }, side) =>
-    names[side] + ' 第 ' + lines.join('、') + ' 行' + (count > lines.length ? '等共 ' + count + ' 行' : ''));
+    (origins[side] ? lines.map(line => location(side, line)).join('、') : names[side] + ' 第 ' + lines.join('、') + ' 行') +
+    (count > lines.length ? '等共 ' + count + ' 行' : ''));
   const side = row.sources[0].count ? 0 : 1;
   const keys = row.keys.map((value, i) => short(headers[side][rules.keys[i][side]]) + ' ' + cell(value));
   const label = keys.join('、') + '：';
@@ -133,12 +141,12 @@ function describe(row: PreviewRow, rules: Rules, headers: Headers, names: string
   const locations = lines.filter((_, i) => row.sources[i].count);
   const reasons = row.reasons.map(reason => reasonLabel[reason][0]);
   const note = row.notes[0];
-  if (note) reasons.push(names[note.side] + ' 第 ' + note.line + ' 行 ' + short(note.label));
+  if (note) reasons.push(location(note.side, note.line) + ' ' + short(note.label));
   return label + [...locations, ...reasons].join('，') + '。';
 }
 
-/** 在本机按确认的字段和可选金额阈值核对。只有完整五表工作簿生成后才返回摘要与示例。 */
-export async function checkSheets(files: File[], rules: unknown, signal: AbortSignal) {
+/** 在本机按确认的字段和可选金额阈值核对；中间表可携带原件来源，完整导出后才返回摘要。 */
+export async function checkSheets(files: File[], rules: unknown, signal: AbortSignal, origins: Lineage = []) {
   return readPair(files, signal, async (headers, ask) => {
     const mapped = mapRules(rules, headers);
     const result = await ask({ kind: 'compare', rules: mapped });
@@ -171,9 +179,9 @@ export async function checkSheets(files: File[], rules: unknown, signal: AbortSi
         if (page.kind !== 'page' || !page.page.rows.length) throw new SheetCheckError('worker_failed');
         row = page.page.rows[0];
       }
-      details.push(describe(row, mapped, headers, names));
+      details.push(describe(row, mapped, headers, names, origins));
     }
-    const output = await ask({ kind: 'export', zh: true });
+    const output = await ask({ kind: 'export', zh: true, ...(origins.some(Boolean) ? { origins } : {}) });
     if (output.kind !== 'export' || !output.buffer.byteLength) throw new SheetCheckError('worker_failed');
     const label = fields[0].replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').slice(0, 32);
     const file = new File([output.buffer], label + (fields.length > 1 ? '等' : '') + '核对明细.xlsx', {

@@ -8,8 +8,11 @@ export function displayValue(cell: Cell | null) {
   return cell?.dateFormat ? `${previewValue(cell)} [${cell.value}; ${cell.dateFormat}]` : previewValue(cell);
 }
 
-/** 报表独立于筛选和分页；按原表行号追溯单侧和异常的每一个成员。 */
-export function exportReport(tables: Tables, rules: Rules, result: Reconciliation, zh: boolean): ArrayBuffer {
+/** 有中间表时，按 A、B 顺序提供每一行的全部原始位置。 */
+export type Lineage = (string[][] | undefined)[];
+
+/** 报表独立于筛选和分页；仅经过文件中心中间表时追加可回查的原件位置。 */
+export function exportReport(tables: Tables, rules: Rules, result: Reconciliation, zh: boolean, origins: Lineage = []): ArrayBuffer {
   const msg = (cn: string, en: string) => zh ? cn : en;
   const n = zh ? 0 : 1;
   const [a, b] = tables;
@@ -27,7 +30,8 @@ export function exportReport(tables: Tables, rules: Rules, result: Reconciliatio
     total + (amounts ? 8 : 7) + rules.keys.length + (amounts ? 11 : 9) * group.changes.length +
     (group.status === 'review' || group.status === 'onlyA' || group.status === 'onlyB'
       ? width * (group.rows[0].length + group.rows[1].length) : 0), 300 + columns.length * 8);
-  if (cells > 900_000) throw new ReconcileError('reportSize');
+  const links = origins.reduce((sum, rows) => sum + (rows?.reduce((n, row) => n + row.length, 0) ?? 0), 0);
+  if (cells + (links ? (links + 1) * 3 : 0) > 900_000) throw new ReconcileError('reportSize');
 
   const summary = [
     [msg('表 A', 'Table A'), a.filename, a.rows.length],
@@ -100,5 +104,13 @@ export function exportReport(tables: Tables, rules: Rules, result: Reconciliatio
   append(msg('字段差异', 'Field changes'), changes);
   append(msg('A 待核对原行', 'A source rows'), evidence[0]);
   append(msg('B 待核对原行', 'B source rows'), evidence[1]);
+  if (links) {
+    // 结果首行是表头，数据从第 2 行开始；去重后同一行可回查多个原始位置。
+    const locations: (string | number)[][] = [[msg('表', 'Table'), msg('中间表行号', 'Intermediate row'), msg('原始位置', 'Source')]];
+    origins.forEach((rows, side) => rows?.forEach((items, i) => {
+      for (const position of items) locations.push([side ? 'B' : 'A', i + 2, position]);
+    }));
+    append(msg('原件位置', 'Sources'), locations);
+  }
   return write(book, { type: 'array', bookType: 'xlsx', compression: true });
 }
