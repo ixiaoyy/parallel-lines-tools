@@ -1,4 +1,4 @@
-import { continuesPdf, formatOf, localPlan, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
+import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
 import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
 import { pdfInputs } from './toPdf'
@@ -148,6 +148,10 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   const formats = files.map(formatOf)
   const pdf = last ? formatOf(last) : null
   const tables = files.length === 2 && formats.every(sheet)
+  // 歧义先由本人澄清，不能交给模型猜页码，也不能清空上版成品。
+  if (!tables && ambiguousPages(text)) {
+    return { text: '请用逗号分隔页码，例如「提取 PDF 第 1、3-5 页」。' }
+  }
   // 仅换一批新附件时可沿用对话中已验证的操作，必须覆盖新批次所有原件，绝不跨批引用旧成品。
   const again = !last && previous && repeatRequest(text)
   if (again) {
@@ -167,7 +171,8 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     return { text: decision.question }
   }
   if (!proposal) {
-    if (tables && /查|核对|对比|一致|差异|比对/.test(text) && !/按|以|根据|规则|用|对应/.test(text) && !previous) {
+    if (tables && /查|核对|对比|一致|差异|比对/.test(text) && !/按|以|根据|规则|用|对应/.test(text) &&
+        !extraSheetConditions(text) && !previous) {
       return askForColumns(files, signal, english)
     }
     if (formats.includes('other')) return { text: english ? 'File type not supported. Choose an allowed format.' : '文件类型不支持，请选择允许的文件格式。' }

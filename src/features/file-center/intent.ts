@@ -48,8 +48,15 @@ function namedPairs(raw: string): [string, string][] | undefined {
   return names.map(name => [name, name])
 }
 
+/** 复合目标交回规划。用户明确用引号标出的列名可以包含动作词。 */
+export function extraSheetConditions(text: string) {
+  const request = text.replace(/「[^」]+」|『[^』]+』|"[^"]+"|'[^']+'|\u201c[^\u201d]+\u201d/g, '')
+  return /然后|之后|接着|再(?:只|把|将|按|用|筛|合|保留|去重|输出|导出)|只(?:要|留|保留|显示|输出)|仅(?:留|保留|显示|输出)|筛选|去重|汇总|排序|导出|生成|剔除|排除|忽略|不含|同时|并且|并(?:将|把|给|标|列出|整理|保留)|整理成|[,，;；]\s*(?:合并|标出|标记|列出|保留|显示|输出|给我)/.test(request)
+}
+
 /** 业务词完全由对话提供。换一个字段时保留本轮已经确认的关联条件，不切换匹配口径。 */
 export function explicitComparison(text: string, previous?: Check): Check | undefined {
+  if (extraSheetConditions(text)) return
   const tolerance = clean(text).match(/(?:,?\s*(?:绝对)?(?:相差|差额|差值|误差)(?:超过|大于)\s*(\d+(?:\.\d{1,2})?)\s*元?(?:才|就)?(?:算|视为|标为|算作|标记为)?(?:不一致|有问题|问题|差异|异常|有差异)?)$/)
   const query = clean(text).slice(0, tolerance?.index).replace(start, '')
     .replace(/^(?:这|那)?(?:两个|两份|两张|2个|2份|2张)(?:文件|表格|表|附件|excel|csv)[,\s]*/i, '')
@@ -69,17 +76,33 @@ export function formatOf(file: File): string {
   return /\.(csv|xlsx|png|jpe?g|webp|txt|docx|pdf)$/i.exec(file.name)?.[1].toLowerCase() ?? 'other'
 }
 
-/** 用整句识别明确页码，绝不把用户未写完的限制解释成整份导出。 */
+/** 保留数字之间的边界。空格或重复页标记不能把第 1、3 页错误拼成第 13 页。 */
+export function ambiguousPages(text: string) {
+  const input = text.normalize('NFKC')
+  return /页|PDF/i.test(input) && /\d(?:\s+|\s*页\s*第?\s*|\s*第\s*)\d/.test(input)
+}
+
+/** 只识别完整选页要求。兼容页码在动词前后、上版和原件，不消费后续附加条件。 */
 function requestedPages(value: string) {
-  const input = clean(value).replace(/\s/g, '').replace(start,'')
-  const match = /^(?:从)?(原件|原文件|刚才的|刚生成的|合并后的|这份|上次的|上一个)?(?:pdf|文件|里|中|的)*(?:再|然后)?(?:只)?(?:提取|保留|抽取|取出|取|导出|拆出|留)(?:第)?([\d、,，至到ー–—~\-页和第]+)页$/i.exec(input)
-  if (!match) return
-  const pages = match[2].replace(/[页第]/g, '').replace(/[、和，]/g, ',').replace(/[至到ー–—~]/g,'-')
-  if (/^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(pages)) return { pages, original: /原件|原文件/.test(match[1] ?? '') }
+  const input = clean(value).replace(/\s/g, '').replace(start, '').replace(/^(?:只|仅)?从/, '')
+  if (!/页|pdf/i.test(input)) return
+  const source = /(?:原件|原文件|刚才的|刚生成的|合并后的|这份|上次的|上一个)(?:pdf(?:文件|文档)?|文件)?|pdf(?:文件|文档)?|文件/i
+  const body = input.replace(source, '#').replace(/^#(?:中|里面?)?(?:的|把|将)?/, '')
+  const leading = /^(?:只|仅)?(?:单独)?(?:(?:提取|抽取|拆分|截取)出?|抽出|拆出|取出?|导出|保留|保存|留|要)(?:从)?(?:#(?:中|里面?)?的?)?/
+  const trailing = /(?:从#(?:中|里面?)?)?(?:单独)?(?:(?:提取|抽取|拆分|截取)(?:出来)?|(?:抽出|拆出|取出|导出)来?|保留(?:下来)?|保存)$/
+  if (!leading.test(body) && !trailing.test(body)) return
+  const spec = leading.test(body) ? body.replace(leading, '') : body.replace(trailing, '')
+  const pages = spec.replace(/^前(\d+)页$/, '1-$1').replace(/[至到ー–—~]/g, '-').replace(/[、和及]/g, ',')
+    .replace(/(^|[,-])第/g, '$1').replace(/页(?=[,-]|$)/g, '')
+  if (/^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(pages)) return { pages, original: /原件|原文件/.test(input) }
 }
 
 function mergeRequest(message: string) {
-  return /^(?:合并|拼接)(?:这|那)?(?:两份|两个|些|几份|几个|多份)?(?:pdf|文件)(?:文件)?$/i.test(message) || /^(?:把|将)?(?:(?:这些|这两份|两个|两份|这几个|所有|全部|多份|几个)?(?:pdf|文件))?(?:按顺序|按文件顺序)?(?:合成|合并|合在一起|拼成)(?:为|成)?(?:一份|一个|1个|1份)?(?:pdf|文件)?$/i.test(message)
+  // 数量修饰的是原件时才允许复数；不能把要求多个输出的指令解释成一份。
+  const source = /(?:这|那)?(?:(?:[二两三四五六七八九十多几]|[2-9]|[1-9]\d+)[个份]|些|批|份|个|所有|全部)?(?:pdf(?:文件|文档)?|文件)/i
+  const action = /^(?:按顺序|按文件顺序)?(?:合并[成为到]|合成|拼成|拼接[成为到])/.test(message)
+    ? message : message.replace(source, '')
+  return /^(?:按顺序|按文件顺序)?(?:合在一起|(?:合并|合成|拼接|拼成)(?:在一起|(?:成|为|到)?(?:一份|一个|1个|1份|一起)?(?:pdf|文件)?)?)$/i.test(action)
 }
 
 /** 仅匹配整句明确的首尾位置。指定中间页或另有要求时交回规划，不能擅自改成末尾。 */
@@ -93,10 +116,12 @@ function placement(part: string) {
 
 /** 将明确要求编译为依赖前一步成品的操作，首个与后续文件共用同一格式校验。 */
 export function localPlan(text: string, formats: string[], last: string | null, previous?: Plan): Plan | undefined {
+  if (ambiguousPages(text)) return
   const from = formats.map((_, i) => 'f' + (i + 1))
   const pdfs = formats.length > 0 && formats.every(f => f === 'pdf')
   const command = clean(text).replace(/\s/g, '').replace(start, '').replace(/^先/, '')
-  const parts = command.split(/,?(?:然后|之后|接着|再)(?:从中)?/).filter(Boolean)
+  // 不能丢掉末尾未说完的操作，否则会把半句直接当成完整任务交付。
+  const parts = command.replace(/^再/, '').split(/,?(?:(?:然后|之后|接着)再?|再)(?:从中)?/)
   const steps: Step[] = []
   for (const [index, part] of parts.entries()) {
     const selection = requestedPages(part)

@@ -3,6 +3,41 @@ import { executeTask, validatePlan } from './execute';
 import { continuesPdf, localPlan, simplePdf } from './intent';
 
 describe('文件中心与工作台共用的处理约定', () => {
+  it('先合并再选页，兼容页码前置和旧的数字简写，不把附加要求截成一步', () => {
+    expect(localPlan('把这两份 PDF 合并，然后只保留第 2 页',['pdf','pdf'],null)?.steps).toEqual([
+      {op:'merge',from:['f1','f2']}, {op:'extract',from:['s1'],pages:'2'}
+    ]);
+    for (const command of ['请把第 2、4–6 页从 PDF 里拆出来','提取 PDF 2,4-6','从 PDF 中提取第 2 页及第 4 到 6 页']) {
+      expect(localPlan(command,['pdf'],null)?.steps).toEqual([{op:'extract',from:['f1'],pages:'2,4-6'}]);
+    }
+    expect(localPlan('帮我合并 2 个 PDF',['pdf','pdf'],null)?.steps).toEqual([{op:'merge',from:['f1','f2']}]);
+    expect(localPlan('合并成两份 PDF',['pdf','pdf'],null)).toBeUndefined();
+    expect(localPlan('合并成一份 PDF',['pdf','pdf'],null)?.steps[0].op).toBe('merge');
+    expect(localPlan('把这两份 PDF 合并，再',['pdf','pdf'],null)).toBeUndefined();
+    expect(localPlan('请从PDF提取第1页，然后找出包含延期的段落整理成表格',['pdf'],null)).toBeUndefined();
+  });
+
+  it('页码缺少分隔符时，不执行、不猜测、不发起模型确认', async () => {
+    const file = new File(['not a PDF'],'input.pdf');
+    for (const text of ['只保留第1 3页','提取 PDF １　３','从 PDF 提取第 1 页第 3 页','把两份PDF合并，再取第1 3页']) {
+      expect(localPlan(text,['pdf'],'pdf')).toBeUndefined();
+      const result = await executeTask({files:[file],text,messages:[text],last:file},new AbortController().signal);
+      expect(result).toEqual({text:'请用逗号分隔页码，例如「提取 PDF 第 1、3-5 页」。'});
+    }
+  });
+
+  it('复合核对保留完整对话，不能把剩余条件拆成列名或退回单步追问', async () => {
+    const files = [new File(['a'],'a.csv'),new File(['b'],'b.xlsx')];
+    for (const text of ['按编号核对数量，再只保留差异','两表核对后只保留差异','按编号核对数量并导出结果','按编号核对金额，标出不一致的部分']) {
+      const messages = ['用户：' + text];
+      const result = await executeTask({files,text,messages},new AbortController().signal);
+      expect(result.review).toEqual({messages,formats:['csv','xlsx'],last:null});
+    }
+    expect(localPlan('按编号核对「合并金额」',['csv','xlsx'],null)?.steps[0]).toMatchObject({
+      rules:{values:[['合并金额','合并金额']]}
+    });
+  });
+
   it('按附件顺序混排现有 PDF 与转换件，并对合成结果选页', () => {
     const types = ['docx', 'pdf', 'png', 'txt', 'pdf'];
     const plan = localPlan('把这些文件合成一份PDF，再取第2、4页', types, null);
