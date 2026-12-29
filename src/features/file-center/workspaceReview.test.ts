@@ -114,3 +114,17 @@ it('变更后再次重做只收齐全的回执；前一版的返回协议不会�
     } else await expect(result).rejects.toThrow()
   }
 })
+
+it('位置不足时可改本批标题，空清单只发追问，两种情况均不覆盖原计划',async()=>{
+  const base=completed({...delivered,plan:action},read,false,context,task.files)!
+  const repeat=appendChange(base,['用户：取第二项'],{...base.actions,title:'第二项',steps:[['previous',1,2]]})!
+  for (const empty of [true,false]) {
+    const bridge=workspaceReview({...task,text:''},context,new AbortController().signal,repeat)
+    vi.mocked(executeTask).mockResolvedValueOnce({text:'',items:empty?[]:items,plan:read})
+    await bridge.handle({type:'read',columns:['名称'],link:''},vi.fn())
+    const result=await bridge.handle({...delivered,title:empty?'第二项':'第 1 项',groups:[{name:'项目',rows:empty?[]:[0]}],
+      plan:action,applied:empty?undefined:1,empty,adjusted:!empty},vi.fn())
+    expect(result?.text).toBe(empty?'这批没有符合条件的项目。要换一批文件，还是调整条件？':'第 1 项')
+    expect(bridge.rerun).toEqual(repeat)
+  }
+})

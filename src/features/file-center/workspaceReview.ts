@@ -6,7 +6,7 @@ import { completed, type Repeat } from './workspaceRepeat'
 import type { ResultItem, Projection } from './resultSource'
 
 type Row={title:string;url:string;origins:string[];reference?:string}
-export type Delivery={text:string;note?:string;file?:File;groups:{name:string;rows:Row[]}[]}
+export type Delivery={text:string;empty?:boolean;note?:string;file?:File;groups:{name:string;rows:Row[]}[]}
 const valid=(condition:unknown)=>{if (!condition) throw new Error('invalid_file_action')}
 
 /** 只接收本次选中的条目编号或公开链接，真实文件名和来源位置由当前页补回。 */
@@ -74,8 +74,18 @@ export function workspaceReview(task:FileTask,context:Context,signal:AbortSignal
       const delivery=readDelivery(data,items)
       // 只收完整重做的回执。字段补答以本批实际生效的读取计划为准。
       const changes=repeat?.changes
-      if (changes?.length) valid(data.applied===changes.length && changes.at(-1)?.plan.title===delivery.text)
-      rerun=completed(data,read,sheet,context,task.files,changes)
+      if (data.empty===true) {
+        // 没有可交付的项时保留本批材料和已验证过的重做要求，不制造空附件或旧版对照。
+        valid(repeat && phase==='sent' && !delivery.file && delivery.groups.every(part=>!part.rows.length))
+        rerun=completed(data,read,sheet,context,task.files,changes)
+        phase='done'
+        return {text:'这批没有符合条件的项目。要换一批文件，还是调整条件？',groups:[],empty:true}
+      }
+      if (changes?.length) valid(data.applied===changes.length)
+      // 临时改选可以改动本次文档标题，但后续换批仍须基于原要求。
+      const original=changes?.at(-1)?.plan.title
+      const receipt=data.adjusted===true && original ? {...data,title:original} : data
+      rerun=completed(receipt,read,sheet,context,task.files,changes)
       phase='done'
       return delivery
     }

@@ -40,11 +40,21 @@ export async function receiveList(state:Session,task:FileTask,signal:AbortSignal
       const response=await requestFileReview(context,signal,task,action?.repeat)
       if (!response.delivery) return {decision:response.decision}
       delivery=response.delivery
-      if (delivery.groups.length) joint={delivery,repeat:response.rerun,earlier:action?.earlier}
+      if (delivery.empty) joint={delivery,repeat:response.rerun}
+      else if (delivery.groups.length) joint={delivery,repeat:response.rerun,
+        earlier:action?.earlier.empty?undefined:action?.earlier}
     }
   }
   const {file}=delivery
   const session:Session=file ? {...newSession(),files:[file],last:file} : {...state,pending:undefined}
   session.joint=joint
   return {session,delivery}
+}
+
+/** 空结果时只询问下一步，不能把「换一批」等答复作为新规划或写入许可。 */
+export function emptyReply(text:string,english:boolean) {
+  if (/^(?:那就|先)?(?:换一?批(?:文件|材料)?|重新上传|重选文件)[。！!]*$/.test(text))
+    return english?'Please attach the files.':'把要处理的文件发来吧。'
+  if (/^(?:那就|先)?(?:调整|改|修改)(?:一下)?(?:条件|要求)[。！!]*$/.test(text))
+    return english?'What should I do with these files?':'你想怎么处理这些文件？'
 }

@@ -1,4 +1,4 @@
-import { newSession, receiveList, type FollowUp } from './fileSession';
+import { emptyReply, newSession, receiveList, type FollowUp } from './fileSession';
 import { listContext } from './listQuery';
 import { listFormat, repeatContext } from './workspaceRepeat';
 import { feedback } from './feedback';
@@ -323,7 +323,14 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       append({mine:true,text}); setDraft('');
       return void execute({files:[],messages:[],text,english},undefined,undefined,{source:state.joint,format});
     }
-    const query=!uploads.length && state.joint && listContext(text,state.joint);
+    if (!uploads.length && state.joint?.delivery.empty) {
+      const hint=emptyReply(text,english);
+      if (hint) {
+        append({mine:true,text}); setDraft(''); setReview(undefined);
+        return append({text:hint});
+      }
+    }
+    const query=!uploads.length && state.joint && !state.joint.delivery.empty && listContext(text,state.joint);
     if (query && state.joint) {
       append({mine:true,text}); setDraft('');
       setReview({task:{text,english,files:[],messages:query.messages},context:query,action:{lists:state.joint}});
