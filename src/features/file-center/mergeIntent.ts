@@ -1,0 +1,42 @@
+import type { Plan, Step } from './intent'
+
+const subject = /^(?:这|那)?(?:[一二两三四五六七八九十几多\d]+[个张份]|些|批)?\s*(?:(?:excel|xlsx|csv)(?:文件|表格|表)?|表格|数据表|表(?!头)|文件|附件)/i
+const join = /^(?:按表头)?(?:合并(?:到一起|在一起|成一张表格?)?|合在一起|拼在一起|合成一张表格?)/
+const trim = /^(?:去掉|清除|清理|去除|删除|去)(?:文本)?首尾空[格白]/
+
+/** 仅编译整句明确、且执行顺序无歧义的本机请求。其他目标仍由模型组合可用操作。 */
+export function tablePlan(text: string, formats: string[]): Plan | undefined {
+  if (!formats.length || formats.length > 20 || !formats.every(f => f === 'csv' || f === 'xlsx')) return
+  const command = text.normalize('NFKC').trim().replace(/[。!]+$/, '').replace(/^(?:请)?(?:帮我|给我|帮忙)?(?:把|将)?/, '')
+  if (!/合并|合在一起|合成一张表|拼在一起|去重|首尾空[白格]/.test(command)) return
+  const words = command.split(/\s*(?:[,、]\s*)?(?:然后再?|接着|再|,|并且)\s*/).map(part => part.trim())
+  let merged = false
+  let cleaned = false
+  let key = ''
+  for (const [i, phrase] of words.entries()) {
+    let action = phrase.replace(/^先/, '')
+    // 文件类型来自附件，不能靠删除无法识别的前缀把复杂要求缩成单步。
+    if (!i) action = action.replace(subject,'').trim()
+    const match = join.exec(action)
+    if (match) {
+      if (merged || cleaned || key) return
+      merged = true
+      const remainder = action.slice(match[0].length).trim().replace(subject,'').trim()
+      if (!remainder) continue
+      action = remainder.replace(/^(?:后|并)/,'').trim()
+    }
+    if (trim.test(action) && !cleaned && !key && !action.replace(trim, '')) {
+      cleaned = true
+      continue
+    }
+    const by = /^按照?\s*(?:「([^」]+)」|([\p{L}\d_ .-]+?))\s*去重$/u.exec(action)
+    if (!by || key) return
+    key = (by[1] ?? by[2]).trim()
+    if (!key || /[和与及或]|排序|核对|匹配|筛选|忽略|删除|保留|合并|去重/.test(by[2] ?? '')) return
+  }
+  if (!merged && !key && !cleaned) return
+  const steps: Step[] = [{ op:'collect', from: formats.map((_, i) => 'f' + (i + 1)) }]
+  if (cleaned || key) steps.push({ op:'tidy', from:['s1'], key, trim:cleaned })
+  steps.push({ op:'export', from:['s' + steps.length], as:'xlsx' })
+  return { steps }
+}

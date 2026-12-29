@@ -26,7 +26,10 @@ async function run(data: unknown, signal: AbortSignal) {
         if (!last || repeatRequest(data.text)) return { text: '你想怎么处理这些文件？' };
       }
     }
-    return executeTask({ files, last, text: data.text, messages: data.messages, previous,
+    // pending 只在同一个文件会话中往返，接续时执行器重新核实整份计划和已决步骤。
+    const pending = 'pending' in data && data.pending && typeof data.pending === 'object' ?
+      data.pending as import('./mergeDecision').PendingMerge : undefined;
+    return executeTask({ files, last, text: data.text, messages: data.messages, previous, pending,
       decision: 'decision' in data ? data.decision : undefined }, signal);
   }
   if (data.op === 'pdf' && Object.keys(data).length === 2) {

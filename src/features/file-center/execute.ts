@@ -3,8 +3,10 @@ import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
 import { pdfInputs } from './toPdf'
 import type { SheetInspection } from './checkSheets'
+import { answerFor, askConflict, choiceAt, decisionFor, type Answers, type PendingMerge } from './mergeDecision'
 
 export type Result = {
+  pending?: PendingMerge
   text: string
   details?: string[]
   file?: File
@@ -14,6 +16,7 @@ export type Result = {
 }
 
 export type FileTask = {
+  pending?: PendingMerge
   text: string
   messages: string[]
   files: File[]
@@ -86,7 +89,7 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
 }
 
 /** 顺序处理依赖，任一步出错不把中间文件当成最终交付。只在浏览器内缓存仍有后续引用的副本。 */
-async function perform(task: FileTask, plan: Plan, signal: AbortSignal): Promise<Result> {
+async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers: Answers = { choices:{} }): Promise<Result> {
   const files = new Map(task.files.map((file, i) => ['f' + (i + 1), file]))
   if (task.last) files.set('last', task.last)
   let result: Result = { text: '' }
@@ -99,11 +102,20 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal): Promise
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       const id = 's' + (index + 1)
       const keep = plan.steps.slice(index + 1).flatMap(next => next.from)
-      if (step.op === 'collect' || step.op === 'filter' || step.op === 'unique' || step.op === 'export') {
-        const output = await records.run(step, id, files, keep)
+      if (step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export') {
+        const output = await records.run(step, id, files, keep, choiceAt(answers,index))
+        // 后续步骤不得看到未决记录。关闭本次线程，回答后只在本机按原材料恢复计划。
+        if (output.headers) return {
+          text: task.english ? 'Which column identifies a duplicate?' : '按哪一列判断重复？',
+          details:[output.headers.join('、')],
+          pending:{ plan, index, choices:answers.choices, page:0, missingKey:true }
+        }
+        if (output.conflict) return askConflict(output.conflict, plan, index, answers, task.english)
         if (output.origins) origins.set(id, output.origins)
         if (step.op !== 'export') continue
-        result = { file: output.file, text: task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。' }
+        const audit = output.auditCount && step.as === 'xlsx'
+          ? (task.english ? ' See the source sheet for decisions.' : '去重依据和原行见来源表。') : ''
+        result = { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
       } else {
         const input = step.from.map(ref => files.get(ref)!)
         if (step.op === 'check') {
@@ -153,6 +165,12 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   const formats = files.map(formatOf)
   const pdf = last ? formatOf(last) : null
   const tables = files.length === 2 && formats.every(sheet)
+  if (task.pending && !decision) {
+    const action = decisionFor(text)
+    if (action === 'cancel') return { text:english ? 'Cancelled.' : '已取消。' }
+    const plan = validatePlan(task.pending.plan, formats, pdf)
+    return perform(task, plan, signal, answerFor(task.pending, plan, text))
+  }
   // 歧义先由本人澄清，不能交给模型猜页码，也不能清空上版成品。
   if (!tables && ambiguousPages(text)) {
     return { text: '请用逗号分隔页码，例如「提取 PDF 第 1、3-5 页」。' }

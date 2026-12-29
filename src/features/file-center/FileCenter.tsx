@@ -27,6 +27,7 @@ type Turn = {
   attachment?: { name: string; url: string; size: number; pages?: number };
 };
 type Session = {
+  pending?: Result['pending'];
   files: File[]; messages: string[]; last?: File; previous?: Plan; pendingGoal: string
 };
 
@@ -160,6 +161,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       // 正常返回的成品、追问或授权均由会话接管原件。导出失败或取消时保留附件供修正。
       pdf.change([]);
+      session.current.pending = result.pending;
       if (result.review) {
         setReview({task, context: result.review});
         return;
@@ -172,7 +174,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         urls.current.push(url);
         append({ text:result.text, details:result.details, inspection:snapshot, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
       } else {
-        if (context) session.current.messages.push('助手：' + result.text);
+        if (context && !result.pending) session.current.messages.push('助手：' + result.text);
         append({ text:result.text, details:result.details });
       }
     } catch (err) {
@@ -214,6 +216,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     if (waitingForAddition) state.messages = [];
     const goal = [uploads.length ? state.pendingGoal : '', text].filter(Boolean).join('，');
     if (uploads.length) {
+      // 文件变更即撤销原冲突问题，不能把上批的取舍自动应用到新批。
+      state.pending = undefined;
       state.files = uploads;
       if (state.last?.type !== 'application/pdf' || !continuesPdf(goal)) state.last = undefined;
       if (!repeatRequest(goal)) state.previous = undefined;
@@ -229,7 +233,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       return;
     }
     state.pendingGoal = '';
-    void execute({ text:goal, messages:state.messages.slice(-6), files:state.files, last:state.last, previous:state.previous, english });
+    void execute({ text:goal, messages:state.messages.slice(-6), files:state.files, last:state.last, previous:state.previous,
+      pending:state.pending, english });
   }
 
   /** 只把示例放入草稿，用户可以核对、修改或移除。发送调用真实的文件处理链路。 */
