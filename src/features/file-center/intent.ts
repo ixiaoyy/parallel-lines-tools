@@ -1,4 +1,4 @@
-import { imageInputs, imageSpec, type ImageStep } from './imageSpec'
+import { imageInputs, imageSpec, reviseEncoding, type ImageStep } from './imageSpec'
 import type { JsonLayout } from './jsonLayout'
 import type { RecordStep } from './recordStep'
 import { pdfInputs } from './toPdf'
@@ -192,12 +192,8 @@ function imagePlan(text:string, formats:string[], previous?:Plan):Plan|undefined
   const prior=previous?.steps.at(-1)
   const continuing=prior?.op==='compress' || prior?.op==='resize'
   if (continuing && prior.op==='compress') {
-    const change=/^(?:再|每张)?(?:改成|改为|调整到|压到)\s*((?:\d+(?:\.\d+)?|\.\d+)\s*(?:kib|mib|kb|mb|字节))(?:以内|以下)?$/i.exec(input)
-    if (change) {
-      const request=prior.request.replace(/[\d.]+\s*(?:kib|mib|kb|mb|字节)/i,change[1])
-      if (imageSpec(request)?.op==='compress') return {steps:[...previous!.steps.slice(0,-1),{...prior,request}]}
-      return
-    }
+    const request=reviseEncoding(prior.request,input)
+    if (request) return {steps:[...previous!.steps.slice(0,-1),{...prior,request}]}
   }
   const from=formats.map((_,i)=>'f'+(i+1))
   const steps:Step[]=continuing && !previous!.steps.some(s=>s.from.includes('last')) ? previous!.steps.slice() : []

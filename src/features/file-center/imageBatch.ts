@@ -35,10 +35,14 @@ export async function imageBatch(
   let singleDimensions=''
   let bundle:File|undefined
   try {
-    if (spec.op==='resize') {
-      const parsed=preset('#desk-resize-v1?'+new URLSearchParams(spec.details))
+    if (spec.op==='resize' || spec.bytes===undefined) {
+      // 只要求格式或质量时一次按指定上限绘制，不运行体积压缩循环、不擅自缩图。
+      const params=spec.op==='resize' ? spec.details : {mode:'fit',up:'0',width:String(spec.edge),height:String(spec.edge)}
+      const parsed=preset('#desk-resize-v1?'+new URLSearchParams(params))
       if (parsed.state!=='ready') throw new Error('invalid_file_action')
-      const rows=await resizeImages(input,parsed.options,signal,()=>{})
+      const rows=await resizeImages(input,parsed.options,signal,()=>{},spec.op==='resize' ? undefined : {
+        type:spec.format==='keep' ? undefined : `image/${spec.format}`,quality:spec.quality
+      })
       for (const row of rows) {
         if ('issue' in row) return {issue:resizeLabels(say)[row.issue]}
         singleDimensions=row.after.join(' × ')+' px'
@@ -54,7 +58,7 @@ export async function imageBatch(
         bytes:String(spec.bytes),edge:String(edge),format:spec.format
       }),IMAGE_LIMITS.dimension)
       if (parsed.kind!=='ready') throw new Error('invalid_file_action')
-      const compressed=await compressImages(input,{...parsed.values,quality:80},{signal,archive:terminal,keepResolution:locked,keepIfFits:true})
+      const compressed=await compressImages(input,{...parsed.values,quality:spec.quality ?? 80},{signal,archive:terminal,keepResolution:locked,keepIfFits:spec.quality===undefined})
       if (!compressed) throw new Error('invalid_file_action')
       for (const [index,file] of compressed.results.entries()) {
         const actual=await dimensions(file,signal)
@@ -73,7 +77,7 @@ export async function imageBatch(
     if (photos.length!==input.length) throw new Error('invalid_file_action')
     const single=photos.length===1
     const summary=single ? singleDimensions : say(photos.length+' 张图片已打包。',photos.length+' images in one ZIP.')
-    const text=spec.op==='compress' && !single
+    const text=spec.op==='compress' && spec.bytes!==undefined && !single
       ? say(photos.length+' 张图片均不超过 '+size(spec.bytes)+'。',photos.length+' images, each ≤ '+size(spec.bytes)+'.') : summary
     const delivery=!terminal ? undefined : single ? photos[0].file :
       bundle && new File([bundle],say('图片 · '+photos.length+' 张.zip',bundle.name),{type:'application/zip'})

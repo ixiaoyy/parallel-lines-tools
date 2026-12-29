@@ -1,3 +1,4 @@
+import { jpegReply } from './jpegConsent'
 import { imageSpec } from './imageSpec'
 import { describe, expect, it } from 'vitest';
 import { executeTask, validatePlan } from './execute';
@@ -188,6 +189,36 @@ describe('图片组直接接续',()=>{
     expect(()=>validatePlan({steps:[{...step,bytes:300000}]},['jpg'],null)).toThrow()
     for (const text of ['照片压到.2.2 MB','照片压到1 2 MB','图片压到 200 KB，发到邮箱','图片合计压到 200 KB','把照片缩放到500x700']){
       expect(localPlan(text,['jpg'],null)).toBeUndefined()
+    }
+  })
+})
+
+describe('图片转码只接收本人目标和当批次独立确认',()=>{
+  const transparent=new File(['invalid but must not be read before consent'],'甲.png',{type:'image/png'})
+  const act=(text:string,pending?:Awaited<ReturnType<typeof executeTask>>['pending'])=>
+    executeTask({text,pending,files:[transparent],messages:['用户：'+text]},new AbortController().signal)
+  it('先提醒再转换，旧确认不能代用；复合操作和新增材料也不能绕过',async()=>{
+    const first=await act('把照片转成 JPEG，质量80%，长边不超过 400 像素')
+    expect(first.pending?.jpeg).toBe(true)
+    expect(first.file).toBeUndefined()
+    expect(first.review).toBeUndefined()
+    expect((await act('确认保存',first.pending)).pending?.jpeg).toBe(true)
+    expect((await act('取消',first.pending)).pending).toBeUndefined()
+    const again=await act('照片长边不超过800像素，然后压到每张 200KB，转成 JPG')
+    expect(again.pending?.jpeg).toBe(true)
+    const pending=again.pending!
+    // 本例用损坏头阻止提前解码，改格式的实际编码由浏览器验证。
+    expect(jpegReply(pending.plan,pending.index,'改为 WebP')).toBe('review')
+    const changed=pending.plan.steps[pending.index]
+    expect(changed.op==='compress' && imageSpec(changed.request)).toMatchObject({format:'webp',bytes:200000})
+  })
+  it('质量变化保留尺寸和格式；不把编码质量当图片缩放，格式转换不添加体积目标',()=>{
+    const before=localPlan('把照片转成 WebP，质量 85%，长边不超过 640 像素',['png'],null)
+    const after=localPlan('质量改为 60%',['png'],'webp',before)?.steps[0]
+    expect(after?.op==='compress' && imageSpec(after.request)).toMatchObject({format:'webp',edge:640,quality:60,bytes:undefined})
+    expect(imageSpec('转成PNG')).toMatchObject({format:'png',edge:16384,bytes:undefined})
+    for(const request of ['质量 1000%','质量 8%','质量-30%','图片转成JPEG并删除','图片压到 .3.2 MB，质量80%']){
+      expect(imageSpec(request)).toBeUndefined()
     }
   })
 })

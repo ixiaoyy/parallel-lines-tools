@@ -1,3 +1,4 @@
+import { jpegStep, jpegReply } from './jpegConsent'
 import type { PhotoOutput } from './fileVersions'
 import { imageInputs, imageStep, parseCompressionSpec } from './imageSpec'
 import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Check, type Context, type Plan, type Step } from './intent'
@@ -243,6 +244,13 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
 
 /** 补齐缺列只影响当前批次；连续追问携带本批留空决定，不写入成品的可重跑计划。 */
 async function perform(task:FileTask,plan:Plan,signal:AbortSignal,answers?:Answers):Promise<Result> {
+  // JPEG 转换会改变透明区域；先在对话中问一次，用户同意之前不执行任何转换步骤。
+  const index=jpegStep(plan,task.files,task.last)
+  if (index!==undefined) return {
+    text:task.english ? 'JPEG does not support transparency. Transparent areas will be white. Continue with JPEG?' :
+      'JPEG 不支持透明背景，透明区域会变成白色。仍然转为 JPEG 吗？',
+    pending:{plan,index,page:0,choices:{},jpeg:true}
+  }
   const result = await runPlan(task,plan,signal,answers)
   if (result.pending && task.pending?.blank?.length) result.pending.blank = task.pending.blank
   return result
@@ -280,6 +288,14 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     const action = decisionFor(text)
     if (action === 'cancel') return { text:english ? 'Cancelled.' : '已取消。' }
     const plan = validatePlan(task.pending.plan, formats, pdf)
+    if (task.pending.jpeg) {
+      const index=jpegStep(plan,files,last)
+      if (index===undefined || index!==task.pending.index) throw invalid()
+      const answer=jpegReply(plan,index,text)
+      if (answer==='cancel') return {text:english?'Cancelled.':'已取消。'}
+      if (answer==='continue') return runPlan(task,plan,signal)
+      return perform(task,validatePlan(plan,formats,pdf),signal)
+    }
     const retained = retainRows(text,plan)
     if (retained) return perform(task, retained, signal)
     if (task.pending.binding) {
