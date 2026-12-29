@@ -4,8 +4,10 @@ import { displayValue, exportReport, type Lineage } from './report';
 
 export type Filter = Status | 'all';
 export type Meta = { filename: string; headers: string[]; rows: number };
+// 记录集已经过本机读取器检查。保留原类型与全空行，不通过写出再读回 Excel 传递。
+export type CheckSource = File | { name:string; size:number; table:Tables[number] };
 export type Request = { id: number } & (
-  { kind: 'read'; files: [File, File] } | { kind: 'compare'; rules: Rules } |
+  { kind: 'read'; files: [CheckSource, CheckSource] } | { kind: 'compare'; rules: Rules } |
   { kind: 'page'; filter: Filter; index: number } | { kind: 'export'; zh: boolean; origins?: Lineage }
 );
 const clip = (value: string) => value.length > 360 ? value.slice(0, 360) + '…' : value;
@@ -71,9 +73,10 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       case 'read': {
         current = tables = undefined;
         if (data.files[0].size + data.files[1].size > limits.bytes) throw new ReconcileError('size');
-        const a = await readSourceTable(data.files[0]);
+        const [left,right] = data.files;
+        const a = 'table' in left ? left.table : await readSourceTable(left);
         side = 'B';
-        const b = await readSourceTable(data.files[1]);
+        const b = 'table' in right ? right.table : await readSourceTable(right);
         if (a.rows.length + b.rows.length > limits.rows ||
             a.rows.length * a.headers.length + b.rows.length * b.headers.length > limits.cells)
           throw new ReconcileError('size');

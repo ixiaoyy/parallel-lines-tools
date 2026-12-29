@@ -49,3 +49,39 @@ describe('自主组合文件操作', () => {
     expect(other.count).toBe(3)
   })
 })
+
+describe('原表和中间记录直接核对',()=>{
+  const rules={keys:[['编号','编号']],values:[['数量','数量']],literal:false,trimKeys:false}
+  const read={op:'json' as const,from:['f1'],each:'',columns:[]}
+  it('两边按自己的来源读取；改变阈值和对照列不改原来的左右对应',()=>{
+    for(const formats of [['json','json'],['xlsx','json'],['json','csv']]){
+      const base=localPlan('按编号核对数量',formats,null)!
+      const expected=formats.map((type,i)=>type==='json'?'s'+formats.slice(0,i+1).filter(f=>f==='json').length:'f'+(i+1))
+      expect(validatePlan(base,formats,null).steps.at(-1)).toEqual({op:'check',from:expected,rules})
+      const revised=localPlan('误差改为0.02元',formats,'xlsx',base)!
+      expect(revised.steps.at(-1)).toMatchObject({from:expected,rules:{...rules,tolerance:'0.02'}})
+      const next=localPlan('改为核对名称',formats,'xlsx',base)!
+      expect(next.steps.at(-1)).toMatchObject({from:expected,rules:{values:[['名称','名称']]}})
+      for(const step of next.steps) if(step.op==='json') expect(step.columns).toContainEqual(['名称','名称'])
+    }
+    expect(localPlan('先筛选有效的再按编号核对数量',['json','csv'],null)).toBeUndefined()
+  })
+  it('模型不能指定未经提及的对照列、直接把原 JSON 当表、或访问执行器内部指令',()=>{
+    const check={op:'check',from:['s1','f2'],rules}
+    const parse=(steps:unknown[])=>validatePlan({steps},['json','csv'],null,['用户：按编号核对数量'])
+    expect(parse([read,check]).steps.at(-1)).toEqual(check)
+    expect(()=>parse([{...check,from:['f1','f2']}])).toThrow()
+    expect(()=>parse([read,{...check,rules:{...rules,values:[['数量','姓名']]}}])).toThrow()
+    expect(()=>parse([read,{op:'comparison',from:['s1']}])).toThrow()
+  })
+  it('核对快照不省略全空行、重复键、false 和零，保留原始 JSON 路径',async()=>{
+    const run=recordExecutor()
+    const file=new File(['[{"编号":"01","数量":0},{},{"编号":"01","数量":false}]'],'a.json')
+    await run({id:'s1',step:read,inputs:[{ref:'f1',file}],keep:['s1']})
+    const out=await run({id:'s1',step:{op:'comparison',from:['s1']},inputs:[{ref:'s1'}],keep:[]})
+    expect(out.table?.rows).toEqual([[{value:'01'},{value:0}],[null,null],[{value:'01'},{value:false}]])
+    expect(out.table?.origins.map(item=>item.line)).toEqual([2,3,4])
+    expect(out.origins?.[2][0]).toContain('$[2]')
+    expect(out.file).toBeUndefined()
+  })
+})

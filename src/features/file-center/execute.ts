@@ -99,9 +99,14 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
       typeof step.pages === 'string' && step.pages && step.pages.length <= 512) {
       return { op: 'extract', from, pages: step.pages }
     }
-    if (step.op === 'check' && count === 3 && from.length === 2 && inputs.every(sheet) && isCheck(step.rules)) {
+    if (step.op === 'check' && count === 3 && from.length === 2 && inputs.every(input=>sheet(input) || input==='rows') && isCheck(step.rules)) {
       // 同名列全选只来自本地明确要求或其重跑，模型不能用通配符扩大核对范围。
       if (messages && step.rules.values === 'common') throw invalid()
+      // 记录集的核对只使用对话明确提到的业务列名，不能拿授权结构里的其他路径扩大范围。
+      if (messages && inputs.includes('rows') && step.rules.values!=='common') {
+        const names=[...step.rules.keys,...step.rules.values].flat()
+        if (names.some(name=>!messages.some(line=>!line.startsWith('助手：') && line.replace(/^用户：/,'').includes(name)))) throw invalid()
+      }
       // checkSheets 在已解析的真实表头上校验完整规则、列映射和金额精度。
       return { op: 'check', from, rules: step.rules }
     }
@@ -184,6 +189,12 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
         const audit = output.auditCount && step.as === 'xlsx'
           ? (task.english ? ' See the source sheet for details.' : '处理记录和原行见来源表。') : ''
         result = { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
+      } else if (step.op === 'check') {
+        const { checkSheets } = await import('./checkSheets')
+        const input = await records.forCheck(step.from,files,origins)
+        const { summary, details, file } = await checkSheets(input, step.rules, signal, step.from.map(ref => origins.get(ref)),
+          index === plan.steps.length - 1 ? task.inspect : undefined, task.english)
+        result = { file, details, text: summary }
       } else {
         // 图片组在本机按引用展开，只有用户最后要下载多张时才打包。
         const input = step.from.flatMap(ref => batches.get(ref)?.map(item=>item.file) ?? [files.get(ref)!])
@@ -213,11 +224,6 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
             return problem
           }
           result={file:batch.delivery,photos,text:batch.text,details:batch.details}
-        } else if (step.op === 'check') {
-          const { checkSheets } = await import('./checkSheets')
-          const { summary, details, file } = await checkSheets(input, step.rules, signal, step.from.map(ref => origins.get(ref)),
-            index === plan.steps.length - 1 ? task.inspect : undefined, task.english)
-          result = { file, details, text: summary }
         } else if (step.op === 'pdf') {
           const { assemblePdf } = await import('./assemblePdf')
           const text = input.some(file => /\.(docx|txt)$/i.test(file.name))
@@ -295,7 +301,7 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   if (!files.length || files.some(file => !(file instanceof File))) throw invalid()
   const formats = files.map(formatOf)
   const pdf = last ? formatOf(last) : null
-  const tables = files.length === 2 && formats.every(sheet)
+  const tables = files.length === 2 && formats.every(f=>sheet(f) || f==='json')
   if (task.pending && !decision) {
     const action = decisionFor(text)
     if (action === 'cancel') return { text:english ? 'Cancelled.' : '已取消。' }
@@ -398,7 +404,9 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     }
     const matching = tables && pendingKey(text)
     if (matching) return askForColumns(files, signal, english, matching)
-    if (tables && /查|核对|对比|一致|差异|比对|对账|比较|compare (?:the )?two (?:tables|spreadsheets)/i.test(text) && !/按|以|根据|规则|用|对应/.test(text) &&
+    const comparing=formats.includes('json') ? /核对|对比|比对|对账|比较|compare/i :
+      /查|核对|对比|一致|差异|比对|对账|比较|compare (?:the )?two (?:tables|spreadsheets)/i
+    if (tables && comparing.test(text) && !/按|以|根据|规则|用|对应/.test(text) &&
         !extraSheetConditions(text) && !previous) {
       return askForColumns(files, signal, english)
     }
@@ -437,15 +445,16 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
 /** 列名只给本人核实，不拼进后续模型输入。 */
 async function askForColumns(files: File[], signal: AbortSignal, en?: boolean, key?: string) {
   const { sheetHeaders } = await import('./checkSheets')
-  const columns = await sheetHeaders(files, signal)
+  // JSON 的列取决于明细层级，未指定匹配关系时只问业务问题，不用表格读取器猜结构。
+  const columns = files.some(file=>formatOf(file)==='json') ? [] : await sheetHeaders(files, signal)
   return {
     text: key ? (en ? 'Which fields should I compare?' : '按' + key + '匹配后，你想核对哪些字段？') :
       en ? 'What identifies a matching record, and which values should I compare?' :
       '两份文件里，什么算同一条记录？你希望核对哪些内容？',
-    details: [
+    details: columns.length ? [
       ...columns.map((cols, i) => (i ? 'B · ' : 'A · ') + files[i].name + '：' + cols.join('、')),
       en ? 'Compare fields by key. Use → for different names or ask for all common columns.' :
         '列名不同时用「对应」连接两边。也可以说核对其余同名列。'
-    ],
+    ] : undefined,
   }
 }

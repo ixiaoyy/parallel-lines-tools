@@ -1,6 +1,6 @@
 import { limits as documentLimits, readDocument } from '../documents/source'
 import { exportWorkbook, limits, previewValue, readSourceTable } from '../../pages/tools/office/excel-merge/service'
-import type { Row, CellIssue } from '../../pages/tools/office/excel-merge/table'
+import type { ReadTable, Row, CellIssue } from '../../pages/tools/office/excel-merge/table'
 import type { RecordStep } from './recordStep'
 import { rename, tidy, type Choice, type Conflict, type Audit } from './tidyRows'
 
@@ -11,8 +11,9 @@ type Entry = {
 }
 export type Records = { headers: string[]; entries: Entry[] }
 type Input = { ref: string; file?: File }
-export type Command = { id: string; step: RecordStep | {op:'structure';from:string[]}; inputs: Input[]; keep: string[]; choice?: Choice; mergeCells?: boolean; english?: boolean }
+export type Command = { id: string; step: RecordStep | {op:'structure';from:string[]} | {op:'comparison';from:string[]}; inputs: Input[]; keep: string[]; choice?: Choice; mergeCells?: boolean; english?: boolean }
 export type Output = {
+  table?: ReadTable
   file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[]
   alignment?: { ref:string; before:string; columns:string[] }
   paths?: string[]
@@ -157,6 +158,17 @@ export function recordExecutor() {
   return async ({ id, step, inputs, keep, choice, mergeCells, english }: Command): Promise<Output> => {
     let data: Records
     const sourceColumns: [string, string[]][] = []
+    // 核对只取已经完成的一个分支。临时行号与核对报告的来源表一一对应，包括空键和全空记录。
+    if (step.op === 'comparison') {
+      const source = cache.get(step.from[0])
+      if (!source || step.from.length!==1) throw invalid()
+      const {headers,entries} = source
+      return {
+        count: entries.length, origins: entries.map(row => row.origins),
+        table: {headers, rows:entries.map(row => row.cells), formulasWithoutValue:0,
+          origins:entries.map((_,i) => ({line:i+2}))}
+      }
+    }
     // 结构检查是本地确认前的只读操作，不是模型可调用的步骤。
     if (step.op === 'structure') {
       const { describeJson } = await import('./jsonRows')

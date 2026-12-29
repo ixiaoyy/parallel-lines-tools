@@ -26,6 +26,13 @@ function needs(plan:Plan, index:number, file:string) {
     for (const input of step.from) trace(input,need)
   }
   for (const step of plan.steps.slice(index+1)) {
+    // 关联键和对照值按各自分支核实，避免合并后部分来源缺列，被当成空键或零差额。
+    if (step.op==='check') {
+      const pairs=step.rules.values==='common' ? step.rules.keys : [...step.rules.keys,...step.rules.values]
+      for (const [side,ref] of step.from.entries()) {
+        for (const pair of pairs) trace(ref,{name:pair[side],filter:true,multiple:false})
+      }
+    }
     if (step.op==='filter' && step.field) trace(step.from[0],{name:step.field,filter:true,multiple:false})
     if (step.op==='pick') for (const name of step.fields) trace(step.from[0],{name,filter:false,multiple:false})
   }
