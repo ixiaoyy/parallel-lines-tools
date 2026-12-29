@@ -24,6 +24,7 @@ import RecipeSave from '../../pages/tools/office/excel-merge/RecipeSave';
 import { ToolPilotShare } from '../../components/ToolPilotGuide';
 import { centerHref } from './paths';
 import { MergeError } from '../../pages/tools/office/excel-merge/table';
+import PhotoProof from './PhotoProof';
 import MonthlyDetails from './MonthlyDetails';
 const WorkbookDetails = lazy(() => import('./WorkbookDetails'));
 const SheetDetails = lazy(() => import('./SheetDetails'));
@@ -234,7 +235,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         const attachment = versions.record({
           files:result.plan ? task.files : [file], last:file, plan:result.plan,
           recipe:session.current.recipe, messages:session.current.messages
-        }, result.pages, result.reissued);
+        }, result.pages, result.reissued, result.photos);
         // 只预览本地生成的普通表格；月报与核对结果沿用各自的原行查看方式。
         const workbook = /\.xlsx$/i.test(file.name) && !monthly && !snapshot ? file : undefined;
         append({ text:result.text, details:result.details, monthly, workbook, inspection:snapshot, recipe:session.current.recipe, attachment });
@@ -291,11 +292,19 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       append({text:restored.text,attachment});
       if (!restored.tail) return;
       text = restored.tail;
+      const photo=versions.takePhoto(text,last,english);
+      if (photo) return append(photo);
       session.current.messages.push('用户：' + text);
       void execute({text,files,last,previous:plan,messages:session.current.messages.slice(-6),english});
       return;
     }
     const state = session.current;
+    const photo = !uploads.length && versions.takePhoto(text,state.last,english);
+    if (photo) {
+      setDraft(''); setReview(undefined); state.pending = undefined;
+      append({mine:true,text}); append(photo);
+      return;
+    }
     if (sheetPreset.desk) setSheetPreset(readPreset(''));
     // 只有本人发送才读取本批材料。规则预览和取舍不拼进下一次模型上下文。
     const month = replay.active && !uploads.length && !!replay.monthRequest(text);
@@ -403,7 +412,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           {!!turn.files?.length && <div className="fc-sources">{turn.files.map((file,j) =>
             <span key={j} className="fc-reference">{file.name}</span>)}</div>}
           {turn.text && <p role={turn.alert ? 'alert' : undefined}>{turn.text}</p>}
-          {turn.details?.length ? <details open>
+          {turn.attachment?.photos && <PhotoProof photos={turn.attachment.photos} en={english}/>}
+          {turn.details?.length ? <details open={!turn.attachment?.photos}>
             <summary>{say('查看明细','Details')}</summary>
             {turn.details.map((row,j) => <p key={j}>{row}</p>)}
           </details> : null}

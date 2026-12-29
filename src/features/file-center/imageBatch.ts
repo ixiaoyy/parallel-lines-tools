@@ -8,7 +8,8 @@ import { resizeLabels } from '../../pages/tools/image/generic/resize/labels'
 import { preset } from '../../pages/tools/image/generic/resize/dimensions'
 import { imageSpec, type ImageStep } from './imageSpec'
 
-type Output = {files:File[]; delivery?:File; text:string; details?:string[]} | {issue:string}
+type Photo = {file:File; width:number; height:number}
+type Output = {photos:Photo[]; delivery?:File; text:string; details?:string[]} | {issue:string}
 
 /** 在本机重读导出尺寸，不能把编码器设置值当作成品实际大小。 */
 async function dimensions(file:File,signal:AbortSignal) {
@@ -30,7 +31,7 @@ export async function imageBatch(
   const say=(zh:string,en:string)=>english?en:zh
   const details:string[]=[]
   const size=(value:number)=> value>=1000 ? (value/1000).toLocaleString('en-US',{maximumFractionDigits:3})+' KB' : value+' B'
-  const output:File[]=[]
+  const photos:Photo[]=[]
   let singleDimensions=''
   let bundle:File|undefined
   try {
@@ -41,7 +42,7 @@ export async function imageBatch(
       for (const row of rows) {
         if ('issue' in row) return {issue:resizeLabels(say)[row.issue]}
         singleDimensions=row.after.join(' × ')+' px'
-        output.push(row.output)
+        photos.push({file:row.output,width:row.after[0],height:row.after[1]})
         details.push(row.output.name+' · '+row.after.join(' × ')+' px · '+size(row.output.size))
       }
       if (terminal && rows.length>1) bundle=new File([await archive(rows,signal)],'resized-images.zip',{type:'application/zip'})
@@ -64,19 +65,19 @@ export async function imageBatch(
         }
         singleDimensions=actual.width+' × '+actual.height+' px'
         details.push(file.name+' · '+actual.width+' × '+actual.height+' px · '+size(file.size))
-        output.push(file)
+        photos.push({file,...actual})
       }
       bundle=compressed.zipFile ?? undefined
     }
     signal.throwIfAborted()
-    if (output.length!==input.length) throw new Error('invalid_file_action')
-    const single=output.length===1
-    const summary=single ? singleDimensions : say(output.length+' 张图片已打包。',output.length+' images in one ZIP.')
+    if (photos.length!==input.length) throw new Error('invalid_file_action')
+    const single=photos.length===1
+    const summary=single ? singleDimensions : say(photos.length+' 张图片已打包。',photos.length+' images in one ZIP.')
     const text=spec.op==='compress' && !single
-      ? say(output.length+' 张图片均不超过 '+size(spec.bytes)+'。',output.length+' images, each ≤ '+size(spec.bytes)+'.') : summary
-    const delivery=!terminal ? undefined : single ? output[0] :
-      bundle && new File([bundle],say('图片 · '+output.length+' 张.zip',bundle.name),{type:'application/zip'})
-    return {files:output,text,details:single ? undefined : details,delivery}
+      ? say(photos.length+' 张图片均不超过 '+size(spec.bytes)+'。',photos.length+' images, each ≤ '+size(spec.bytes)+'.') : summary
+    const delivery=!terminal ? undefined : single ? photos[0].file :
+      bundle && new File([bundle],say('图片 · '+photos.length+' 张.zip',bundle.name),{type:'application/zip'})
+    return {photos,text,details:single ? undefined : details,delivery}
   } catch (error) {
     signal.throwIfAborted()
     if (error instanceof ResizeError) return {issue:resizeLabels(say)[error.issue]}

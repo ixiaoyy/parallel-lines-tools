@@ -1,3 +1,4 @@
+import type { PhotoOutput } from './fileVersions'
 import { imageInputs, imageStep, parseCompressionSpec } from './imageSpec'
 import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Check, type Context, type Plan, type Step } from './intent'
 import { jsonMessage, jsonQuestion, jsonReply } from './jsonIntent'
@@ -15,6 +16,7 @@ import type { SheetRecipe } from '../../pages/tools/office/excel-merge/workflowR
 import { answerFor, askConflict, choiceAt, decisionFor, type Answers, type PendingMerge } from './mergeDecision'
 
 export type Result = {
+  photos?: PhotoOutput[]
   reissued?: true
   recipe?: SheetRecipe
   pending?: PendingMerge
@@ -119,7 +121,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
   const mergeCells = (last?.op === 'monthly' || last?.op === 'export' && last.as === 'xlsx') &&
     !plan.steps.slice(0,-1).some(step => step.op === 'export' || step.op === 'check')
   const records = recordSession(signal, mergeCells, task.english)
-  const batches = new Map<string,File[]>()
+  const batches = new Map<string,PhotoOutput[]>()
   const origins = new Map<string, string[][]>()
   const sourceColumns = new Map<string, string[]>()
   try {
@@ -182,19 +184,22 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
         result = { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
       } else {
         // 图片组在本机按引用展开，只有用户最后要下载多张时才打包。
-        const input = step.from.flatMap(ref => batches.get(ref) ?? [files.get(ref)!])
+        const input = step.from.flatMap(ref => batches.get(ref)?.map(item=>item.file) ?? [files.get(ref)!])
         if (step.op==='compress' || step.op==='resize') {
           const {imageBatch}=await import('./imageBatch')
           const terminal=index===plan.steps.length-1
           const resized=step.from.some(ref=>ref.startsWith('s') && plan.steps[Number(ref.slice(1))-1]?.op==='resize')
           const batch=await imageBatch(step,input,terminal,resized,signal,task.english)
           if ('issue' in batch) return {text:batch.issue}
+          // 对照关系随真实引用传递，不能拿最后输出的下标猜原图顺序。
+          const sources=step.from.flatMap(ref=>batches.get(ref)?.map(item=>item.source) ?? [ref])
+          const photos=batch.photos.map((item,i)=>({...item,source:sources[i]}))
           if (!terminal) {
-            batches.set(id,batch.files)
+            batches.set(id,photos)
             for (const ref of step.from) if (!keep.includes(ref)) {batches.delete(ref);files.delete(ref)}
             continue
           }
-          result={file:batch.delivery,details:batch.details,text:batch.text}
+          result={file:batch.delivery,photos,text:batch.text,details:batch.details}
         } else if (step.op === 'check') {
           const { checkSheets } = await import('./checkSheets')
           const { summary, details, file } = await checkSheets(input, step.rules, signal, step.from.map(ref => origins.get(ref)),
