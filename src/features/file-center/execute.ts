@@ -1,6 +1,7 @@
 import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Check, type Context, type Plan, type Step } from './intent'
 import { jsonMessage, jsonQuestion, jsonReply } from './jsonIntent'
 import { bindReply, bindingQuestion, checkBinding, proposedName } from './fieldBinding'
+import { sameWorkbook, continueRecords, withinWorkbook, replayColumns } from './recordRevision'
 import { reviseAlignment } from './alignment'
 import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
@@ -13,6 +14,7 @@ import type { SheetRecipe } from '../../pages/tools/office/excel-merge/workflowR
 import { answerFor, askConflict, choiceAt, decisionFor, type Answers, type PendingMerge } from './mergeDecision'
 
 export type Result = {
+  reissued?: true
   recipe?: SheetRecipe
   pending?: PendingMerge
   text: string
@@ -126,8 +128,10 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
             const {kind, field} = output.askJson
             const term = field === undefined ? step.each : step.columns[field]?.[0]
             const suggestion = term ? proposedName(output.askJson.names,term) : undefined
-            return {...jsonQuestion(output.askJson,step,task.english,suggestion),
-              pending:{plan,index,choices:{},page:0,json:{kind,field,suggestion,unmatched:output.askJson.unmatched}}}
+            const selected=plan.steps.at(-2)
+            const delivery=selected?.op==='pick' && plan.steps.at(-1)?.op==='export' ? selected.fields : undefined
+            return {...jsonQuestion(output.askJson,step,task.english,suggestion,delivery),
+              pending:{plan,index,choices:{},page:0,json:{kind,field,suggestion,unmatched:output.askJson.unmatched,move:output.askJson.move}}}
           }
         }
         if (step.op === 'monthly') {
@@ -222,7 +226,8 @@ async function perform(task:FileTask,plan:Plan,signal:AbortSignal,answers?:Answe
 /** 只有确实需要理解原话时才提取结构。结构来自同一批原件，不使用文件名、数据值和数组下标。 */
 async function previewRequest(task:FileTask,formats:string[],last:string|null,signal:AbortSignal):Promise<Result> {
   const review:Context={messages:task.messages.slice(-6),formats,last}
-  if (!formats.includes('json')) return {text:'',review}
+  // 用户把范围限定在现有结果内时，规划不需要、也不应再带原 JSON 字段。
+  if (!formats.includes('json') || last==='xlsx' && withinWorkbook(task.text)) return {text:'',review}
   const records=recordSession(signal)
   const layout:NonNullable<Context['layout']>=[]
   try {
@@ -264,6 +269,10 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     const revision = reviseAlignment(text, plan, task.pending.alignment)
     if (revision || task.pending.alignment) return perform(task, validatePlan(revision ?? plan, formats, pdf), signal)
     return perform(task, plan, signal, answerFor(task.pending, plan, text))
+  }
+  // 只索取本批已经生成的工作簿，不重新解析原件，也不重问冲突或调用模型。
+  if (!decision && last && pdf==='xlsx' && previous && sameWorkbook(text)) {
+    return {text:english ? 'Here is the current workbook.' : '这是当前版本。',file:last,plan:previous,reissued:true}
   }
   // 歧义先由本人澄清，不能交给模型猜页码，也不能清空上版成品。
   if (!tables && ambiguousPages(text)) {
@@ -307,7 +316,13 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     return previewRequest(task,formats,pdf,signal)
   }
   try {
-    const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf, decision ? task.messages : undefined,decision ? task.approvedLayout : undefined)
+    let plan = again && !decision ? replayColumns(previous) : validatePlan(proposal, formats, pdf, decision ? task.messages : undefined,decision ? task.approvedLayout : undefined)
+    if (decision && last && pdf==='xlsx') {
+      // 新步骤先单独按本次授权校验；合入已完成的步骤后再检查全部引用，不能放宽本次授权范围。
+      if (withinWorkbook(text) && plan.steps.some(step=>step.from.some(ref=>ref.startsWith('f')))) throw invalid()
+      const revision=previous && continueRecords(previous,plan)
+      if (revision) plan=validatePlan(revision,formats,null)
+    }
     // 补件计划必须同时使用上一版和全部新附件。缺失引用时不能交付看似成功的残件。
     if (continuesPdf(text)) {
       const refs = new Set(plan.steps.flatMap(step => step.from))

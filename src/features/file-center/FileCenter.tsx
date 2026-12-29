@@ -42,6 +42,7 @@ type Turn = {
 type Session = {
   pending?: Result['pending'];
   extraGoal?: string;
+  recipe?: Result['recipe'];
   files: File[]; messages: string[]; last?: File; previous?: Plan; pendingGoal: string
 };
 
@@ -227,11 +228,12 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         const file = result.file;
         session.current.last = file;
         session.current.previous = result.plan;
+        if (!result.reissued) session.current.recipe = result.recipe;
         const url = URL.createObjectURL(file);
         urls.current.push(url);
         // 只预览本地生成的普通表格；月报与核对结果沿用各自的原行查看方式。
         const workbook = /\.xlsx$/i.test(file.name) && !monthly && !snapshot ? file : undefined;
-        append({ text:result.text, details:result.details, monthly, workbook, inspection:snapshot, recipe:result.recipe, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
+        append({ text:result.text, details:result.details, monthly, workbook, inspection:snapshot, recipe:session.current.recipe, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
       } else {
         if (context && !result.pending) session.current.messages.push('助手：' + result.text);
         append({ text:result.text, details:result.details, monthly });
@@ -318,6 +320,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     if (uploads.length) {
       // 文件变更即撤销原冲突问题，不能把上批的取舍自动应用到新批。
       state.pending = undefined;
+      state.recipe = undefined;
       state.files = uploads;
       if (state.last?.type !== 'application/pdf' || !continuesPdf(goal)) state.last = undefined;
       if (!repeatRequest(goal)) state.previous = undefined;

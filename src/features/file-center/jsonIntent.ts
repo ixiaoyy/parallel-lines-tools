@@ -1,4 +1,5 @@
 import type { JsonStep, Clarification, Problem } from './jsonRows'
+import { projectColumns } from './recordRevision'
 import type { Plan } from './intent'
 import type { PendingMerge } from './mergeDecision'
 
@@ -9,7 +10,8 @@ const literal = (name:string) => !!name && name.length <= 160 && !/[\r\n，,、�
 
 /** 只在整句明确指定原件、列和行层级时直出。未说明结构时由本机按整份文件判断。 */
 export function jsonPlan(text:string, formats:string[], previous?:Plan):Plan|undefined {
-  if (formats.length !== 1 || formats[0] !== 'json') return
+  const single = formats.length === 1 && formats[0] === 'json'
+  if (!single && previous?.steps.at(-1)?.op !== 'export') return
   const request = text.trim().replace(/[。!！]$/,'').replace(/^(?:请)?(?:帮我|给我)?(?:把|将)?(?:这份|这个)?\s*/,'')
   const parts = request.split(/[，,；;]\s*(?=每|按|转|整理成|导出|生成|只保留|提取|只要)/)
   let each = '', goal = false
@@ -22,31 +24,50 @@ export function jsonPlan(text:string, formats:string[], previous?:Plan):Plan|und
     if (!selection || names.length) return
     if (/的|包含|不含|不是|排除|大于|小于|等于|[=<>]/.test(selection[1])) return
     names=fields(selection[1])
+    if (previous) {
+      // 仅在已确认的名字中无歧义时拆连接词，不拆「收入和支出」这类完整列名。
+      const known = new Set(previous.steps.flatMap(step => step.op==='json' ? step.columns.map(pair=>pair[1])
+        : step.op==='pick' ? step.fields : step.op==='rename' ? step.columns.map(pair=>pair[1]) : []))
+      names=names.flatMap(name=>{
+        const parts=name.split(/以及|和|与/).map(item=>item.trim())
+        return !known.has(name) && parts.every(item=>known.has(item)) ? parts : [name]
+      })
+    }
     if (/为|满足|状态是|以.+开头/.test(part)) return
     if (names.length>100 || !names.every(literal) || new Set(names).size !== names.length) return
   }
   if (!goal && !previous) return
   const columns:[string,string][] = names.map(name=>[name,name])
-  if (previous && (each || names.length)) {
-    // 追问只改原件粒度或最终交付列，保留原先的筛选、列对齐等中间处理。
-    const steps = previous.steps.slice()
-    const first = steps[0], end=steps.at(-1)
-    if (first?.op !== 'json' || end?.op !== 'export' || steps.some(s=>s.from.includes('last'))) return
-    if (each) steps[0]={...first,each}
-    if (names.length) {
-      const before=steps.at(-2)
-      if (before?.op === 'pick') steps[steps.length-2]={...before,fields:names}
-      else if (steps.length===2) steps[0]={...first,each:each||first.each,columns}
-      else if (steps.length<8) steps.splice(-1,1,{op:'pick',from:end.from,fields:names},{...end,from:['s'+steps.length]})
-      else return
+  if (previous) {
+    const steps=previous.steps.slice()
+    const first=steps[0]
+    if (each && (!single || first?.op!=='json')) return
+    if (first?.op==='json' && single) {
+      // 保留业务列名到原始路径的映射。新增列先加入读取，筛选和投影继续沿用原来的顺序。
+      const mapped=first.columns.slice()
+      if (mapped.length && !steps.some(step=>step.op==='rename' || step.op==='collect' || step.op==='tidy' || step.op==='unique')) {
+        for (const name of names) {
+          if (!mapped.some(pair=>pair[1]===name)) {
+            if (mapped.some(pair=>pair[0]===name) || mapped.length===100) return
+            mapped.push([name,name])
+          }
+        }
+      }
+      steps[0]={...first,each:each || first.each,columns:mapped}
     }
-    return {steps}
+    return projectColumns({steps},names,goal ? 'xlsx' : undefined)
   }
   return {steps:[{op:'json',from:['f1'],each,columns},{op:'export',from:['s1'],as:'xlsx'}]}
 }
 
 /** 问题只带可用路径，不把样本值带进会话或授权请求。 */
-export function jsonQuestion(ask:Clarification,step:JsonStep,en?:boolean,suggestion?:string) {
+export function jsonQuestion(ask:Clarification,step:JsonStep,en?:boolean,suggestion?:string,delivery?:string[]) {
+  if (ask.move) {
+    const group=step.each.split('.').at(-1)!.replaceAll('[]','')
+    const text=en ? 'The structure changed. Continue with one row per '+group+' record?' :
+      '新文件的层级变了。仍然每条「'+group+'」记录导出一行吗？'
+    return delivery ? {text,details:[(en?'Output columns: ':'导出列：')+delivery.join('、')]} : {text}
+  }
   const field=step.columns[ask.field ?? -1]?.[0]
   if (suggestion) return {text:en ? 'Does '+suggestion+' mean '+(field || step.each)+'?' :
     '你说的「'+(field || step.each)+'」是文件里的「'+suggestion+'」吗？', details:ask.names}
@@ -65,6 +86,13 @@ export function jsonQuestion(ask:Clarification,step:JsonStep,en?:boolean,suggest
 export function jsonReply(plan:Plan,pending:PendingMerge,text:string):Plan {
   const step=plan.steps[pending.index], question=pending.json
   if (!question || step?.op!=='json') throw new Error('invalid_file_action')
+  if (question.move && /^(?:对|是|是的|确认|没错|可以|yes)[。!！]?$/i.test(text.trim())) {
+    const {oldBase,newBase}=question.move
+    const move=(path:string)=>newBase+path.slice(oldBase.length)
+    step.each=move(step.each)
+    step.columns=step.columns.map(([name,title])=>[move(name),title])
+    return plan
+  }
   const reply=question.suggestion && /^(?:对|是|是的|确认|没错|可以|yes)[。!！]?$/i.test(text.trim()) ? question.suggestion : text.trim().replace(/[。!！]$/,'').replace(/^(?:我想要|我说的是|用|选择|每行是|每行代表)/,'').replace(/^「(.+)」$/,'$1')
   const value=(question.kind==='each' ? per.exec(reply)?.[1] : undefined) ?? reply
   if (!value || value.length>160 || /[\r\n]/.test(value)) return plan

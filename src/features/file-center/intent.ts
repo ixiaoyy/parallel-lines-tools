@@ -193,7 +193,8 @@ export function localPlan(text: string, formats: string[], last: string | null, 
     const rest = clauses.filter(clause => !keepRows.test(clause))
     if (rest.length && rest.length < clauses.length && !rest.some(clause => /去重|重复/.test(clause))) text = rest.join('，')
   }
-  if (formats.includes('json')) return jsonPlan(text,formats,previous)
+  const selected=jsonPlan(text,formats,previous)
+  if (selected || formats.includes('json')) return selected
   if (formats.every(f => f === 'csv' || f === 'xlsx')) {
     const corrected = reviseAlignment(text, previous)
     if (corrected) return corrected

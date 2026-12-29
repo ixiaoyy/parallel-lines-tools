@@ -5,7 +5,8 @@ import type { Records } from './records'
 import type { RecordStep } from './recordStep'
 
 export type JsonStep = Extract<RecordStep,{op:'json'}>
-export type Clarification = {kind:'each'|'field'; names:string[]; field?:number; unmatched?:boolean}
+export type Relocation = { oldBase:string; newBase:string }
+export type Clarification = {move?:Relocation; kind:'each'|'field'; names:string[]; field?:number; unmatched?:boolean}
 export type Problem = 'invalidJson'|'fileError'|'precision'|'noRecords'|'tooDeep'
 type Item = {path:string; parent?:Item; values:Map<string,Cell|null>}
 type Group = {path:string; key:string; parent?:Group; items:Item[]; fields:Map<string,string>}
@@ -94,6 +95,34 @@ function labels(fields: Map<string,string>) {
   })
 }
 
+/** 只有完整的一组路径一起移动、原列表和字段后缀全部保留时，才可一次向用户确认。
+ * 不能用某一个恰好同名的末级字段，把两张不相干的子表拼接起来。
+ */
+function relocation(groups:Group[],step:JsonStep):Relocation|undefined {
+  if (!step.each.endsWith('[]') || !isFieldPath(step.each) || !step.columns.length ||
+      !step.columns.every(([path])=>isFieldPath(path))) return
+  const before=step.each.split('.')
+  if (before.length<2) return
+  let proposal:Relocation|undefined
+  for (const group of groups) {
+    if (!group.path.endsWith('.'+before.at(-1))) continue
+    const after=group.path.split('.')
+    let same=1
+    while (same<Math.min(before.length,after.length)-1 && before.at(-1-same)===after.at(-1-same)) same++
+    const oldBase=before.slice(0,-same).join('.')
+    const newBase=after.slice(0,-same).join('.')
+    if (oldBase===newBase || !isFieldPath(group.path)) continue
+    const fields=inherited(group)
+    if (!step.columns.every(([path])=>{
+      const moved=newBase+path.slice(oldBase.length)
+      return path.startsWith(oldBase+'.') && isFieldPath(moved) && fields.has(moved)
+    })) continue
+    if (proposal) return
+    proposal={oldBase,newBase}
+  }
+  return proposal
+}
+
 /** 未给行层级时，只有所有指定字段都能在同一条祖先链上确定才自动取行，禁止拼凑两组列表。 */
 function select(groups:Group[], step:JsonStep): Group | Clarification {
   const choices = groups.length === 1 ? groups : groups.slice(1)
@@ -102,6 +131,8 @@ function select(groups:Group[], step:JsonStep): Group | Clarification {
     const path = step.each === '最外层' && names.has('$[]') ? '$[]' : resolve(names,step.each)
     const found = choices.find(group=>group.path===path)
     if (found) return found
+    const move=relocation(choices,step)
+    if (move) return {kind:'each',names:labels(names),move}
   } else {
     if (choices.length === 1) return choices[0]
     if (step.columns.length) {

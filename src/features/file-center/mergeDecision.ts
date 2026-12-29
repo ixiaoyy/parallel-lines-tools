@@ -5,7 +5,7 @@ import type { Choice, Conflict, Resolution } from './tidyRows'
 
 export type PendingMerge = {
   plan: Plan; index: number; page: number; choices: Record<number, Resolution>
-  json?: {kind:'each'|'field';field?:number;suggestion?:string;unmatched?:boolean}
+  json?: {move?:import('./jsonRows').Relocation;kind:'each'|'field';field?:number;suggestion?:string;unmatched?:boolean}
   binding?: Binding; blank?:string[]; alignment?: [string,string]; missingKey?: boolean; monthly?: MonthlyStep
 }
 export type Answers = { choices: PendingMerge['choices']; focus?: number; page?: number }

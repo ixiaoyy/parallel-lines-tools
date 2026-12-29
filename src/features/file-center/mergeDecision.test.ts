@@ -219,3 +219,60 @@ it('混合来源按分支和已改过的名字追问，只依据真实列名修�
   const book=read(await done.file!.arrayBuffer())
   expect(utils.sheet_to_json(book.Sheets['结果'],{header:1})).toEqual([['score'],[90],[90],['70']])
 })
+
+it('再导出和改列不丢业务名称、任一过滤条件、原始位置或相同行',async()=>{
+  const run=harness()
+  const files=[new File([JSON.stringify({rows:[
+    {tag:'N',value:11,flag:'Y'},{tag:'N',value:11,flag:'Y'},
+    {tag:'N',value:40,flag:'X'},{tag:'S',value:45,flag:'Y'}
+  ]})],'记录.json')]
+  const paths=['$.rows[]','$.rows[].tag','$.rows[].value','$.rows[].flag']
+  const answer={steps:[
+    {op:'json',from:['f1'],each:paths[0],columns:[[paths[1],'区域'],[paths[2],'数量'],[paths[3],'状态']]},
+    {op:'filter',from:['s1'],field:'状态',test:'equals',value:'Y'},
+    {op:'pick',from:['s2'],fields:['区域','数量']},
+    {op:'export',from:['s3'],as:'xlsx'}
+  ]}
+  const done=await run({files,decision:answer,approvedLayout:[{source:'f1',paths}],text:'只要状态为 Y 的记录，导出区域和数量'})
+  const repeated=await run({files,previous:done.plan,last:done.file,text:'导出 Excel'})
+  expect(repeated.file).toBe(done.file)
+  expect(repeated.reissued).toBe(true)
+  const changed=await run({files,previous:done.plan,last:done.file,text:'只保留数量和区域'})
+  expect(changed.review).toBeUndefined()
+  const book=read(await changed.file!.arrayBuffer())
+  expect(utils.sheet_to_json(book.Sheets['结果'],{header:1})).toEqual([['数量','区域'],[11,'N'],[11,'N'],[45,'S']])
+  const text='在当前结果里只看区域是 N 的记录'
+  const context={files,text,last:changed.file,previous:changed.plan}
+  expect((await run(context)).review?.layout).toBeUndefined()
+  const next={steps:[{op:'collect',from:['last']},{op:'filter',from:['s1'],field:'区域',test:'equals',value:'N'},
+    {op:'export',from:['s2'],as:'xlsx'}]}
+  const result=await run({...context,decision:next})
+  const filtered=read(await result.file!.arrayBuffer())
+  expect(utils.sheet_to_json(filtered.Sheets['结果'],{header:1})).toEqual([['数量','区域'],[11,'N'],[11,'N']])
+  expect(filtered.Sheets['来源'].B3.v).toContain('$.rows[1]')
+  const wider={steps:[{op:'json',from:['f1'],each:'',columns:[]},{op:'export',from:['s1'],as:'xlsx'}]}
+  await expect(run({...context,decision:wider})).rejects.toThrow('invalid_file_action')
+})
+
+it('换批仅有外层变化时一次核实映射，按新来源重算；不能跨批引用旧文件',async()=>{
+  const run=harness()
+  const previous=validatePlan({steps:[
+    {op:'json',from:['f1'],each:'$.teams[].members[]',columns:[['$.teams[].code','部门'],['$.teams[].members[].name','成员'],['$.teams[].members[].old','已取消的列']]},
+    {op:'filter',from:['s1'],field:'部门',test:'equals',value:'西'},
+    {op:'pick',from:['s2'],fields:['成员']},
+    {op:'export',from:['s3'],as:'xlsx'}
+  ]},['json'],null)
+  const teams=[{code:'西',members:[{name:'A'},{name:'A'}]},{code:'东',members:[{name:'C'}]}]
+  const files=[new File([JSON.stringify({data:{teams}})],'新批.json')]
+  const waiting=await run({files,previous,text:'同样处理'})
+  expect(waiting.file).toBeUndefined()
+  expect(waiting.details).toEqual(['导出列：成员'])
+  expect(waiting.pending?.json?.move).toEqual({oldBase:'$',newBase:'$.data'})
+  const next=await run({files,text:'确认',pending:waiting.pending})
+  const book=read(await next.file!.arrayBuffer())
+  expect(utils.sheet_to_json(book.Sheets['结果'],{header:1})).toEqual([['成员'],['A'],['A']])
+  expect(book.Sheets['来源'].B2.v).toContain('$.data.teams[0].members[0]')
+  const ambiguous=await run({files:[new File([JSON.stringify({x:{teams},y:{teams}})],'两组.json')],previous,text:'同样处理'})
+  expect(ambiguous.file).toBeUndefined()
+  expect(ambiguous.pending?.json?.move).toBeUndefined()
+})
