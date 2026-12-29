@@ -1,3 +1,4 @@
+import { importDeskTask, useDeskTask } from './deskTask';
 import { useFileDraft } from './useFileDraft';
 import FileCenterShare from './FileCenterShare';
 import FileName from './FileName';
@@ -91,6 +92,19 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const append = (turn: Turn) => setTurns(items => [...items, turn]);
+  const handoff=useDeskTask(task=>{
+    const history=importDeskTask(task,item=>versions.record({
+      files:task.files,last:item.last,plan:item.plan,recipe:item.recipe,messages:item.messages
+    },item.pages,false,item.photos,item.version));
+    const {last,plan,recipe,messages}=task.chain.at(-1)!;
+    session.current={...newSession(),files:task.files,last,previous:plan,recipe,messages:messages.slice()};
+    setTurns(history);
+    onActivity(true);
+  },()=>{
+    versions.clear();
+    append({alert:true,text:feedback(new Error('file_review_unavailable'),english)});
+    onActivity(true);
+  },clear);
   const active = replay.active || turns.length > 0;
   const canRepeat = uploads.length > 0 && !!session.current.previous && !draft.trim() &&
     !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key));
@@ -105,6 +119,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     versions.clear();
   }
   function clear() {
+    handoff.detach();
     cleanup();
     replay.abandon();
     session.current = newSession();
@@ -248,7 +263,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       const {files,last,plan,recipe,messages,attachment} = restored.item;
       if (replay.active) replay.abandon();
       session.current = {...newSession(),files,last,previous:plan,recipe,messages};
-      append({text:restored.text,attachment});
+      append({text:restored.text,attachment,workbook:/\.xlsx$/i.test(last.name) ? last : undefined,recipe});
       if (!restored.tail) return;
       text = restored.tail;
       const photo=versions.takePhoto(text,last,english);
@@ -355,6 +370,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     field.current?.focus();
   }
 
+  if (handoff.waiting) return <section className="file-center" aria-busy="true"><span role="status">•••</span></section>;
   return <section className={'file-center' + (dragging ? ' dragging' : '') + (active ? ' started' : '')}
     aria-label={say('文件处理中心','File center')}
     onDragOver={e => {e.preventDefault(); if (!busy) setDragging(true);}}

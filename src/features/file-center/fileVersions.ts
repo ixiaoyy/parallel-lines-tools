@@ -13,48 +13,52 @@ type Snapshot<P,R> = {
 type Version<P,R> = Snapshot<P,R> & { attachment:VersionLink; parent:number }
 
 /** 只认明确回到某一版的动词，不把「追加到上一版」「不要恢复」或普通数字当成切换。 */
-function target(text:string, current:number, latest:number, parent:number) {
+function target(text:string, current:number, latest:number, parent:number, first:number) {
   const request=text.trim().replace(/[。!！]$/,'')
   const match=/^(?:请)?(?:帮我)?(?:回到|恢复到?|还原到?|切回|退回到?|继续用|改用|还是用|用)\s*(?:(上一|前一|最新|最初|当前)(?:个)?版本?|第?\s*(\d+|[一二两三四五六七八九十])\s*版本?|[vV](\d+))(?:继续(?:处理)?)?(?:[，,；;]\s*(.+))?$/u.exec(request)
   const english=/^(?:restore|go back to|use)\s+(?:version\s*|v)(\d+)(?:,\s*(.+))?$/i.exec(request)
   if (!match && !english) return
   const digits=english?.[1] ?? match?.[3] ?? match?.[2] ?? ''
-  const index=match?.[1] ? ({上一:parent,前一:parent,最新:latest,最初:1,当前:current} as Record<string,number>)[match[1]] :
+  const index=match?.[1] ? ({上一:parent,前一:parent,最新:latest,最初:first,当前:current} as Record<string,number>)[match[1]] :
     /^\d+$/.test(digits) ? Number(digits) : '〇一二三四五六七八九十'.indexOf(digits.replace('两','二'))
   return {index,tail:(english?.[2] ?? match?.[4] ?? '').trim()}
 }
 
 /** 版本只存在于本次对话。复用现有文件引用，不保存授权、未决问题、执行线程或模型请求。 */
 export function fileVersions<P,R>() {
-  const versions:Version<P,R>[]=[]
+  // 工作台恢复旧版再分支时，序号不一定连续，不能用数组下标替代成品编号。
+  const versions=new Map<number,Version<P,R>>()
+  let latest=0
   let current=0
 
   /** 只有新成品占用新序号；再次下载复用原地址，不会改变回退关系。 */
-  function record(input:Snapshot<P,R>,pages?:number,reissued?:boolean,photos?:PhotoOutput[]) {
-    const prior=versions[current-1]
+  function record(input:Snapshot<P,R>,pages?:number,reissued?:boolean,photos?:PhotoOutput[],imported?:number) {
+    const prior=versions.get(current)
     if (reissued && prior?.last===input.last) return prior.attachment
     const {last}=input
-    const attachment:VersionLink={version:versions.length+1,name:last.name,size:last.size,pages,url:URL.createObjectURL(last)}
+    const version=imported ?? latest+1
+    if (!Number.isSafeInteger(version) || version<=latest) throw new Error('invalid_file_action')
+    const attachment:VersionLink={version,name:last.name,size:last.size,pages,url:URL.createObjectURL(last)}
     // 单图沿用下载地址，多图保留打包前同一份字节；原图只保留文件引用，打开对照时才建地址。
     if (photos?.length) attachment.photos=photos.map(photo=>{
       const original=photo.source==='last' ? prior?.last : input.files[Number(photo.source.slice(1))-1]
       if (!original) throw new Error('invalid_file_action')
       return {...photo,original,url:photos.length===1 ? attachment.url : URL.createObjectURL(photo.file)}
     })
-    versions.push({...input,files:input.files.slice(),messages:input.messages.slice(-6),attachment,parent:current})
-    current=attachment.version
+    versions.set(version,{...input,files:input.files.slice(),messages:input.messages.slice(-6),attachment,parent:current})
+    latest=current=attachment.version
     return attachment
   }
 
   /** 从旧版继续生成的是新分支，上一版指实际基于的成品；不覆盖原来的后续版本。 */
   function restore(text:string,english=false) {
     if (!current) return
-    const request=target(text,current,versions.length,versions[current-1].parent)
+    const request=target(text,current,latest,versions.get(current)!.parent,versions.keys().next().value!)
     if (!request) return
     const {index,tail}=request
-    const item=versions[index-1]
-    if (!item) return {text:english ? 'Current version: '+current+' of '+versions.length+'.' :
-      '当前是第 '+current+' 版，这次对话共有 '+versions.length+' 版。'}
+    const item=versions.get(index)
+    if (!item) return {text:english ? 'Current version: '+current+' of '+latest+'.' :
+      '当前是第 '+current+' 版，这次对话共有 '+versions.size+' 版。'}
     current=index
     return {
       item:{...item,files:item.files.slice(),messages:item.messages.slice()},tail,
@@ -64,9 +68,9 @@ export function fileVersions<P,R>() {
 
   /** 只交付当前成品的一张，不改变下一句所指的整批，不调用模型或编码器。 */
   function takePhoto(text:string,last?:File,english=false) {
-    const version=versions[current-1]
+    const version=versions.get(current)
     const group=version?.attachment.photos
-    if (!group?.length || version.last!==last) return
+    if (!version || !group?.length || version.last!==last) return
     // 取回和再次加工是不同要求。仅接受整句的单张交付，不截断后面的编辑条件。
     const request=text.normalize('NFKC').trim().replace(/[。!！]$/,'')
       .replace(/^(?:请)?(?:把)?((?:第(?:\d+|[一二三四五六七八九十]+)|最后一)张)(?:成品|图片|照片)?(?:单独)?(?:给我|下载|导出|发我)$/,(_,which)=>'给我'+which)
@@ -83,11 +87,12 @@ export function fileVersions<P,R>() {
   }
 
   function clear() {
-    for (const {attachment} of versions) {
+    for (const {attachment} of versions.values()) {
       for (const photo of attachment.photos ?? []) if (photo.url!==attachment.url) URL.revokeObjectURL(photo.url)
       URL.revokeObjectURL(attachment.url)
     }
-    versions.length=current=0
+    versions.clear()
+    latest=current=0
   }
   return {record,restore,takePhoto,clear}
 }

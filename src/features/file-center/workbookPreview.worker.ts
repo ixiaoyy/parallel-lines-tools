@@ -10,9 +10,11 @@ self.onmessage = async ({data:file}: MessageEvent<File>) => {
       const tab = book.Sheets[name]
       const data = tab['!data']!
       const {r,c} = utils.decode_range(tab['!ref']!).e
-      const headers = Array.from({length:c+1}, (_,j) => String(data[0][j].v))
+      // 核对概览和月报说明是多段说明，没有统一表头。用工作表列号展示，首行也要保留。
+      const notes=['核对概览','Overview','报告说明','Notes'].includes(name)
+      const headers = Array.from({length:c+1}, (_,j) => notes ? utils.encode_col(j) : String(data[0][j].v))
       const rows: SheetData['rows'] = []
-      for (let i=1; i<=r; i++) {
+      for (let i=notes?0:1; i<=r; i++) {
         rows.push(headers.map((_,j) => {
           const cell = data[i]?.[j]
           if (cell?.v == null) return null
