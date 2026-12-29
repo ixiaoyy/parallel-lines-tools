@@ -11,10 +11,11 @@ type Entry = {
 }
 export type Records = { headers: string[]; entries: Entry[] }
 type Input = { ref: string; file?: File }
-export type Command = { id: string; step: RecordStep; inputs: Input[]; keep: string[]; choice?: Choice; mergeCells?: boolean; english?: boolean }
+export type Command = { id: string; step: RecordStep | {op:'structure';from:string[]}; inputs: Input[]; keep: string[]; choice?: Choice; mergeCells?: boolean; english?: boolean }
 export type Output = {
   file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[]
   alignment?: { ref:string; before:string; columns:string[] }
+  paths?: string[]
   askJson?: import('./jsonRows').Clarification
   jsonIssue?: import('./jsonRows').Problem
   monthly?: import('./monthlyRows').MonthResult
@@ -156,6 +157,13 @@ export function recordExecutor() {
   return async ({ id, step, inputs, keep, choice, mergeCells, english }: Command): Promise<Output> => {
     let data: Records
     const sourceColumns: [string, string[]][] = []
+    // 结构检查是本地确认前的只读操作，不是模型可调用的步骤。
+    if (step.op === 'structure') {
+      const { describeJson } = await import('./jsonRows')
+      if (inputs.length!==1 || !inputs[0].file) throw invalid()
+      const output=await describeJson(inputs[0].file)
+      return 'issue' in output ? {count:0,jsonIssue:output.issue} : {count:0,paths:output.paths}
+    }
     if (step.op === 'json') {
       const { file, ref } = inputs[0]
       if (!file) throw invalid()

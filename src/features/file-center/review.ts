@@ -1,3 +1,4 @@
+import { readLayout } from './jsonLayout';
 import type { Context as FileContext } from './intent';
 
 const desk = 'https://pingxingxian.space';
@@ -5,10 +6,10 @@ type Failure = 'unavailable' | 'cancelled' | 'not_sent' | 'unknown';
 let active = false;
 const formats = new Set(['png', 'jpg', 'jpeg', 'webp', 'txt', 'docx', 'pdf', 'csv', 'xlsx', 'json', 'other']);
 
-/** 两站仅交换对话要求和格式枚举。拒绝额外字段或稀疏数组，重新构造快照，不透传原对象。 */
+/** 兼容旧三字段协议；可选结构只接受本次 JSON 的字段路径。拒绝额外字段或稀疏数组，重新构造快照，不透传原对象。 */
 function readContext(value: unknown): FileContext | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 3 ||
-      Object.keys(value).some(key => !['messages', 'formats', 'last'].includes(key)) ||
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== ('layout' in value ? 4 : 3) ||
+      Object.keys(value).some(key => !['messages', 'formats', 'last', 'layout'].includes(key)) ||
       !('messages' in value) || !('formats' in value) || !('last' in value)) return;
   const { messages, formats: files, last } = value;
   const format = (item: unknown): item is string => typeof item === 'string' && formats.has(item);
@@ -18,6 +19,11 @@ function readContext(value: unknown): FileContext | undefined {
   const turns = [...messages], types = [...files];
   if (!types.every(format) || !turns.every(item => typeof item === 'string' && item.trim() &&
       item.length <= 8192 && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(item))) return;
+  if ('layout' in value) {
+    const layout = readLayout(value.layout,types)
+    if (!layout) return
+    return { messages: turns, formats: types, last, layout }
+  }
   return { messages: turns, formats: types, last };
 }
 

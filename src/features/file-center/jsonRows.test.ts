@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { read, utils } from 'xlsx'
-import { jsonRows, type JsonStep } from './jsonRows'
+import { readLayout } from './jsonLayout'
+import { describeJson, jsonRows, type JsonStep } from './jsonRows'
 import { recordExecutor } from './records'
 import { validatePlan } from './execute'
 import { jsonPlan, jsonReply } from './jsonIntent'
@@ -47,4 +48,25 @@ it('不照猜同名属性，点号键与嵌套不同；不能让未提及的删�
     expect(()=>validatePlan({steps},['json'],null,['用户：整行去重','用户：'+message])).toThrow()
   }
   expect(validatePlan({steps},['json'],null,['用户：整行去重'])).toEqual({steps})
+})
+
+it('授权预览只含结构，覆盖后出现的键，不含数组下标、动态身份键、文件名或值',async()=>{
+  const item=source({packs:[{asset:'secret-117',active:false},{asset:'secret-119',later:[{amount:139.14}]}],
+    private:{'123456789':{location:'not here'},'person@example.test':'never','line\nvalue':'skip'}})
+  const described=await describeJson(item)
+  const paths=['$.packs[]','$.packs[].active','$.packs[].asset','$.packs[].later[]','$.packs[].later[].amount']
+  expect(described).toEqual({paths})
+  const layout=[{source:'f1',paths}]
+  expect(readLayout(layout,['json'])).toEqual(layout)
+  for (const bad of [[{...layout[0],value:'bad'}],[{source:'f2',paths}],layout.concat(layout),
+    [{source:'f1',paths:['$.packs[0].asset']}],[{source:'f1',paths:['$.x','$.x']}]]) {
+    expect(readLayout(bad,['json','csv'])).toBeUndefined()
+  }
+  const columns=[['$.packs[].asset','设备'],['$.packs[].later[].amount','数量']]
+  const plan={steps:[{op:'json',from:['f1'],each:'$.packs[].later[]',columns},{op:'export',from:['s1'],as:'xlsx'}]}
+  const messages=['用户：每次一行，导出设备和数量']
+  expect(validatePlan(plan,['json'],null,messages,layout)).toEqual(plan)
+  expect(()=>validatePlan(plan,['json'],null,messages)).toThrow()
+  expect(()=>validatePlan(plan,['json'],null,messages,[{source:'f2',paths}])).toThrow()
+  expect(()=>validatePlan(plan,['json'],null,['用户：导出设备'],layout)).toThrow()
 })

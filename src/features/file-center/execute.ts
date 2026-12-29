@@ -31,6 +31,7 @@ export type FileTask = {
   last?: File
   previous?: Plan
   decision?: unknown
+  approvedLayout?: Context['layout']
   english?: boolean
   inspect?: (value: SheetInspection) => void
   monthly?: (data: Analysis) => void
@@ -52,7 +53,7 @@ function isCheck(value: unknown): value is Check {
 }
 
 /** 实际文件而非模型声明决定格式与引用合法性。未引用分支、未有成品、额外步骤或参数一律拒绝。 */
-export function validatePlan(raw: unknown, formats: string[], last: string | null, messages?: string[]): Plan {
+export function validatePlan(raw: unknown, formats: string[], last: string | null, messages?: string[], layout?:Context['layout']): Plan {
   if (!object(raw) || Object.keys(raw).length !== 1 || !Array.isArray(raw.steps) ||
     !raw.steps.length || raw.steps.length > 8) throw invalid()
   const sources = new Map(formats.map((f, i) => ['f' + (i + 1), f]))
@@ -69,7 +70,7 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
     })
     const inputs = from.map(ref => sources.get(ref)!)
     const count = Object.keys(step).length
-    const record = recordStep(step, from, inputs, messages)
+    const record = recordStep(step, from, inputs, messages, layout?.find(item=>item.source===from[0])?.paths)
     if (record) {
       if (record.op === 'monthly' && i !== rawSteps.length - 1) throw invalid()
       const type = record.op === 'export' ? record.as : record.op === 'monthly' ? 'xlsx' : 'rows'
@@ -126,7 +127,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
             const term = field === undefined ? step.each : step.columns[field]?.[0]
             const suggestion = term ? proposedName(output.askJson.names,term) : undefined
             return {...jsonQuestion(output.askJson,step,task.english,suggestion),
-              pending:{plan,index,choices:{},page:0,json:{kind,field,suggestion}}}
+              pending:{plan,index,choices:{},page:0,json:{kind,field,suggestion,unmatched:output.askJson.unmatched}}}
           }
         }
         if (step.op === 'monthly') {
@@ -218,6 +219,25 @@ async function perform(task:FileTask,plan:Plan,signal:AbortSignal,answers?:Answe
   return result
 }
 
+/** 只有确实需要理解原话时才提取结构。结构来自同一批原件，不使用文件名、数据值和数组下标。 */
+async function previewRequest(task:FileTask,formats:string[],last:string|null,signal:AbortSignal):Promise<Result> {
+  const review:Context={messages:task.messages.slice(-6),formats,last}
+  if (!formats.includes('json')) return {text:'',review}
+  const records=recordSession(signal)
+  const layout:NonNullable<Context['layout']>=[]
+  try {
+    for(const [i,format] of formats.entries()){
+      if(format!=='json') continue
+      const source='f'+(i+1)
+      const result=await records.run({op:'structure',from:[source]},source,new Map([[source,task.files[i]]]),[])
+      if(result.jsonIssue) return {text:jsonMessage(result.jsonIssue,task.english)}
+      if(result.paths?.length) layout.push({source,paths:result.paths})
+    }
+  } finally { records.close() }
+  if(layout.length) review.layout=layout
+  return {text:'',review}
+}
+
 /** 两个站点共用的文件处理边界。判明请求才执行，无法判断时返回最小上下文，绝不自行向外提交材料。 */
 export async function executeTask(task: FileTask, signal: AbortSignal): Promise<Result> {
   if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -284,16 +304,23 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
       return askForColumns(files, signal, english)
     }
     if (formats.includes('other')) return { text: english ? 'File type not supported. Choose an allowed format.' : '文件类型不支持，请选择允许的文件格式。' }
-    return { text: '', review: { messages: task.messages.slice(-6), formats, last: pdf } }
+    return previewRequest(task,formats,pdf,signal)
   }
   try {
-    const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf, decision ? task.messages : undefined)
+    const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf, decision ? task.messages : undefined,decision ? task.approvedLayout : undefined)
     // 补件计划必须同时使用上一版和全部新附件。缺失引用时不能交付看似成功的残件。
     if (continuesPdf(text)) {
       const refs = new Set(plan.steps.flatMap(step => step.from))
       if (pdf !== 'pdf' || !refs.has('last') || !files.every((_, i) => refs.has('f' + (i + 1)))) throw invalid()
     }
-    return await perform(task, plan, signal)
+    const result=await perform(task, plan, signal)
+    // 字面匹配失败才提供结构辅助。普通转换和本机可消歧的追问不增加费用确认。
+    const pending=result.pending
+    if (!decision && !again && pending?.json?.unmatched && !pending.json.suggestion) {
+      const preview=await previewRequest(task,formats,pdf,signal)
+      if (preview.review?.layout) return {...result,review:preview.review}
+    }
+    return result
   } catch (err) {
     if (tables && err instanceof Error && ['missing_column', 'duplicate_column'].includes(err.message)) {
       return askForColumns(files, signal, english)

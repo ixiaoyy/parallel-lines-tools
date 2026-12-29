@@ -211,13 +211,15 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       timer = window.setTimeout(() => operation.abort(), 120000);
       const result = replayFiles ? await replay.run(replayFiles, task.text, signal, data => { monthly = data; })
         : await saveDraft(pdf, { ...task, decision }, signal)
-        ?? await executeTask({ ...task, decision, inspect: value => { snapshot = value; }, monthly: data => { monthly = data; } }, signal);
+        ?? await executeTask({ ...task, decision, approvedLayout:context?.layout, inspect: value => { snapshot = value; }, monthly: data => { monthly = data; } }, signal);
       if (controller.current !== operation) return;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       // 正常返回的成品、追问或授权均由会话接管原件。导出失败或取消时保留附件供修正。
       pdf.change([]);
       session.current.pending = result.pending;
       if (result.review) {
+        // 保留直接补充字段的路径；未同意前只在本页展示实际名称。
+        if (result.pending && result.text) append({text:result.text,details:result.details});
         setReview({task, context: result.review});
         return;
       }
@@ -236,6 +238,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       }
     } catch (err) {
       if (controller.current === operation) {
+        if (context?.layout && (signal.aborted || err instanceof Error && err.message === 'file_review_cancelled')) {
+          session.current.pending = undefined;
+        }
         if (!signal.aborted && err instanceof MergeError)
           return append({ text:t(`excelMerge.errors.${err.issue}`, err.detail), alert:true });
         // 沿用旧页的原件错误位置和容量提示，不让用户对着笼统错误重试。
@@ -396,7 +401,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
             <a className="fc-preview" target="_blank" rel="noopener noreferrer" href={turn.attachment.url}>{t('toolFileResult.preview')}</a>}
         </div>)}
         {review && <div className="fc-response">
-          <p>{say('理解这次要求需要使用本人额度。只发送对话和文件类型，不发送文件内容。','This request needs your model quota. Only your messages and file types will be sent.')}</p>
+          <p>{review.context.layout ? say('可以先核对要发给 AI 的 JSON 字段和层级。确认后才使用额度，不发送文件名、原件或记录值。','Review JSON fields and levels before using your quota. No file names, files or values are sent.') : say('理解这次要求需要使用本人额度。只发送对话和文件类型，不发送文件内容。','This request needs your model quota. Only your messages and file types will be sent.')}</p>
           <button type="button" className="fc-review" onClick={() => void execute(review.task, review.context)}>
             {say('核对发送内容和费用','Review request and charges')}
           </button>

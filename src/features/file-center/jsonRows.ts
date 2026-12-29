@@ -1,10 +1,11 @@
 import { parseValue, childPath, rawNumber, ExtractionError } from '../../pages/tools/json/extract-fields/service'
 import { limits, MergeError, type Cell } from '../../pages/tools/office/excel-merge/table'
+import { isFieldPath } from './jsonLayout'
 import type { Records } from './records'
 import type { RecordStep } from './recordStep'
 
 export type JsonStep = Extract<RecordStep,{op:'json'}>
-export type Clarification = {kind:'each'|'field'; names:string[]; field?:number}
+export type Clarification = {kind:'each'|'field'; names:string[]; field?:number; unmatched?:boolean}
 export type Problem = 'invalidJson'|'fileError'|'precision'|'noRecords'|'tooDeep'
 type Item = {path:string; parent?:Item; values:Map<string,Cell|null>}
 type Group = {path:string; key:string; parent?:Group; items:Item[]; fields:Map<string,string>}
@@ -109,13 +110,17 @@ function select(groups:Group[], step:JsonStep): Group | Clarification {
         return step.columns.every(([name])=>resolve(fields,name))
       })
       if (matches.length === 1) return matches[0]
+      // 名称和文件里的写法完全不一样时，不要求用户先猜属于哪一层英文列表。
+      if (!matches.length && step.columns.some(([name])=>!groups.some(item=>resolve(item.fields,name)))) {
+        return {kind:'each',names:labels(names),unmatched:true}
+      }
     }
   }
-  return {kind:'each',names:labels(names)}
+  return {kind:'each',names:labels(names),unmatched:!!step.each && ![...names.values()].includes(step.each)}
 }
 
-/** 只输出选定记录的标量，缺字段和 null 均留空，在来源列中分开标注。 */
-export async function jsonRows(file:File, ref:string, step:JsonStep): Promise<Result> {
+/** 生成结构和实际执行共用同一个解析器，不能用第一条样本推断整份结构。 */
+async function readGroups(file:File):Promise<Group[]|{issue:Problem}> {
   if (file.size > limits.bytes) throw new MergeError('fileSize')
   let text:string
   try { text = new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()) }
@@ -129,6 +134,25 @@ export async function jsonRows(file:File, ref:string, step:JsonStep): Promise<Re
     if (error instanceof ExtractionError && error.code === 'precision') return {issue:'precision'}
     throw error
   }
+  return groups
+}
+
+/** 仅生成完整字段名集合。只在本机遍历数据，不序列化值、数组长度或原件。 */
+export async function describeJson(file:File):Promise<{paths:string[]}|{issue:Problem}> {
+  const groups=await readGroups(file)
+  if (!Array.isArray(groups)) return groups
+  const paths=new Set<string>()
+  for (const group of groups) {
+    if (group.path!=='$' && isFieldPath(group.path)) paths.add(group.path)
+    for(const path of group.fields.keys()) if (isFieldPath(path)) paths.add(path)
+  }
+  return {paths:[...paths].sort()}
+}
+
+/** 只输出选定记录的标量，缺字段和 null 均留空，在来源列中分开标注。 */
+export async function jsonRows(file:File, ref:string, step:JsonStep): Promise<Result> {
+  const groups=await readGroups(file)
+  if (!Array.isArray(groups)) return groups
   const group = select(groups,step)
   if ('kind' in group) return {ask:group}
   const fields = inherited(group)

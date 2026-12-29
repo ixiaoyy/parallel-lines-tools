@@ -1,5 +1,4 @@
 import { MergeError } from '../../pages/tools/office/excel-merge/table'
-import type { RecordStep } from './recordStep'
 import type { Command, Output } from './records'
 
 /** 只有计划实际读记录时才创建线程。整个计划共享一个截止时间，取消或结束后不保留记录。 */
@@ -9,7 +8,7 @@ export function recordSession(signal: AbortSignal, mergeCells = false, english =
   const close = () => worker?.terminate()
 
   /** 原件和已导出的文件按实际引用传递，其他中间记录始终留在线程里。 */
-  function run(step: RecordStep, id: string, files: Map<string, File>, keep: string[], choice?: Command['choice']) {
+  function run(step: Command['step'], id: string, files: Map<string, File>, keep: string[], choice?: Command['choice']) {
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
     const channel = worker ??= new Worker(new URL('./records.worker.ts', import.meta.url), { type: 'module' })
     const inputs = step.from.map(ref => ({ ref, file: files.get(ref) }))

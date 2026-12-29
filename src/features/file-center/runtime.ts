@@ -14,6 +14,7 @@ async function run(data: unknown, signal: AbortSignal) {
       data.messages.every(message => typeof message === 'string') &&
       (!('last' in data) || data.last === undefined || data.last instanceof File)) {
     const { executeTask, validatePlan } = await import('./execute');
+    const { readLayout } = await import('./jsonLayout');
     const { formatOf, repeatRequest } = await import('./intent');
     const last = 'last' in data && data.last instanceof File ? data.last : undefined;
     let previous;
@@ -29,7 +30,10 @@ async function run(data: unknown, signal: AbortSignal) {
     // pending 只在同一个文件会话中往返，接续时执行器重新核实整份计划和已决步骤。
     const pending = 'pending' in data && data.pending && typeof data.pending === 'object' ?
       data.pending as import('./mergeDecision').PendingMerge : undefined;
-    return executeTask({ files, last, text: data.text, messages: data.messages, previous, pending,
+    // 工作台仅在本人已经批准的决定中附上原预览，不跨次缓存。
+    const approvedLayout = 'approvedLayout' in data && data.approvedLayout !== undefined
+      ? readLayout(data.approvedLayout,files.map(formatOf)) : undefined;
+    return executeTask({ files, last, approvedLayout, text: data.text, messages: data.messages, previous, pending,
       decision: 'decision' in data ? data.decision : undefined }, signal);
   }
   if (data.op === 'pdf' && Object.keys(data).length === 2) {

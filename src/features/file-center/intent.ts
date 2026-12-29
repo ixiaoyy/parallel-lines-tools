@@ -1,3 +1,4 @@
+import type { JsonLayout } from './jsonLayout'
 import type { RecordStep } from './recordStep'
 import { pdfInputs } from './toPdf'
 import { jsonPlan } from './jsonIntent'
@@ -16,7 +17,7 @@ export type Step =
   | { op: 'extract'; from: string[]; pages: string }
   | { op: 'check'; from: string[]; rules: Check }
 export type Plan = { steps: Step[] }
-export type Context = { messages: string[]; formats: string[]; last: string | null }
+export type Context = { messages: string[]; formats: string[]; last: string | null; layout?:JsonLayout }
 
 /** 只在用户明确要把新附件接到上一版时保留 PDF；换批、否定或咨询不能引用旧文件。 */
 export function continuesPdf(text: string) {
