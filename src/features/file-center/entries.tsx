@@ -1,3 +1,4 @@
+import { documentKeywords } from '../../pages/tools/office/document-compare/meta'
 import { Navigate, useLocation } from 'react-router-dom'
 import type { DefinedTool } from '../../tools/defineTool'
 import { readDeskCompressionPreset } from '../../pages/tools/image/generic/compress/deskPreset'
@@ -10,6 +11,7 @@ export const fileCenterEntry: DefinedTool = {
   path: centerId, type: 'office', alternativeCategories: ['pdf','image-generic'], icon: 'material-symbols:folder-open-outline-rounded',
   name: 'pdf:fileCenter.title', description: 'pdf:fileCenter.description', shortDescription: 'pdf:fileCenter.description',
   keywords: ['文件处理', '文件处理中心', 'PDF', '合并 PDF', '拆分 PDF', 'PDF合并', 'PDF拆分', '合并PDF', '拆分PDF',
+    ...documentKeywords,
     '数据核对', '两表数据核对', '两表比对', '对账', 'Excel', 'CSV', 'compare spreadsheet', 'reconcile', 'sheet-reconcile',
     'Excel 按表头合并', '按表头合并', '合并 Excel', 'Excel合并', 'xlsx', 'CSV 合并', '表格清洗', '月报', '月度销售分析',
     '图表报告', 'monthly report', '按手机号去重', 'merge csv', 'deduplicate', '多表合并', '批量合并表格',

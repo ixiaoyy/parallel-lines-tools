@@ -52,3 +52,14 @@ it('工作台直接交付的 PDF 可以单独接续，不能夹带用过的原�
   expect(()=>readDeskTask({files:[file,pdf],chain:[item]})).toThrow()
   expect(()=>readDeskTask({files:[pdf],chain:[{...item,approval:true}]})).toThrow()
 })
+
+it('文档报告只接收原始编号、同批全部文件和固定下载类型',()=>{
+  const docs=[file,new File(['修订'],'修改.md')]
+  const last=new File(['报告'],'文档比对报告.html',{type:'application/octet-stream'})
+  const step={op:'compareDocs',base:2,normalize:false,from:['f1','f2']}
+  const task=(steps:unknown[],report=last)=>({files:docs,chain:[{...first,pages:undefined,last:report,plan:{steps}}]})
+  expect(readDeskTask(task([step])).chain[0].plan?.steps).toEqual([step])
+  for (const steps of [[step,step],[{...step,base:0}],[{...step,from:['f2','f1']}],[{...step,from:['f2']}],[{...step,normalize:1}]])
+    expect(()=>readDeskTask(task(steps))).toThrow()
+  expect(()=>readDeskTask(task([step],new File(['x'],last.name,{type:'text/html'})))).toThrow()
+})

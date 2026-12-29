@@ -4,7 +4,7 @@ export { citation, warnings } from '../../../../features/documents/references';
 import type { DocumentText } from '../../../../features/documents/source';
 import type { Change, Comparison } from './compare';
 
-export type Batch = { docs: DocumentText[]; results: Comparison[]; normalize: boolean };
+export type Batch = { order?:number[]; docs: DocumentText[]; results: Comparison[]; normalize: boolean };
 
 export const names = {
   edit: ['修改候选', 'Possible edit'],
@@ -38,10 +38,10 @@ export function scope(zh: boolean, normalize: boolean) {
 }
 
 /** 将整批文件生成无脚本、无远程资源的 HTML 副本。文件名和文档片段均按纯文字转义。 */
-export function htmlReport({ docs, results, normalize }: Batch, zh: boolean) {
+export function htmlReport({ order, docs, results, normalize }: Batch, zh: boolean) {
   const title = zh ? '文档比对报告' : 'Document comparison';
   const base = docs[0];
-  const label = (index: number) => (index + 1) + '. ' + escapeMarkup(docs[index].name);
+  const label = (index: number) => (order?.[index] ?? index + 1) + '. ' + escapeMarkup(docs[index].name);
   const sections = results.map((result, index) => {
     const other = docs[index + 1];
     function cell(change: Change, left: boolean) {

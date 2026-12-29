@@ -73,7 +73,7 @@ export default function Differences({ batch, zh }: { batch: Batch; zh: boolean }
           const notes = warnings(doc, zh);
           return notes.length ? (
             <Alert severity="warning" key={i} sx={{ overflowWrap: 'anywhere' }}>
-              {i + 1}. {doc.name} · {notes.join(' · ')}
+              {batch.order?.[i] ?? i + 1}. {doc.name} · {notes.join(' · ')}
             </Alert>
           ) : null;
         })}
@@ -81,11 +81,11 @@ export default function Differences({ batch, zh }: { batch: Batch; zh: boolean }
           SelectProps={{ native: true }} value={index}
           onChange={event => { setIndex(Number(event.target.value)); setFilter('all'); setStart(0); }}>
           {results.map((result, i) => (
-            <option key={i} value={i}>{i + 2}. {docs[i + 1].name} · {result.changes.length} {msg('处差异', 'differences')}</option>
+            <option key={i} value={i}>{batch.order?.[i+1] ?? i + 2}. {docs[i + 1].name} · {result.changes.length} {msg('处差异', 'differences')}</option>
           ))}
         </TextField>
         <Typography role="status" variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-          {msg('基准', 'Reference')} 1. {docs[0].name} · {current.equal} {msg('个相同文字单元', 'unchanged text units')}
+          {msg('基准', 'Reference')} {batch.order?.[0] ?? 1}. {docs[0].name} · {current.equal} {msg('个相同文字单元', 'unchanged text units')}
         </Typography>
         <Stack direction="row" gap={1} flexWrap="wrap">
           {types.map(type => (

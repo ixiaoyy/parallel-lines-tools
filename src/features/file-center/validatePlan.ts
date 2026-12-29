@@ -1,3 +1,4 @@
+import { documentStep } from './documentIntent'
 import type { Check, Context, Plan, Step } from './intent'
 import { imageStep } from './imageSpec'
 import { readSelection } from './caseSelection'
@@ -23,6 +24,9 @@ function isCheck(value: unknown): value is Check {
 export function validatePlan(raw: unknown, formats: string[], last: string | null, messages?: string[], layout?:Context['layout'], workspace=false): Plan {
   if (!object(raw) || Object.keys(raw).length !== 1 || !Array.isArray(raw.steps) ||
     !raw.steps.length || raw.steps.length > 8) throw invalid()
+  // 仅供本机历史、换批及工作台交接恢复；模型输出和清单计划无权创建 HTML 报告。
+  const comparison=!messages && !workspace && documentStep(raw.steps,formats)
+  if (comparison) return {steps:[comparison]}
   const sources = new Map(formats.map((f, i) => ['f' + (i + 1), f]))
   if (last) sources.set('last', last)
   const used = new Set<string>()

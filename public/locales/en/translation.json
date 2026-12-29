@@ -1056,11 +1056,6 @@
     "shortDescription": "Extract invoice and contract fields, verify sources and export Excel.",
     "description": "Build a row per file or PDF page. Review conflicts, missing fields and source locations before downloading. All processing stays on this device."
   },
-  "documentCompare": {
-    "title": "Compare documents",
-    "shortDescription": "Compare PDF, Word and text versions with source references.",
-    "description": "Compare each version to a reference and locate added, deleted or changed text. Files stay on this device and originals are not changed."
-  },
   "excelMerge": {
     "done": "Merged {{count}} rows",
     "missingFormulaResults": "{{count}} formulas had no saved value and were left blank.",

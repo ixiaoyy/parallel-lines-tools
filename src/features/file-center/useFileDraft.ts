@@ -13,6 +13,7 @@ export function useFileDraft(uploads:File[],replay:boolean,english:boolean) {
     return {
       tag,sheet:readPreset(tag),image:readDeskCompressionPreset(tag,16384),
       compress:inCenter && entry?.compress===true, sheets:inCenter && entry?.sheets===true,
+      documents:inCenter && entry?.documents===true,
       compare:inCenter && entry?.compare===true,merge:inCenter && entry?.merge===true,
       pages:inCenter ? (entry?.pages!==undefined ? entry.pages : deskPages(tag)) : ''
     }
@@ -20,6 +21,7 @@ export function useFileDraft(uploads:File[],replay:boolean,english:boolean) {
   const [active,activate]=useState(true)
   const [typed,write]=useState(()=>{
     if (preset.tag==='#desk-monthly-v1') return english?'Monthly report':'生成月报'
+    if (preset.documents) return english?'Compare documents':'比对文档'
     if (preset.compare || preset.tag==='#desk-check-v1') return english?'Compare two tables':'核对这两份表格'
     if (preset.merge || preset.tag==='#desk-merge-v1') return english?'Merge PDFs':'合并这些 PDF'
     const pages=preset.pages
