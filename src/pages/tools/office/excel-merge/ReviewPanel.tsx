@@ -8,6 +8,8 @@ import { review, type Policy, type readPreset } from './review';
 import Mapping from './Mapping';
 import Preview from './Preview';
 import { readSheetRecipe, type SheetRecipe } from './workflowRecipe';
+import { useMergeLabels } from './useMergeLabels';
+import { auditSheet } from './auditSheet';
 import RecipeSave from './RecipeSave';
 
 const AnalysisPanel = lazy(() => import('./analysis/AnalysisPanel'));
@@ -55,16 +57,8 @@ export default function ReviewPanel({ tables, preset, monthly, recipe, inspectMa
     setFailed(false);
   }
 
-  const audit = report?.notes.length ? {
-    name: t('excelMerge.audit'),
-    headers: [t('excelMerge.reason'), t('excelMerge.decision'), t('excelMerge.line'), ...report.result.headers],
-    rows: report.notes.map(note => [
-      { value: t(`excelMerge.${note.reason}` as const) },
-      { value: t(note.reason === 'conflict' && report.needsDecision ? 'excelMerge.pending'
-        : note.removed ? 'excelMerge.excluded' : 'excelMerge.kept') },
-      { value: note.line }, ...note.row
-    ])
-  } : undefined;
+  const labels = useMergeLabels();
+  const audit = report ? auditSheet(report, labels) : undefined;
 
   /** 有未决冲突时没有可下载的候选文件。普通合并仍然只有原来的一张结果表。 */
   function download() {

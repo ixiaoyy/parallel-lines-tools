@@ -8,7 +8,10 @@ type Entry = { cells: Row; origins: string[]; audit?: Audit[] }
 export type Records = { headers: string[]; entries: Entry[] }
 type Input = { ref: string; file?: File }
 export type Command = { id: string; step: RecordStep; inputs: Input[]; keep: string[]; choice?: Choice }
-export type Output = { file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[] }
+export type Output = {
+  file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[]
+  sourceColumns?: [string, string[]][]
+}
 const invalid = () => new Error('invalid_file_action')
 
 /** 同一份材料的每条记录附原行或页段。拒绝无法核实的单元格和读不完整的文字层。 */
@@ -121,6 +124,7 @@ export function recordExecutor() {
   const cache = new Map<string, Records>()
   return async ({ id, step, inputs, keep, choice }: Command): Promise<Output> => {
     let data: Records
+    const sourceColumns: [string, string[]][] = []
     if (step.op === 'collect') {
       const bytes = inputs.reduce((sum, source) => sum + (source.file?.size ?? 0), 0)
       if (bytes > limits.bytes) throw invalid()
@@ -130,6 +134,8 @@ export function recordExecutor() {
       for (const { ref, file } of inputs) {
         const part = file ? await read(file, ref) : cache.get(ref)
         if (!part) throw invalid()
+        // 只记录真实原表的字段顺序，用于核实这次完整成品能否保存为已有规则。
+        if (file && /^f\d+$/.test(ref) && /\.(csv|xlsx)$/i.test(file.name)) sourceColumns.push([ref,part.headers])
         rows += part.entries.length
         cells += part.entries.length * part.headers.length
         if (rows > limits.rows || cells > limits.cells) throw invalid()
@@ -157,6 +163,6 @@ export function recordExecutor() {
     // 只有继续参与本轮处理的中间表需要携带行号映射，不把映射传给工作台或模型。
     const origins = step.op === 'export' && step.as === 'xlsx' && keep.includes(id)
       ? data.entries.map(row => row.origins) : undefined
-    return { file, count: data.entries.length, origins, auditCount:notes.length }
+    return { file, count: data.entries.length, origins, auditCount:notes.length, sourceColumns }
   }
 }

@@ -4,6 +4,11 @@ import type { Choice, Conflict, Resolution } from './tidyRows'
 export type PendingMerge = { plan: Plan; index: number; page: number; choices: Record<number, Resolution>; missingKey?: boolean }
 export type Answers = { choices: PendingMerge['choices']; focus?: number; page?: number }
 
+/** 只把整句确认当作对当前预览的导出授权，不截掉额外要求。 */
+export function confirmsExport(text: string) {
+  return /^(?:(?:确认)?(?:导出|下载|生成)(?:结果|文件|表格|Excel)?[。!！]?|export)$/i.test(text.trim())
+}
+
 /** 只接受当前对话里的明确取舍，最新时间和上传顺序不是同一个条件。翻页不表示确认。 */
 export function decisionFor(text: string) {
   const reply = text.normalize('NFKC').trim().replace(/\s/g, '').replace(/[。!]+$/, '')

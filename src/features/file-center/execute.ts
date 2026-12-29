@@ -3,9 +3,12 @@ import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
 import { pdfInputs } from './toPdf'
 import type { SheetInspection } from './checkSheets'
+import { projectRecipe } from './recipeProjection'
+import type { SheetRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
 import { answerFor, askConflict, choiceAt, decisionFor, type Answers, type PendingMerge } from './mergeDecision'
 
 export type Result = {
+  recipe?: SheetRecipe
   pending?: PendingMerge
   text: string
   details?: string[]
@@ -97,6 +100,7 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
   let wordSource = false
   const records = recordSession(signal)
   const origins = new Map<string, string[][]>()
+  const sourceColumns = new Map<string, string[]>()
   try {
     for (const [index, step] of plan.steps.entries()) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -112,6 +116,7 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
         }
         if (output.conflict) return askConflict(output.conflict, plan, index, answers, task.english)
         if (output.origins) origins.set(id, output.origins)
+        for (const [ref, columns] of output.sourceColumns ?? []) sourceColumns.set(ref, columns)
         if (step.op !== 'export') continue
         const audit = output.auditCount && step.as === 'xlsx'
           ? (task.english ? ' See the source sheet for decisions.' : '去重依据和原行见来源表。') : ''
@@ -154,7 +159,9 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       ? (task.english ? 'Word layout and illustrations are not retained. Converted text is not selectable.' : 'Word 仅保留正文，不含原版式和插图。转换后的正文不可选中。')
       : (task.english ? 'Converted text is not selectable.' : '从文本文件转换的正文不可选中。')
   }
-  return { ...result, plan }
+  // 成品成功后才构造规则；未决问题、失败或不完整的投影不提供保存。
+  const recipe = projectRecipe(plan, task.files.map(formatOf), sourceColumns)
+  return { ...result, plan, ...(recipe ? { recipe } : {}) }
 }
 
 /** 两个站点共用的文件处理边界。判明请求才执行，无法判断时返回最小上下文，绝不自行向外提交材料。 */
