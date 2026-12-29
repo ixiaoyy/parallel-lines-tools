@@ -1,3 +1,4 @@
+import { MergeError } from '../../pages/tools/office/excel-merge/table'
 import type { RecordStep } from './recordStep'
 import type { Command, Output } from './records'
 
@@ -15,11 +16,12 @@ export function recordSession(signal: AbortSignal, mergeCells = false, english =
     return new Promise<Output>((resolve, reject) => {
       const abort = () => finish()
       const timeout = setTimeout(abort, Math.max(0, deadline - Date.now()))
-      function finish(output?: Output) {
+      function finish(output?: Output | Pick<MergeError, 'issue' | 'detail'>) {
         clearTimeout(timeout)
         signal.removeEventListener('abort', abort)
         channel.onmessage = channel.onerror = channel.onmessageerror = null
         if (signal.aborted) reject(new DOMException('Cancelled', 'AbortError'))
+        else if (output && 'issue' in output) reject(new MergeError(output.issue, output.detail))
         else if (!output || !Number.isSafeInteger(output.count) || output.count < 0) reject(new Error('invalid_file_action'))
         else resolve(output)
       }

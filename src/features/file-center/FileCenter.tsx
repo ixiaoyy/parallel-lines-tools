@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useRecipeReplay } from './useRecipeReplay';
+import { manualSheetGoal } from './mergeIntent';
 import { confirmsExport, decisionFor } from './mergeDecision';
 import RuleNotice from './RuleNotice';
 import { readPreset } from '../../pages/tools/office/excel-merge/review';
@@ -20,6 +21,9 @@ import type { SheetCheckError, SheetInspection } from './checkSheets';
 import { issueLabel } from '../../pages/tools/office/sheet-reconcile/wording';
 
 import RecipeSave from '../../pages/tools/office/excel-merge/RecipeSave';
+import { ToolPilotShare } from '../../components/ToolPilotGuide';
+import { centerHref } from './paths';
+import { MergeError } from '../../pages/tools/office/excel-merge/table';
 import MonthlyDetails from './MonthlyDetails';
 const WorkbookDetails = lazy(() => import('./WorkbookDetails'));
 const SheetDetails = lazy(() => import('./SheetDetails'));
@@ -87,14 +91,17 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const pdf = usePdfTask();
   const replay = useRecipeReplay();
   const [others, setOthers] = useState<File[]>([]);
+  const sortable = replay.active || others.every(file => /\.(?:xlsx|csv)$/i.test(file.name));
   const uploads = pdf.sources.length ? pdf.sources.map(source => source.file) : others;
   // 旧链接只创建可修改的草稿。导航切换不重读参数，新对话也不恢复已用过的页码。
   const { state: entry, hash, search } = useLocation();
   const [sheetPreset, setSheetPreset] = useState(() => readPreset(
     !replay.active && new URLSearchParams(search).get('view') === 'files' ? hash : ''));
+  const manualKey = sheetPreset.desk && !sheetPreset.invalid && sheetPreset.key === null;
   const [preset] = useState(() => {
     if (new URLSearchParams(search).get('view') !== 'files') return '';
     if (hash === '#desk-monthly-v1') return 'monthly';
+    if (entry?.sheets === true) return 'sheets';
     if (entry?.compare === true || hash === '#desk-check-v1') return 'compare';
     if (entry?.merge || hash === '#desk-merge-v1') return 'merge';
     return entry?.pages !== undefined ? entry.pages : deskPages(hash);
@@ -103,6 +110,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const [draft, setDraft] = useState<string>(() => {
     if (sheetPreset.desk && sheetPreset.key !== null) return ['按表头合并',
       sheetPreset.trim && '去掉文本首尾空格', sheetPreset.key && '按' + sheetPreset.key + '去重'].filter(Boolean).join('，');
+    if (preset === 'sheets') return say('按表头合并', 'Merge spreadsheets');
     if (preset === 'monthly') return say('生成月报', 'Monthly report');
     if (preset === 'compare') return say('核对这两份表格', 'Compare two tables');
     if (preset === 'merge') return say('合并这些 PDF', 'Merge PDFs');
@@ -228,6 +236,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       }
     } catch (err) {
       if (controller.current === operation) {
+        if (!signal.aborted && err instanceof MergeError)
+          return append({ text:t(`excelMerge.errors.${err.issue}`, err.detail), alert:true });
         // 沿用旧页的原件错误位置和容量提示，不让用户对着笼统错误重试。
         if (!signal.aborted && err instanceof Error && 'code' in err && 'invalidFile' in err) {
           const { invalidFile, code } = err as SheetCheckError;
@@ -257,7 +267,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   /** 只有明确追加才保留上一版 PDF，换批重跑也不能带上旧成品。 */
   function submit() {
     if (!canSend || controller.current) return;
-    const text = pdf.sources.length === 1 ? pageGoal(draft.trim(), english) : draft.trim();
+    const text = manualKey ? manualSheetGoal(draft.trim(),sheetPreset.trim) :
+      pdf.sources.length === 1 ? pageGoal(draft.trim(), english) : draft.trim();
     const state = session.current;
     if (sheetPreset.desk) setSheetPreset(readPreset(''));
     // 只有本人发送才读取本批材料。规则预览和取舍不拼进下一次模型上下文。
@@ -396,20 +407,21 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     </>}
     <form className="fc-prompt" onSubmit={e => { e.preventDefault(); submit(); }}>
       {replay.active && <RuleNotice replay={replay} busy={busy} leave={leaveRecipe}/>}
-      {sheetPreset.desk && sheetPreset.key === null && !draft && <p role="alert" className="fc-preset">
-        {t(sheetPreset.invalid ? 'excelMerge.invalidPreset' : 'excelMerge.askKey')}
+      {sheetPreset.invalid && !draft && <p role="alert" className="fc-preset">{t('excelMerge.invalidPreset')}</p>}
+      {manualKey && <p role="status" className="fc-column-question">
+        {sheetPreset.trim && t('excelMerge.trim') + ' · '}{t('excelMerge.askKey')}
       </p>}
       {badPreset && <p className="fc-preset" role="alert">{t('pdf:pdfTask.invalidPreset')}</p>}
       {!busy && pdf.sources.length > 0 && <PdfAttachments task={pdf} draft={draft}
         pending={!!session.current.pendingGoal} edit={value => { setBadPreset(false); setDraft(value); }}/>}
-      {replay.active && others.length > 0 && <ol className="fc-rule-files">
+      {sortable && others.length > 0 && <ol className="fc-rule-files">
         {others.map((file,i) => <li key={i}><span>{i+1}. {file.name}</span>
           <button type="button" disabled={!i} aria-label={say('上移 ','Move up ')+file.name} onClick={() => moveFile(i,-1)}>↑</button>
           <button type="button" disabled={i === others.length-1} aria-label={say('下移 ','Move down ')+file.name} onClick={() => moveFile(i,1)}>↓</button>
           <button type="button" aria-label={say('移除 ','Remove ')+file.name} onClick={() => setOthers(others.filter((_,j) => i !== j))}>×</button>
         </li>)}
       </ol>}
-      {!replay.active && others.length > 0 && <div className="fc-files">{others.map((file,i) =>
+      {!sortable && others.length > 0 && <div className="fc-files">{others.map((file,i) =>
         <button key={i} type="button" title={file.name} aria-label={say('移除 ','Remove ') + file.name}
           onClick={() => {
             const next = others.filter((_, index) => index !== i);
@@ -424,10 +436,10 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           <svg viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.5-7.5"/></svg>
           <span>{say('添加文件','Add files')}</span>
         </button>
-        {!active && !uploads.length && !draft.trim() && <button type="button" className="fc-example" onClick={stageExample}>
+        {!active && !sheetPreset.desk && !uploads.length && !draft.trim() && <button type="button" className="fc-example" onClick={stageExample}>
           <PlayCircleOutline/>{say('体验示例','Try an example')}
         </button>}
-        <textarea rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
+        <textarea autoFocus={preset === 'sheets' || sheetPreset.desk} rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
           placeholder={canRepeat ? say('直接发送沿用上次要求，或写下新要求','Send to reuse the last request, or type a new one') :
             active ? say('继续提问或添加文件','Ask a follow-up or attach files') : uploads.length ? say('告诉我你想要的结果','What would you like to do?') :
               say('拖入文件，或者直接告诉我你想要的结果…','Drop files here, or tell me what you need…')}
@@ -444,5 +456,12 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         </button>}
       </div>
     </form>
+    {!active && !uploads.length && new URLSearchParams(search).get('view') === 'files' &&
+      <div className="fc-links">
+        <ToolPilotShare path={centerHref.slice(1)}/>
+        <a href="https://pingxingxian.space/?pin-tool=file-center" target="_blank" rel="noopener noreferrer"
+          aria-describedby="fc-pin-info">{t('toolHeader.pinToDesk')}</a>
+        <span id="fc-pin-info" className="px-reader">{t('toolHeader.pinConfirmation')}</span>
+      </div>}
   </section>;
 }

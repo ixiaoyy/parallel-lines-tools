@@ -13,8 +13,7 @@ import { IconifyIcon } from '@iconify/react';
 import { useTranslation } from 'react-i18next';
 import {
   ToolCategory,
-  getToolHref,
-  type ToolPageActions
+  getToolHref
 } from '@tools/defineTool';
 import { FullI18nKey } from '../i18n';
 import ToolPilotGuide, { publicToolUrl, toolPilotGuide } from './ToolPilotGuide';
@@ -23,14 +22,12 @@ export default function ToolLayout({
   children,
   icon,
   i18n,
-  pageActions,
   type,
   fullPath
 }: {
   icon?: IconifyIcon | string;
   type: ToolCategory;
   fullPath: string;
-  pageActions?: ToolPageActions;
   children: ReactNode;
   i18n?: {
     name: FullI18nKey;
@@ -47,7 +44,7 @@ export default function ToolLayout({
   const toolDescription = t(i18n!.description);
   const guide = toolPilotGuide(fullPath);
   const pilotTitle = guide
-    ? t(guide.id === 'excel' ? 'translation:toolPilot.excel.seoTitle' : 'translation:toolPilot.compress.seoTitle')
+    ? t(`translation:toolPilot.${guide.id}.seoTitle`)
     : toolTitle;
 
   const related =
@@ -115,7 +112,6 @@ export default function ToolLayout({
           icon={icon}
           type={type}
           path={fullPath}
-          pageActions={pageActions}
         />
         {children}
         {guide && <ToolPilotGuide guide={guide} />}

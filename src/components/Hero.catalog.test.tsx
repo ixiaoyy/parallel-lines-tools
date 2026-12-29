@@ -297,12 +297,10 @@ it('shows the latest tools between samples and creative tools, scoped to the cur
   ).toHaveAttribute('href', 'https://jimeng.jianying.com/ai-tool/tools');
 
   fireEvent.click(screen.getByRole('button', { name: 'catalog.formats.online' }));
-  const newestOtherOnline = catalogTools.some(
+  const hasResume = catalogTools.some(
     ({ path }) => path === 'office/resume'
-  )
-    ? 'translation:externalApps.resume.title'
-    : 'translation:excelMerge.title';
-  expect(titles()).toEqual([avatar, timeZone, newestOtherOnline]);
+  );
+  expect(titles()).toEqual([avatar, timeZone, ...(hasResume ? ['translation:externalApps.resume.title'] : [])]);
   fireEvent.click(
     screen.getByRole('button', { name: 'catalog.formats.desktop' })
   );

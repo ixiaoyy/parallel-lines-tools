@@ -1,7 +1,7 @@
 {
   "fileCenter": {
     "title": "File center",
-    "description": "Merge PDFs, extract pages, or reconcile Excel and CSV files with source rows."
+    "description": "Merge PDFs, extract pages, combine or reconcile Excel and CSV files, and trace monthly totals to source rows."
   },
   "pdfTask": {
     "previewSource": "Preview original",
