@@ -55,7 +55,7 @@ export function validateImageBatch(files: File[]): void {
 }
 
 /** 从受限文件头读取像素尺寸，在浏览器实际解码前排除过大或动画图片。 */
-export async function validateImageDimensions(file: File): Promise<void> {
+async function imageDimensions(file: File) {
   const buffer = await file.slice(0, 1024 * 1024).arrayBuffer();
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
@@ -131,6 +131,12 @@ export async function validateImageDimensions(file: File): Promise<void> {
     width * height > IMAGE_LIMITS.pixels
   )
     throw new ImageCompressionError('pixels');
+  return {width,height}
+}
+
+/** 保持旧入口的校验返回值不变。 */
+export async function validateImageDimensions(file: File): Promise<void> {
+  await imageDimensions(file)
 }
 
 /** 等待本地任务并响应取消；终止时移除监听，底层同时接收同一 signal 释放 Worker。 */
@@ -205,11 +211,21 @@ export const compressImages = async (
         throw new ImageCompressionError('cancelled');
       const file = files[index];
       const mime = format === 'keep' ? file.type : format;
+      // 仅当尺寸、格式和体积同时满足这次要求时才可保留原字节；仍检查文件头及动画。
+      if (execution.keepIfFits) {
+        const {width,height} = await imageDimensions(file)
+        if (controller.signal.aborted) throw new ImageCompressionError('cancelled')
+        if (file.type===mime && Math.max(width,height)<=dimension && file.size<=options.maxFileSizeInMB*1024*1024) {
+          results.push(new File([file],outputName(file.name,mime,usedNames),{type:mime}))
+          continue
+        }
+      }
       const compressed = await withAbort(
         imageCompression(file, {
           maxSizeMB: options.maxFileSizeInMB,
           maxWidthOrHeight: dimension,
           maxIteration: 10,
+          ...(execution.keepResolution ? {alwaysKeepResolution:true} : {}),
           useWebWorker: true,
           libURL: new URL(compressionLibraryUrl, window.location.href).href,
           preserveExif: true,
@@ -236,7 +252,7 @@ export const compressImages = async (
       );
     }
     let zipFile: File | null = null;
-    if (results.length > 1) {
+    if (results.length > 1 && execution.archive !== false) {
       const zip = new JSZip();
       results.forEach((file) => zip.file(file.name, file));
       const blob = await withAbort(
@@ -252,7 +268,8 @@ export const compressImages = async (
     }
     execution.onProgress?.(100);
     return { results, zipFile };
-  } catch {
+  } catch (error) {
+    if (execution.keepIfFits && error instanceof ImageCompressionError && !controller.signal.aborted) throw error
     throw new ImageCompressionError(
       timedOut ? 'timeout' : controller.signal.aborted ? 'cancelled' : 'failed'
     );

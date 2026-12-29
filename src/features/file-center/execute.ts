@@ -1,3 +1,4 @@
+import { imageInputs, imageStep, parseCompressionSpec } from './imageSpec'
 import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Check, type Context, type Plan, type Step } from './intent'
 import { jsonMessage, jsonQuestion, jsonReply } from './jsonIntent'
 import { bindReply, bindingQuestion, checkBinding, proposedName } from './fieldBinding'
@@ -72,6 +73,11 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
     })
     const inputs = from.map(ref => sources.get(ref)!)
     const count = Object.keys(step).length
+    const images = imageStep(step,from,inputs,messages)
+    if (images) {
+      sources.set('s'+(i+1),'images')
+      return images
+    }
     const record = recordStep(step, from, inputs, messages, layout?.find(item=>item.source===from[0])?.paths)
     if (record) {
       if (record.op === 'monthly' && i !== rawSteps.length - 1) throw invalid()
@@ -83,7 +89,7 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
     sources.set('s' + (i + 1), step.op === 'check' ? 'xlsx' : 'pdf')
     // 模型只需描述成品顺序。已有 PDF 保留原页，纯 PDF 仍由 merge 处理。
     if (step.op === 'pdf' && count === 2 && inputs.some(f => f !== 'pdf') &&
-        inputs.every(f => f === 'pdf' || pdfInputs.includes(f))) return { op: 'pdf', from }
+        inputs.every(f => f === 'pdf' || f==='images' || pdfInputs.includes(f))) return { op: 'pdf', from }
     if (step.op === 'merge' && count === 2 && from.length >= 2 && inputs.every(f => f === 'pdf')) return { op: 'merge', from }
     if (step.op === 'extract' && count === 3 && from.length === 1 && inputs[0] === 'pdf' &&
       typeof step.pages === 'string' && step.pages && step.pages.length <= 512) {
@@ -113,6 +119,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
   const mergeCells = (last?.op === 'monthly' || last?.op === 'export' && last.as === 'xlsx') &&
     !plan.steps.slice(0,-1).some(step => step.op === 'export' || step.op === 'check')
   const records = recordSession(signal, mergeCells, task.english)
+  const batches = new Map<string,File[]>()
   const origins = new Map<string, string[][]>()
   const sourceColumns = new Map<string, string[]>()
   try {
@@ -174,8 +181,21 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
           ? (task.english ? ' See the source sheet for details.' : '处理记录和原行见来源表。') : ''
         result = { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
       } else {
-        const input = step.from.map(ref => files.get(ref)!)
-        if (step.op === 'check') {
+        // 图片组在本机按引用展开，只有用户最后要下载多张时才打包。
+        const input = step.from.flatMap(ref => batches.get(ref) ?? [files.get(ref)!])
+        if (step.op==='compress' || step.op==='resize') {
+          const {imageBatch}=await import('./imageBatch')
+          const terminal=index===plan.steps.length-1
+          const resized=step.from.some(ref=>ref.startsWith('s') && plan.steps[Number(ref.slice(1))-1]?.op==='resize')
+          const batch=await imageBatch(step,input,terminal,resized,signal,task.english)
+          if ('issue' in batch) return {text:batch.issue}
+          if (!terminal) {
+            batches.set(id,batch.files)
+            for (const ref of step.from) if (!keep.includes(ref)) {batches.delete(ref);files.delete(ref)}
+            continue
+          }
+          result={file:batch.delivery,details:batch.details,text:batch.text}
+        } else if (step.op === 'check') {
           const { checkSheets } = await import('./checkSheets')
           const { summary, details, file } = await checkSheets(input, step.rules, signal, step.from.map(ref => origins.get(ref)),
             index === plan.steps.length - 1 ? task.inspect : undefined, task.english)
@@ -200,7 +220,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       if (!result.file?.size) throw invalid()
       files.set(id, result.file)
-      for (const ref of step.from) if (!keep.includes(ref)) files.delete(ref)
+      for (const ref of step.from) if (!keep.includes(ref)) { files.delete(ref); batches.delete(ref) }
     }
   } finally {
     records.close()
@@ -306,6 +326,12 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     return { text: decision.question }
   }
   if (!proposal) {
+    // 明确的单张容量如果拼错或超限，沿用原有提示，不要求用户为纠正数值使用额度。
+    if (formats.every(type=>imageInputs.includes(type)) && /压缩|压到|压至|压图/.test(text) &&
+        !/pdf|合订|合并|抠图|背景|裁剪|旋转|[?？]/i.test(text)) {
+      const parsed=parseCompressionSpec(/图片|照片|图像|压图/.test(text) ? text : '图片'+text)
+      if (parsed?.kind==='clarify' && parsed.invalidNumber) return {text:parsed.message}
+    }
     const matching = tables && pendingKey(text)
     if (matching) return askForColumns(files, signal, english, matching)
     if (tables && /查|核对|对比|一致|差异|比对|对账|比较|compare (?:the )?two (?:tables|spreadsheets)/i.test(text) && !/按|以|根据|规则|用|对应/.test(text) &&

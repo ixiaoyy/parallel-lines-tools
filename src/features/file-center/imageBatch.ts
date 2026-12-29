@@ -1,0 +1,90 @@
+import {
+  compressImages, IMAGE_LIMITS, ImageCompressionError, validateImageDimensions
+} from '../../pages/tools/image/generic/compress/service'
+import { readDeskCompressionPreset } from '../../pages/tools/image/generic/compress/deskPreset'
+import { archive, resizeImages } from '../../pages/tools/image/generic/resize/service'
+import { ResizeError } from '../../pages/tools/image/generic/resize/types'
+import { resizeLabels } from '../../pages/tools/image/generic/resize/labels'
+import { preset } from '../../pages/tools/image/generic/resize/dimensions'
+import { imageSpec, type ImageStep } from './imageSpec'
+
+type Output = {files:File[]; delivery?:File; text:string; details?:string[]} | {issue:string}
+
+/** 在本机重读导出尺寸，不能把编码器设置值当作成品实际大小。 */
+async function dimensions(file:File,signal:AbortSignal) {
+  await validateImageDimensions(file)
+  signal.throwIfAborted()
+  const image=await createImageBitmap(file,{imageOrientation:'from-image'})
+  try {
+    signal.throwIfAborted()
+    return {width:image.width,height:image.height}
+  } finally {image.close()}
+}
+
+/** 一次处理整组同序图片。未达上限或任一原件失败时不交付残缺的包，也不继续合订。 */
+export async function imageBatch(
+  step:ImageStep, input:File[], terminal:boolean, resized:boolean, signal:AbortSignal, english?:boolean
+):Promise<Output> {
+  const spec=imageSpec(step.request)
+  if (!spec || spec.op!==step.op || !input.length) throw new Error('invalid_file_action')
+  const say=(zh:string,en:string)=>english?en:zh
+  const details:string[]=[]
+  const size=(value:number)=> value>=1000 ? (value/1000).toLocaleString('en-US',{maximumFractionDigits:3})+' KB' : value+' B'
+  const output:File[]=[]
+  let singleDimensions=''
+  let bundle:File|undefined
+  try {
+    if (spec.op==='resize') {
+      const parsed=preset('#desk-resize-v1?'+new URLSearchParams(spec.details))
+      if (parsed.state!=='ready') throw new Error('invalid_file_action')
+      const rows=await resizeImages(input,parsed.options,signal,()=>{})
+      for (const row of rows) {
+        if ('issue' in row) return {issue:resizeLabels(say)[row.issue]}
+        singleDimensions=row.after.join(' × ')+' px'
+        output.push(row.output)
+        details.push(row.output.name+' · '+row.after.join(' × ')+' px · '+size(row.output.size))
+      }
+      if (terminal && rows.length>1) bundle=new File([await archive(rows,signal)],'resized-images.zip',{type:'application/zip'})
+    } else {
+      // 前一步已确定尺寸时，不让旧页面默认的 1920 长边改变用户指定的结果。
+      const locked=resized && !step.request.includes('长边')
+      const edge=locked ? IMAGE_LIMITS.dimension : spec.edge
+      const parsed=readDeskCompressionPreset('#desk-image-v1?'+new URLSearchParams({
+        bytes:String(spec.bytes),edge:String(edge),format:spec.format
+      }),IMAGE_LIMITS.dimension)
+      if (parsed.kind!=='ready') throw new Error('invalid_file_action')
+      const compressed=await compressImages(input,{...parsed.values,quality:80},{signal,archive:terminal,keepResolution:locked,keepIfFits:true})
+      if (!compressed) throw new Error('invalid_file_action')
+      for (const [index,file] of compressed.results.entries()) {
+        const actual=await dimensions(file,signal)
+        const before=locked ? await dimensions(input[index],signal) : null
+        if (file.size>spec.bytes || Math.max(actual.width,actual.height)>edge ||
+            before && (before.width!==actual.width || before.height!==actual.height)) {
+          return {issue:say('这张图片未达到目标大小，可尝试减小尺寸或降低质量。','This image did not reach the target size. Try smaller dimensions or lower quality.')}
+        }
+        singleDimensions=actual.width+' × '+actual.height+' px'
+        details.push(file.name+' · '+actual.width+' × '+actual.height+' px · '+size(file.size))
+        output.push(file)
+      }
+      bundle=compressed.zipFile ?? undefined
+    }
+    signal.throwIfAborted()
+    if (output.length!==input.length) throw new Error('invalid_file_action')
+    const single=output.length===1
+    const summary=single ? singleDimensions : say(output.length+' 张图片已打包。',output.length+' images in one ZIP.')
+    const text=spec.op==='compress' && !single
+      ? say(output.length+' 张图片均不超过 '+size(spec.bytes)+'。',output.length+' images, each ≤ '+size(spec.bytes)+'.') : summary
+    const delivery=!terminal ? undefined : single ? output[0] :
+      bundle && new File([bundle],say('图片 · '+output.length+' 张.zip',bundle.name),{type:'application/zip'})
+    return {files:output,text,details:single ? undefined : details,delivery}
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof ResizeError) return {issue:resizeLabels(say)[error.issue]}
+    if (error instanceof ImageCompressionError) {
+      if (error.code==='animation') return {issue:say('暂不支持动画 PNG/WebP，避免压缩后丢失动画帧。','Animated PNG/WebP is not supported because compression would lose frames.')}
+      if (error.code==='invalidImage') return {issue:say('无法读取图片文件头，文件可能损坏或使用了不支持的编码。','Could not read an image header. The file may be damaged or use an unsupported encoding.')}
+      return {issue:say('压缩失败，未保存本批结果。请减少文件数量或换用其他支持的格式。','Compression failed. Try fewer images or another supported format.')}
+    }
+    throw error
+  }
+}

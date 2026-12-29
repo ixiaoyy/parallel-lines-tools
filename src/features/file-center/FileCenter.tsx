@@ -66,7 +66,9 @@ function feedback(reason: unknown, en: boolean) {
     (en ? 'Could not complete the operation. Check the files and try again.' : '无法完成处理，请重新选择文件或重试。');
 }
 
-function bytes(n: number) {
+function bytes(n: number, name:string) {
+  // 图片压缩容量按十进制 KB/MB 显示，与用户给出的字节上限一致。
+  if (/\.(?:jpe?g|png|webp|zip)$/i.test(name) && n>=1000) return (n/1000).toLocaleString('en-US',{maximumFractionDigits:3})+' KB';
   return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 }
 
@@ -77,7 +79,7 @@ function FileName({file}: {file: Pick<File,'name'|'size'> & {pages?:number;versi
   return <>
     <span className={'fc-paper ' + color} aria-hidden="true"><b>{ext.slice(0, 5)}</b></span>
     <span className="fc-name"><strong>{file.name}</strong><small>{file.version && (i18n.resolvedLanguage === 'zh' ? '第 ' + file.version + ' 版 · ' : 'v' + file.version + ' · ')}{file.pages ? file.pages +
-      (i18n.resolvedLanguage === 'zh' ? ' 页 · ' : ' pp · ') : ''}{bytes(file.size)}</small></span>
+      (i18n.resolvedLanguage === 'zh' ? ' 页 · ' : ' pp · ') : ''}{bytes(file.size,file.name)}</small></span>
   </>;
 }
 

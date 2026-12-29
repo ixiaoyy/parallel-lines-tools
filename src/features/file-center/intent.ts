@@ -1,3 +1,4 @@
+import { imageInputs, imageSpec, type ImageStep } from './imageSpec'
 import type { JsonLayout } from './jsonLayout'
 import type { RecordStep } from './recordStep'
 import { pdfInputs } from './toPdf'
@@ -11,6 +12,7 @@ export type Check = {
   trimKeys: boolean; literal: boolean; tolerance?: string
 }
 export type Step =
+  | ImageStep
   | RecordStep
   | { op: 'pdf'; from: string[] }
   | { op: 'merge'; from: string[] }
@@ -183,6 +185,47 @@ export function retainRows(text:string, plan?:Plan):Plan|undefined {
   })}
 }
 
+/** 同一批图片既可直接交付，也可把整个中间结果传给下一步。改参数从原件重做，不对 ZIP 再压缩。 */
+function imagePlan(text:string, formats:string[], previous?:Plan):Plan|undefined {
+  if (!formats.length || formats.length>20 || !formats.every(f=>imageInputs.includes(f))) return
+  const input=formats.length>1 ? clean(text).replace(/[,，]?(?:并|再)?打包(?:下载|成zip|为zip)?$/i,'') : clean(text)
+  const prior=previous?.steps.at(-1)
+  const continuing=prior?.op==='compress' || prior?.op==='resize'
+  if (continuing && prior.op==='compress') {
+    const change=/^(?:再|每张)?(?:改成|改为|调整到|压到)\s*((?:\d+(?:\.\d+)?|\.\d+)\s*(?:kib|mib|kb|mb|字节))(?:以内|以下)?$/i.exec(input)
+    if (change) {
+      const request=prior.request.replace(/[\d.]+\s*(?:kib|mib|kb|mb|字节)/i,change[1])
+      if (imageSpec(request)?.op==='compress') return {steps:[...previous!.steps.slice(0,-1),{...prior,request}]}
+      return
+    }
+  }
+  const from=formats.map((_,i)=>'f'+(i+1))
+  const steps:Step[]=continuing && !previous!.steps.some(s=>s.from.includes('last')) ? previous!.steps.slice() : []
+  // 单一体积目标可附带长边和格式。只拆明确的先后关系，整句不认识则不执行局部。
+  const actions=input.replace(/^(?:接着|然后再?|再)/,'').split(/\s*[,，]?\s*(?:然后再?|接着|再(?!转成(?:jpeg|jpg|png|webp)))\s*/i)
+  const parts=actions.length>1 && actions.every(part=>imageSpec(part)) ? actions : imageSpec(input) ? [input] : actions
+  for (const [index,part] of parts.entries()) {
+    const spec=imageSpec(part)
+    const end=steps.at(-1)
+    const refs=steps.length ? ['s'+steps.length] : from
+    if (spec && (!end || end.op==='compress' || end.op==='resize')) {
+      if (!index && end?.op===spec.op) steps[steps.length-1]={...end,request:part}
+      else steps.push({op:spec.op,request:part,from:refs})
+      continue
+    }
+    if (!end) return
+    const command=clean(part).replace(/\s/g,'').replace(start,'')
+    if ((end.op==='resize' || end.op==='compress') && (simplePdf(command) || /pdf/i.test(command) && mergeRequest(command))) {
+      steps.push({op:'pdf',from:refs})
+      continue
+    }
+    const pages=requestedPages(part)
+    if (!pages || pages.original || end.op!=='pdf' && end.op!=='extract') return
+    steps.push({op:'extract',from:refs,pages:pages.pages})
+  }
+  if (steps.length<=8) return {steps}
+}
+
 /** 将明确要求编译为依赖前一步成品的操作，首个与后续文件共用同一格式校验。 */
 export function localPlan(text: string, formats: string[], last: string | null, previous?: Plan): Plan | undefined {
   // 默认就是保留原行。只消化独立的保留要求，不从互相冲突的指令中截取去重动作。
@@ -193,6 +236,8 @@ export function localPlan(text: string, formats: string[], last: string | null, 
     const rest = clauses.filter(clause => !keepRows.test(clause))
     if (rest.length && rest.length < clauses.length && !rest.some(clause => /去重|重复/.test(clause))) text = rest.join('，')
   }
+  const images=imagePlan(text,formats,previous)
+  if (images) return images
   const selected=jsonPlan(text,formats,previous)
   if (selected || formats.includes('json')) return selected
   if (formats.every(f => f === 'csv' || f === 'xlsx')) {

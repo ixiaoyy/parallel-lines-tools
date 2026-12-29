@@ -1,3 +1,4 @@
+import { imageSpec } from './imageSpec'
 import { describe, expect, it } from 'vitest';
 import { executeTask, validatePlan } from './execute';
 import { continuesPdf, localPlan, simplePdf } from './intent';
@@ -160,5 +161,33 @@ describe('文件中心接续两表核对', () => {
     expect(next.steps.slice(0,3)).toEqual(before.steps.slice(0,3))
     expect(next.steps[3]).toMatchObject({from:['s3','f2'],rules:{tolerance:'0.02'}})
     expect(before.steps[3]).not.toHaveProperty('rules.tolerance')
+  })
+})
+
+describe('图片组直接接续',()=>{
+  it('本机处理图片组后可以合订、选页，重设字节时仍从原件走同一尺寸规则',()=>{
+    const formats=['jpg','png']
+    const plan=localPlan('把这些照片长边不超过 600 像素，然后每张压到 .2 MB，转成 WebP',formats,null)
+    expect(plan?.steps.map(s=>s.op)).toEqual(['resize','compress'])
+    expect(validatePlan(plan,formats,null)).toEqual(plan)
+    const revised=localPlan('改成 150 KiB',formats,'other',plan)
+    const updated=revised?.steps[1]
+    expect(updated?.op).toBe('compress')
+    expect(updated?.op==='compress' && imageSpec(updated.request)).toMatchObject({bytes:153600,format:'webp'})
+    expect(localPlan('接着转为 PDF，再取第2页',formats,'other',revised)?.steps.slice(-2))
+      .toEqual([{op:'pdf',from:['s2']},{op:'extract',from:['s3'],pages:'2'}])
+  })
+  it('模型不能把并非用户要求的大小或来源混进来，非图文件不能传给图片处理',()=>{
+    const step={op:'compress',from:['f1'],request:'压到200KB'}
+    const plan={steps:[step,{op:'pdf',from:['s1','f2']}]}
+    expect(validatePlan(plan,['jpg','pdf'],null,['用户：把图片压到200KB，与PDF合在一起'])).toEqual(plan)
+    for(const text of ['压到1200KB','不要压到200KB','合计压到200KB','只要长边 800px','压到.200KB']){
+      expect(()=>validatePlan(plan,['png','pdf'],null,[text])).toThrow()
+    }
+    expect(()=>validatePlan(plan,['txt','pdf'],null)).toThrow()
+    expect(()=>validatePlan({steps:[{...step,bytes:300000}]},['jpg'],null)).toThrow()
+    for (const text of ['照片压到.2.2 MB','照片压到1 2 MB','图片压到 200 KB，发到邮箱','图片合计压到 200 KB','把照片缩放到500x700']){
+      expect(localPlan(text,['jpg'],null)).toBeUndefined()
+    }
   })
 })
