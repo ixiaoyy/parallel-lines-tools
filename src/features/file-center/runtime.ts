@@ -36,6 +36,12 @@ async function run(data: unknown, signal: AbortSignal) {
     return executeTask({ files, last, approvedLayout, text: data.text, messages: data.messages, previous, pending,
       decision: 'decision' in data ? data.decision : undefined }, signal);
   }
+  // 仅本次成品副本，绝不按地址读取或回传整份工作簿。列名与行位置再由同一个预览线程核对。
+  if (data.op==='result' && files.length===1 && /\.xlsx$/i.test(files[0].name) && Object.keys(data).length===4 &&
+      'columns' in data && Array.isArray(data.columns) && 'link' in data && typeof data.link==='string') {
+    const {readSnapshot}=await import('./readSnapshot');
+    return {items:await readSnapshot(files[0],signal,{columns:data.columns,link:data.link})};
+  }
   if (data.op === 'pdf' && Object.keys(data).length === 2) {
     const { toPdf } = await import('./toPdf');
     return { file: await toPdf(files, signal) };

@@ -1,12 +1,15 @@
+import { projection, resultItems, type Projection } from './resultSource'
 import { read, SSF, utils } from 'xlsx'
 import type { SheetData } from '../../pages/tools/office/excel-merge/service'
 
 /** 只接收本次生成的快照，不重读原件，不执行公式。普通数值不按 Excel 的显示宽度舍入。 */
-self.onmessage = async ({data:file}: MessageEvent<File>) => {
+self.onmessage = async ({data:input}: MessageEvent<File | {file:File;select:Projection}>) => {
+  const file=input instanceof File ? input : input.file
   try {
     const book = read(await file.arrayBuffer(), {dense:true, cellFormula:false, cellNF:true, cellHTML:false})
     const sheets: {name:string;sheet:SheetData}[] = []
     for (const name of book.SheetNames) {
+      if (!(input instanceof File) && name!=='结果' && name!=='来源') continue
       const tab = book.Sheets[name]
       const data = tab['!data']!
       const {r,c} = utils.decode_range(tab['!ref']!).e
@@ -29,8 +32,9 @@ self.onmessage = async ({data:file}: MessageEvent<File>) => {
         sheets.push({name,sheet:{headers:headers.slice(0,2), rows:rows.filter(row => row[0]).map(row => row.slice(0,2))}})
       } else sheets.push({name,sheet:{headers,rows}})
     }
-    self.postMessage(sheets)
-  } catch {
+    self.postMessage(input instanceof File ? sheets : resultItems(sheets,projection(input.select)))
+  } catch (error) {
+    if (error instanceof Error && error.message==='missing_column') return self.postMessage('missing_column')
     self.postMessage(null)
   }
 }
