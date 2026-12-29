@@ -400,7 +400,7 @@ jobs:
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo 'Missing TOOLS_WORKFLOW_DISPATCH_TOKEN'; exit 1; }
           [[ "$RECEIPT_SHA" =~ ^[a-f0-9]{64}$ ]]
-          # 工具箱只提供构建和发行物凭证；网关前像由主站在取得发布锁后计算。
+          # 只派发已登记工具站的镜像更新，使用本站回执，不能修改网关或证书。
           timeout 30s gh workflow run tools-ops.yml --repo ixiaoyy/ParallelLines --ref ops/tools-deploy-20261109 \
             -f operation=deploy -f tools_only=true -f release_tag="site-$GITHUB_SHA" \
             -f receipt_sha256="$RECEIPT_SHA" \

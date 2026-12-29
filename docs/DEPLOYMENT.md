@@ -14,7 +14,7 @@ CI 使用同一份 dist、部署配置和明确指定的 Nginx digest，通过 `
 
 默认分支 `main` 使用 `release-site.yml`，原 `feat/pingxingxian-toolbox` 分支保留。手动打包不派发生产，建议传 `expected_sha=<40 位提交 SHA>`，避免在刚选定要发布的版本时分支又前进。首次打包仍走完整验收；重复请求只有在现有同 SHA 的 tag、公开 Release 和回执校验均通过时才复用，不重复构建。残缺的 tag/Release 或不匹配的回执会失败，不删除或覆盖历史产物。
 
-开启 `TOOLS_AUTO_DEPLOY=true` 后，命中发布范围的主线推送通过 `TOOLS_WORKFLOW_DISPATCH_TOKEN` 向主站派发 `tools_only`，只提供版本、回执摘要和来源运行编号。主站校验来源后，在生产发布锁内从主站 `main` 计算网关配置摘要，不再依赖工具箱保存的固定摘要。网关不一致时发布仍会停止，不改网关或证书。
+开启 `TOOLS_AUTO_DEPLOY=true` 后，命中发布范围的主线推送通过 `TOOLS_WORKFLOW_DISPATCH_TOKEN` 向主站派发 `tools_only`，只提供版本、回执摘要和来源运行编号。受信操作器校验来源后，只在工具箱部署目录持锁并核验本服务和工具域；不再读取主站 Git、其他应用健康或修改网关和证书。首次挂载、显式变更路由和历史网关事务恢复仍须走共享网关互斥。
 
 ## 打包接口
 
