@@ -81,6 +81,10 @@ function connect(event: MessageEvent) {
   window.removeEventListener('message', connect);
   const port = event.ports[0];
   // 只接受既有工作台父窗口；目录选择有独立端口协议，不进入文件执行分支。
+  if (location.hash==='#web-input') {
+    void import('./web-input/webFrame').then(module=>module.mountWeb(port)).catch(()=>port.postMessage('failed'))
+    return
+  }
   if (location.hash==='#folder') {
     void import('./folderFrame').then(module=>module.mountFolder(port)).catch(()=>port.postMessage('failed'))
     return

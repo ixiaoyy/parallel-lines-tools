@@ -10,6 +10,7 @@ import FileName from './FileName';
 import FolderButton from './FolderButton';
 import {WebClip,WebReceiver} from './WebReceiver'
 import {webLabel} from './webCapture'
+import {webInput,blankInput,attachments,type MaterialInput,excerptInput,linksIn,refreshInput,lastWebBatch} from './webInput'
 import {useHomeView} from '../../pages/home/views'
 import {sourceName, verifySources,batchLimit,folderText} from './folderSource';
 import { imageRepair } from './imageRepair';
@@ -35,6 +36,7 @@ import RecipeSave, {type RecipeAction} from '../../pages/tools/office/excel-merg
 import { MergeError } from '../../pages/tools/office/excel-merge/table';
 import PhotoProof from './PhotoProof';
 import MonthlyDetails from './MonthlyDetails';
+const WebMaterialDialog=lazy(()=>import('./web-input/WebMaterialDialog'))
 const WorkbookDetails = lazy(() => import('./WorkbookDetails'));
 const SheetDetails = lazy(() => import('./SheetDetails'));
 
@@ -69,6 +71,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const generation=useRef(0)
   const {view}=useHomeView()
   const [webEpoch,setWebEpoch]=useState(0)
+  const [material,inspectWeb]=useState<MaterialInput>()
   const sortable = replay.active || others.some(file=>sourceName(file)!==file.name) || others.every(file => /\.(?:xlsx|csv)$/i.test(file.name));
   const uploads = pdf.sources.length ? pdf.sources.map(source => source.file) : others;
   const {draft,setDraft,checkType,inCenter,badPreset,setBadPreset,invalidImage,suggested,focus} =
@@ -112,7 +115,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     versions.clear();
   }
   function clear() {
-    handoff.detach();
+    handoff.detach();inspectWeb(undefined);
     setRule('');setFolderNotice('');setChecking(false);
     cleanup();
     replay.abandon();
@@ -260,7 +263,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const selection=useRef({uploads,draft})
   selection.current={uploads,draft}
   async function submit() {
-    if (!canSend || controller.current || checking) return;
+    if (!canSend || controller.current || checking || material) return;
     // 一次接收只属于当前草稿，发送后不能继续接收旧页面的迟到材料。
     setWebEpoch(n=>n+1)
     // 目录附件从预览到提交期间可能变化；普通附件不增加异步等待。
@@ -435,7 +438,13 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     aria-label={say('文件处理中心','File center')}
     onDragOver={e => {e.preventDefault(); if (!busy) setDragging(true);}}
     onDragLeave={e => {if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragging(false);}}
-    onDrop={e => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
+    onDrop={e => {
+      e.preventDefault();setDragging(false)
+      if (checking||busy||material) return
+      const raw=webInput(e.dataTransfer,true)
+      if (raw && !replay.active && uploads.length<20) inspectWeb(raw)
+      else addFiles(e.dataTransfer.files)
+    }}>
     <input ref={input} type="file" multiple hidden aria-label={say('添加文件','Add files')}
       onChange={e => {addFiles(e.target.files);e.target.value='';}} />
     {workbook && <Suspense fallback={null}>
@@ -490,8 +499,22 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       </div>
     </>}
     {folderNotice && <p role="alert" className="fc-preset">{folderNotice}</p>}
+    {material&&<Suspense fallback={<span role="status">…</span>}>
+      <WebMaterialDialog input={material} goal={draft||session.current.pendingGoal} slots={20-uploads.length}
+        close={()=>inspectWeb(undefined)} add={items=>{
+          if (controller.current||busy||checking||replay.active) return
+          const files=attachments(items,20-uploads.length)
+          if (files.length) {
+            if (material.fromDraft && material.text===draft) setDraft(linksIn(draft).links.length?linksIn(draft).rest:'')
+            addFiles(files);inspectWeb(undefined)
+          }
+        }}/>
+    </Suspense>}
     {(view==='home'||view==='files') && <WebReceiver key={generation.current+':'+webEpoch} english={english}
-      disabled={busy||checking||replay.active||uploads.length>=20}
+      urls={!!linksIn(draft).links.length} long={draft.length>=800} previous={lastWebBatch(turns).length}
+      read={()=>inspectWeb(excerptInput(draft))} refresh={()=>inspectWeb(refreshInput(lastWebBatch(turns)))}
+      manual={()=>inspectWeb(blankInput())}
+      disabled={busy||checking||!!material||replay.active||uploads.length>=20}
       append={file=>{
         if (controller.current||busy||checking||replay.active||uploads.length>=20) return false
         addFiles([file])
@@ -542,7 +565,12 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           placeholder={canRepeat ? say('直接发送沿用上次要求，或写下新要求','Send to reuse the last request, or type a new one') :
             active ? say('继续提问或添加文件','Ask a follow-up or attach files') : uploads.length ? say('告诉我你想要的结果','What would you like to do?') :
               say('拖入文件，或者直接告诉我你想要的结果…','Drop files here, or tell me what you need…')}
-          onPaste={e => {if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); }}}
+          onPaste={e => {
+            if (busy||checking||material) return
+            const raw=webInput(e.clipboardData)
+            if (raw && !replay.active && uploads.length<20) {e.preventDefault();inspectWeb(raw)}
+            else if (e.clipboardData.files.length) {e.preventDefault();addFiles(e.clipboardData.files)}
+          }}
           onChange={e => {setBadPreset(false); setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;

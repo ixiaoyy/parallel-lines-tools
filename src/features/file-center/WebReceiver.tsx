@@ -1,14 +1,13 @@
 import {useLayoutEffect,useRef,useState} from 'react'
 import {flushSync} from 'react-dom'
-import {expired,listenForClips,pastedClip,webLabel} from './webCapture'
+import {expired,listenForClips,webLabel} from './webCapture'
 import './web-capture.css'
 
-type Props={disabled:boolean;english:boolean;append:(file:File)=>boolean}
+type Props={disabled:boolean;english:boolean;manual:()=>void;urls:boolean;long:boolean;previous:number
+  read:()=>void;refresh:()=>void;append:(file:File)=>boolean}
 
 /** 当前视图挂载且未处理时才接收；切换到目录、发出消息或开启另一任务就撤销。 */
-export function WebReceiver({disabled,english,append}:Props) {
-  const paste=useRef<HTMLDialogElement>(null)
-  const [body,write]=useState('')
+export function WebReceiver({disabled,english,manual,urls,long,previous,read,refresh,append}:Props) {
   const stop=useRef<()=>void>()
   const add=useRef(append)
   const [code,show]=useState('')
@@ -21,7 +20,7 @@ export function WebReceiver({disabled,english,append}:Props) {
   function toggle() {
     if (stop.current) return stop.current()
     if (!document.documentElement.hasAttribute('data-pingx-clip')) {
-      paste.current?.showModal()
+      manual()
       return
     }
     failed(false)
@@ -38,21 +37,11 @@ export function WebReceiver({disabled,english,append}:Props) {
     })
   }
   return <div className="fc-web-receive">
-    <dialog onCancel={()=>write('')} className="fc-web-paste" ref={paste} aria-label={english?'Paste excerpt':'粘贴网页'}>
-      <h3>{english?'Paste excerpt':'粘贴网页'}</h3>
-      <textarea rows={7} value={body} onChange={event=>write(event.target.value)}
-        aria-label={english?'Text excerpt':'网页摘录'} placeholder={english?'Paste text to add it as material':'在这里粘贴选中的文字，仅作为材料'}/>
-      {body.length>20000&&<p>{english?'Select a shorter excerpt.':'网页内容较多，请选择需要处理的部分。'}</p>}
-      <footer>
-        <button type="button" onClick={()=>{write('');paste.current?.close()}}>{english?'Cancel':'取消'}</button>
-        <button type="button" disabled={disabled||!body.trim()||body.length>20000} onClick={()=>{
-          const file=pastedClip(body)
-          if (file&&append(file)) {write('');paste.current?.close()}
-        }}>{english?'Add to draft':'添加到草稿'}</button>
-      </footer>
-    </dialog>
     {invalid?<span role="status">{english?'Choose the receiving draft again.':expired}</span>:
       code && <span role="status">{english?'File center':'文件处理中心'} · {code}　{english?'Use the extension within 10 minutes.':'去来源页点击扩展，可连续添加 10 分钟'}</span>}
+    {urls||long?<button type="button" disabled={disabled} onClick={read}>{urls?(english?'Read pages':'读取网页'):(english?'Attach text':'作为材料')}</button>:
+      previous>0&&<button type="button" disabled={disabled} onClick={refresh}>{english?'Refresh pages':'刷新已用网页'} ({previous})</button>}
+    <button type="button" className="fc-installed" disabled={disabled} onClick={manual}>{english?'Paste excerpt':'粘贴网页'}</button>
     <button type="button" data-px-receive="" disabled={disabled} onClick={toggle}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-9 3v5m-2-2 2 2 2-2"/></svg>
       {code?(english?'Stop receiving':'停止接收'):<><span className="fc-installed">{english?'Receive pages':'接收网页'}</span>
