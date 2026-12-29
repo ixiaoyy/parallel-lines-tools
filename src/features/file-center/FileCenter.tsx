@@ -7,6 +7,8 @@ import { importDeskTask, useDeskTask } from './deskTask';
 import { useFileDraft } from './useFileDraft';
 import FileCenterShare from './FileCenterShare';
 import FileName from './FileName';
+import FolderButton from './FolderButton';
+import {sourceName, verifySources,batchLimit,folderText} from './folderSource';
 import { imageRepair } from './imageRepair';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { fileVersions, type VersionLink } from './fileVersions';
@@ -57,7 +59,11 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const pdf = usePdfTask();
   const replay = useRecipeReplay();
   const [others, setOthers] = useState<File[]>([]);
-  const sortable = replay.active || others.every(file => /\.(?:xlsx|csv)$/i.test(file.name));
+  const [rule,setRule]=useState('')
+  const [folderNotice,setFolderNotice]=useState('')
+  const [checking,setChecking]=useState(false)
+  const generation=useRef(0)
+  const sortable = replay.active || others.some(file=>sourceName(file)!==file.name) || others.every(file => /\.(?:xlsx|csv)$/i.test(file.name));
   const uploads = pdf.sources.length ? pdf.sources.map(source => source.file) : others;
   const {draft,setDraft,checkType,inCenter,badPreset,setBadPreset,invalidImage,suggested,focus} =
     useFileDraft(uploads,replay.active,english);
@@ -94,12 +100,14 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     (!!draft.trim() || canRepeat || (replay.active && uploads.length > 0) || (uploads.length > 0 && (!!session.current.pendingGoal || session.current.pending?.imageFailure?.action==='wait')));
 
   function cleanup() {
+    generation.current++;
     controller.current?.abort();
     controller.current = undefined;
     versions.clear();
   }
   function clear() {
     handoff.detach();
+    setRule('');setFolderNotice('');setChecking(false);
     cleanup();
     replay.abandon();
     session.current = newSession();
@@ -114,9 +122,10 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     if (area) area.scrollTop = area.scrollHeight;
   }, [turns, busy, review]);
 
-  function addFiles(list: FileList | null) {
+  function addFiles(list: FileList | File[] | null) {
     if (controller.current || !list?.length) return;
     const additions = Array.from(list);
+    setFolderNotice('');
     checkType(additions);
     if (replay.active) {
       replay.reset();
@@ -242,9 +251,31 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   }
 
   /** 只有明确追加才保留上一版 PDF，换批重跑也不能带上旧成品。 */
-  function submit() {
-    if (!canSend || controller.current) return;
-    let text = pdf.sources.length === 1 ? pageGoal(draft.trim(), english) : draft.trim();
+  const selection=useRef({uploads,draft})
+  selection.current={uploads,draft}
+  async function submit() {
+    if (!canSend || controller.current || checking) return;
+    // 目录附件从预览到提交期间可能变化；普通附件不增加异步等待。
+    const verification=verifySources(uploads)
+    if (verification) {
+      const limit=batchLimit(uploads,draft)
+      if (limit) return setFolderNotice(say('单批上限：','Batch limit: ')+limit+say(' · 请缩小范围或分批选择',' · Narrow the selection or choose separate batches'))
+      const key=generation.current
+      setChecking(true)
+      const issue=await verification
+      if (key!==generation.current) return
+      setChecking(false)
+      const current=selection.current
+      if (current.draft!==draft||current.uploads.length!==uploads.length||uploads.some((file,i)=>file!==current.uploads[i])) return
+      if (issue) {
+        setFolderNotice((issue.reason==='denied'?say('无法继续访问这个文件夹，请重新选择。','Choose the folder again to restore access.'):
+          say('部分文件已发生变化，请重新核对本次处理的文件。','Some files changed. Review the selection again.'))+' '+issue.path)
+        return
+      }
+    }
+    setFolderNotice('')
+    const instruction=folderText(draft.trim(),uploads.length?uploads:session.current.files)
+    let text = pdf.sources.length === 1 ? pageGoal(instruction, english) : instruction;
     // 仅在没有新附件时切换。丢弃旧追问及费用确认，不重新执行历史指令。
     const restored = !uploads.length && versions.restore(text, english);
     if (restored) {
@@ -399,7 +430,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       <div className="fc-thread" ref={log} role="log" aria-live="polite">
         {turns.map((turn,i) => <div key={i} className={turn.mine ? 'fc-you' : 'fc-response'}>
           {!!turn.files?.length && <div className="fc-sources">{turn.files.map((file,j) =>
-            <span key={j} className="fc-reference">{file.name}</span>)}</div>}
+            <span key={j} className="fc-reference" title={sourceName(file)}>{sourceName(file)}</span>)}</div>}
           {turn.text && <p role={turn.alert ? 'alert' : undefined}>{turn.text}</p>}
           {turn.delivery && <ReviewList delivery={turn.delivery} english={english}/>}
           {turn.attachment?.photos && <PhotoProof photos={turn.attachment.photos} en={english}/>}
@@ -432,6 +463,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         {busy && <span role="status">•••</span>}
       </div>
     </>}
+    {folderNotice && <p role="alert" className="fc-preset">{folderNotice}</p>}
     <form className="fc-prompt" onSubmit={e => { e.preventDefault(); submit(); }}>
       {replay.active && <RuleNotice replay={replay} busy={busy} leave={leaveRecipe}/>}
       {invalidImage && <p className="fc-preset" role="alert">{say('未能读取工作台的压缩设置。请手动核对大小、格式和长边。','Could not read Desk settings. Check the size, format and longest edge.')}</p>}
@@ -439,7 +471,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       {!busy && pdf.sources.length > 0 && <PdfAttachments task={pdf} draft={draft}
         pending={!!session.current.pendingGoal} edit={value => { setBadPreset(false); setDraft(value); }}/>}
       {sortable && others.length > 0 && <ol className="fc-rule-files">
-        {others.map((file,i) => <li key={i}><span>{i+1}. {file.name}</span>
+        {others.map((file,i) => <li key={i}><span title={sourceName(file)}>{i+1}. {sourceName(file)}</span>
           <button type="button" disabled={!i} aria-label={say('上移 ','Move up ')+file.name} onClick={() => moveFile(i,-1)}>↑</button>
           <button type="button" disabled={i === others.length-1} aria-label={say('下移 ','Move down ')+file.name} onClick={() => moveFile(i,1)}>↓</button>
           <button type="button" aria-label={say('移除 ','Remove ')+file.name} onClick={() => setOthers(others.filter((_,j) => i !== j))}>×</button>
@@ -460,6 +492,15 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           <svg viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.5-7.5"/></svg>
           <span>{say('添加文件','Add files')}</span>
         </button>
+        <FolderButton key={generation.current} draft={draft || session.current.pendingGoal} english={english} disabled={busy||checking} previous={rule}
+          add={result=>{
+            // 先说要求再选目录时，已核对的处理目标替代原待补附件指令，不重发原路径。
+            if (!draft && session.current.pendingGoal) {
+              session.current.pendingGoal=''
+              session.current.messages=[]
+            }
+            setRule(result.rule);setDraft(result.goal);addFiles(result.files)
+          }}/>
         {!active && !suggested && !uploads.length && !draft.trim() && <button type="button" className="fc-example" onClick={stageExample}>
           <PlayCircleOutline/>{say('体验示例','Try an example')}
         </button>}
@@ -475,7 +516,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           }}/>
         {busy ? <button type="button" aria-label={say('停止','Stop')} onClick={() => controller.current?.abort()}>
           <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
-        </button> : <button className="fc-send" type="submit" aria-label={say('发送','Send')} disabled={!canSend}>
+        </button> : <button className="fc-send" type="submit" aria-label={say('发送','Send')} disabled={!canSend||checking}>
           <svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
         </button>}
       </div>

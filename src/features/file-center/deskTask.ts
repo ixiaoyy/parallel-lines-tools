@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { importedLabels } from './folderSource'
 import { validatePlan } from './execute'
 import { formatOf, type Plan } from './intent'
 import type { PhotoOutput, VersionLink } from './fileVersions'
@@ -79,6 +80,21 @@ export function readDeskTask(value:unknown):Task {
   return {files,chain}
 }
 
+/** 来源协议独立解包，普通版本仍严格只收 files 与 chain。 */
+export function readTaskWithSources(value:unknown):Task {
+  if (!value||typeof value!=='object'||!('sources' in value)) return readDeskTask(value)
+  const {sources,...base}=value
+  const task=readDeskTask(base)
+  requireValid(Array.isArray(sources)&&sources.length===task.files.length)
+  for (const [i,label] of sources.entries()) {
+    if (label===null) continue
+    requireValid(typeof label==='string'&&label.endsWith('/'+task.files[i].name)&&
+      label.split('/').every(part=>part!==''&&part!=='.'&&part!=='..'&&!/[\\\x00-\x1f]/.test(part)))
+    importedLabels.set(task.files[i],label)
+  }
+  return task
+}
+
 /** 按版本重建本地会话；重叠的对话只展示一次，不重放指令或请求模型。 */
 export function importDeskTask(task:Task,record:(item:Revision)=>VersionLink) {
   const turns:{text:string;files?:File[];mine?:boolean;attachment?:VersionLink;workbook?:File;recipe?:SheetRecipe}[]=[]
@@ -141,13 +157,14 @@ export function useDeskTask(accept:(task:Task)=>void,failed:()=>void,clear:()=>v
       }
       try {
         if (location.hash!==hash || location.search!=='?view=files') return reject()
-        accept(readDeskTask(data))
+        accept(readTaskWithSources(data))
         delivered=true
         window.clearTimeout(timer)
         setWaiting(false)
         port1.postMessage('received')
       } catch { reject() }
     }
+    window.opener.postMessage('pingx-file-sources-v1',desk)
     window.opener.postMessage('pingx-file-task-ready-v1',desk,[port2])
     window.opener=null
     return end
