@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { readSheetRecipe, type SheetRecipe } from './workflowRecipe';
+import { readFileRecipe, type FileRecipe } from './workflowRecipe';
 
 const hash = '#desk-sheet-recipe-v1';
 const deskOrigin = 'https://pingxingxian.space';
-export type IncomingSheetRecipe = { name: string; recipe: SheetRecipe };
+export type IncomingSheetRecipe = { name: string; recipe: FileRecipe };
 
 /** 规则只留在本页内存。放弃或刷新不会重读原工作台，不兼作普通工作台预填参数。 */
 export function useSheetRecipe() {
@@ -28,7 +28,7 @@ export function useSheetRecipe() {
     const timer = window.setTimeout(() => { end(); setWaiting(false); }, 20000);
     pair.port1.onmessage = ({ data }) => {
       if (!open) return;
-      const recipe = readSheetRecipe(data?.recipe);
+      const recipe = readFileRecipe(data?.recipe);
       if (recipe && Object.keys(data).length === 2 && typeof data?.name === 'string' && data.name.length <= 60 && data.name.trim() &&
           !/[\x00-\x1f\x7f]/.test(data.name)) {
         setIncoming({ name: data.name.trim(), recipe });

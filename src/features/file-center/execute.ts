@@ -14,17 +14,17 @@ import { sameWorkbook, continueRecords, withinWorkbook, replayColumns, reviseCol
 import { reviseAlignment } from './alignment'
 import { recordSession } from './recordSession'
 import type { SheetInspection } from './checkSheets'
-import { projectRecipe } from './recipeProjection'
+import { projectJsonRecipe, projectRecipe } from './recipeProjection'
 import { monthlyAnswer } from './monthlyAnswer'
 import type { Analysis } from '../../pages/tools/office/excel-merge/analysis/monthly'
-import type { SheetRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
+import type { FileRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
 import { answerFor, askConflict, choiceAt, decisionFor, type Answers, type PendingMerge } from './mergeDecision'
 
 export type Result = {
   items?:import('./resultSource').ResultItem[]
   photos?: PhotoOutput[]
   reissued?: true
-  recipe?: SheetRecipe
+  recipe?: FileRecipe
   pending?: PendingMerge
   text: string
   details?: string[]
@@ -83,6 +83,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
   const batches = new Map<string,PhotoOutput[]>()
   const origins = new Map<string, string[][]>()
   const sourceColumns = new Map<string, string[]>()
+  let jsonSource:import('./jsonRows').JsonSource|undefined
   try {
     for (const [index, step] of plan.steps.entries()) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -98,6 +99,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
           return {text:'',items:output.items,plan}
         }
         if (step.op === 'json') {
+          if (task.files.length===1 && index===0) jsonSource=output.jsonSource
           if (output.jsonIssue) return {text:jsonMessage(output.jsonIssue,task.english)}
           if (output.askJson) {
             const {kind, field} = output.askJson
@@ -226,7 +228,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       : (task.english ? 'Converted text is not selectable.' : '从文本文件转换的正文不可选中。')
   }
   // 成品成功后才构造规则；未决问题、失败或不完整的投影不提供保存。
-  const recipe = projectRecipe(plan, task.files.map(formatOf), sourceColumns)
+  const recipe = jsonSource ? projectJsonRecipe(plan,jsonSource) : projectRecipe(plan, task.files.map(formatOf), sourceColumns)
   return { ...result, plan, ...(recipe ? { recipe } : {}) }
 }
 

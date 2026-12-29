@@ -1,5 +1,5 @@
 import type { Plan } from './intent'
-import { readSheetRecipe, type SheetRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
+import { readFileRecipe, readSheetRecipe, type JsonRecipe, type SheetRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
 
 type Slots = SheetRecipe['slots']
 
@@ -44,4 +44,26 @@ export function projectRecipe(plan: Plan, formats: string[], headers: Map<string
   return readSheetRecipe({
     type:'pingx-excel-merge-v1', slots:output.map(item => item.columns), key, trim, conflict:'ask'
   }) ?? undefined
+}
+
+/** 从确实交付的单份 JSON 构造完整规则。只接受取列和改名，不允许丢弃任何筛选、删除或分支步骤。 */
+export function projectJsonRecipe(plan:Plan,source:import('./jsonRows').JsonSource):JsonRecipe|undefined {
+  const first=plan.steps[0], end=plan.steps.at(-1)
+  if (first?.op!=='json' || first.from.length!==1 || first.from[0]!=='f1' || end?.op!=='export') return
+  let columns=source.columns.slice()
+  for (let i=1;i<plan.steps.length;i++) {
+    const step=plan.steps[i]
+    if (step.from.length!==1 || step.from[0]!=='s'+i) return
+    if (step.op==='pick') {
+      const byName=new Map(columns.map(pair=>[pair[1],pair]))
+      if (!step.fields.every(name=>byName.has(name))) return
+      columns=step.fields.map(name=>byName.get(name)!)
+    } else if (step.op==='rename') {
+      const names=new Map(step.columns)
+      columns=columns.map(([path,label])=>[path,names.get(label)??label])
+      if (new Set(columns.map(pair=>pair[1])).size!==columns.length) return
+    } else if (step!==end) return
+  }
+  const recipe=readFileRecipe({type:'pingx-json-export-v1',each:source.each,columns,as:end.as})
+  return recipe?.type==='pingx-json-export-v1' ? recipe : undefined
 }

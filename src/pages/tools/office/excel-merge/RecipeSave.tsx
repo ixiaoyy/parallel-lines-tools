@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Alert, Button, Stack } from '@mui/material';
-import type { SheetRecipe } from './workflowRecipe';
+import type { FileRecipe } from './workflowRecipe';
 
 const deskOrigin = 'https://pingxingxian.space';
 
 /** 原表和成品从未进入这个组件。只将已成功执行的规则交给固定工作台窗口预览。 */
-export default function RecipeSave({ recipe, zh }: { recipe: SheetRecipe | null; zh: boolean }) {
+export type RecipeAction={open:(name?:string)=>void}
+export default forwardRef<RecipeAction,{recipe:FileRecipe|null;zh:boolean}>(function RecipeSave({recipe,zh},ref) {
   const msg = (cn: string, en: string) => zh ? cn : en;
   const [status, setStatus] = useState<'idle' | 'opening' | 'review' | 'saved' | 'failed' | 'closed'>('idle');
   const stop = useRef<(() => void) | undefined>();
@@ -17,12 +18,14 @@ export default function RecipeSave({ recipe, zh }: { recipe: SheetRecipe | null;
     return () => { window.removeEventListener('pagehide', cancel); cancel(); };
   }, []);
 
-  function open() {
+  // 文件对话和成品按钮使用同一次交接；只带本人指定的规则名称。
+  useImperativeHandle(ref,()=>({open}))
+  function open(name?:string) {
     if (!recipe || stop.current) return;
     if (window.location.origin !== 'https://tools.pingxingxian.space') { setStatus('failed'); return; }
     const popup = window.open(deskOrigin + '/desk/#save-sheet-recipe-v1', '_blank');
     if (!popup) { setStatus('failed'); return; }
-    const snapshot = recipe;
+    const snapshot = name && recipe.type==='pingx-json-export-v1' ? {name,recipe} : recipe;
     setStatus('opening');
     let port: MessagePort | undefined;
     const started = Date.now();
@@ -60,7 +63,7 @@ export default function RecipeSave({ recipe, zh }: { recipe: SheetRecipe | null;
   }
 
   return <Stack spacing={1} alignItems="flex-start">
-    <Button variant="outlined" disabled={!recipe || active || status === 'saved'} onClick={open}>
+    <Button variant="outlined" disabled={!recipe || active || status === 'saved'} onClick={()=>open()}>
       {msg('保存为我的工具', 'Save as my tool')}
     </Button>
     {!recipe && <Alert severity="info">{msg('当前字段名或映射超出可保存的规则范围，成品仍可下载。', 'These column rules cannot be saved. The result is still downloadable.')}</Alert>}
@@ -70,4 +73,4 @@ export default function RecipeSave({ recipe, zh }: { recipe: SheetRecipe | null;
     {status === 'failed' && <Alert severity="warning">{msg('未连上工作台。请检查弹窗权限和两站版本，成品仍可下载。', 'Desk could not be reached. Check pop-up permissions and both versions. The result is still downloadable.')}</Alert>}
     {active && <Button onClick={() => stop.current?.()}>{msg('取消交接', 'Cancel transfer')}</Button>}
   </Stack>;
-}
+})

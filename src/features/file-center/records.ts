@@ -19,6 +19,7 @@ export type Output = {
   file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[]
   alignment?: { ref:string; before:string; columns:string[] }
   paths?: string[]
+  jsonSource?:import('./jsonRows').JsonSource
   askJson?: import('./jsonRows').Clarification
   jsonIssue?: import('./jsonRows').Problem
   monthly?: import('./monthlyRows').MonthResult
@@ -160,6 +161,7 @@ export function recordExecutor() {
   return async ({ id, step, inputs, keep, choice, complete, mergeCells, english }: Command): Promise<Output> => {
     let data: Records
     const sourceColumns: [string, string[]][] = []
+    let jsonSource:Output['jsonSource']
     // 核对只取已经完成的一个分支。临时行号与核对报告的来源表一一对应，包括空键和全空记录。
     if (step.op === 'comparison') {
       const source = cache.get(step.from[0])
@@ -189,7 +191,8 @@ export function recordExecutor() {
       if ('issue' in output) return {count:0,jsonIssue:output.issue}
       if ('ask' in output) return {count:0,askJson:output.ask}
       data = output.data
-      // JSON 的真实输出列只回到本机审核后续步骤，不作为可持久化的表格规则。
+      // 只传这一份读取实际命中的路径，不把记录、来源明细传入保存流程。
+      jsonSource=output.source
       sourceColumns.push([ref,data.headers])
     } else if (step.op === 'collect') {
       const bytes = inputs.reduce((sum, source) => sum + (source.file?.size ?? 0), 0)
@@ -256,6 +259,6 @@ export function recordExecutor() {
     // 只有继续参与本轮处理的中间表需要携带行号映射，不把映射传给工作台或模型。
     const origins = step.op === 'export' && step.as === 'xlsx' && keep.includes(id)
       ? data.entries.map(row => row.origins) : undefined
-    return { file, count: data.entries.length, origins, auditCount:notes.length, sourceColumns }
+    return { file, count: data.entries.length, origins, auditCount:notes.length, sourceColumns, jsonSource }
   }
 }

@@ -7,7 +7,7 @@ import type { ReplayRequest, ReplayResult } from './recipeBatch'
 import { snapshotMonth, type MonthlyStep } from './monthlyIntent'
 import { monthlyAnswer } from './monthlyAnswer'
 import type { FileTask, Result } from './execute'
-import { decisionFor } from './mergeDecision'
+import { confirmsExport, decisionFor } from './mergeDecision'
 
 type Failure = { kind:'error'; issue?: MergeError['issue']; detail?: MergeError['detail'] }
 
@@ -19,12 +19,14 @@ export function useRecipeReplay() {
   const zh = i18n.resolvedLanguage === 'zh'
   const say = (cn:string, en:string) => zh ? cn : en
   const worker = useRef<Worker>()
+  const json=useRef<{result:Result;preview:Result}>()
   const month = useRef<{ step: MonthlyStep; proposal?: MonthlyStep }>()
   const [phase, setPhase] = useState<'idle' | 'changed' | 'preview' | 'done'>('idle')
-  const monthRequest = (text: string) => (phase === 'preview' || phase === 'done') && decisionFor(text) !== 'cancel'
+  const monthRequest = (text: string) => handoff.incoming?.recipe.type!=='pingx-json-export-v1' && (phase === 'preview' || phase === 'done') && decisionFor(text) !== 'cancel'
     ? snapshotMonth(text, month.current) : undefined
 
   function release() {
+    json.current=undefined
     worker.current?.terminate()
     worker.current = undefined
     month.current = undefined
@@ -90,9 +92,34 @@ export function useRecipeReplay() {
       return {text:say('已取消。','Cancelled.')}
     }
     if (files.length) reset()
+    const recipe=handoff.incoming?.recipe
+    if (recipe?.type==='pingx-json-export-v1') {
+      if (files.length) {
+        const {previewJsonRecipe}=await import('./jsonReplay')
+        const batch=await previewJsonRecipe(recipe,files,signal,!zh)
+        signal.throwIfAborted()
+        if (!batch || 'issue' in batch) {
+          setPhase('changed')
+          if (batch?.issue) return {text:batch.issue}
+          return {text:say('这批文件与已保存的字段不匹配，已停止导出。请换文件或说明新的要求。','The file does not match the saved fields. Export stopped. Choose another file or describe a new request.')}
+        }
+        json.current=batch
+        setPhase('preview')
+        return batch.preview
+      }
+      if (json.current) {
+        if (!confirmsExport(text)) return json.current.preview
+        // 只交付已核对的快照，不读取第二遍，重复确认不再占用新版本。
+        const {result}=json.current
+        json.current=undefined
+        setPhase('done')
+        return result
+      }
+      return {text:say('把要处理的文件发来吧。','Please attach the files.')}
+    }
     if (!handoff.incoming || (!files.length && !worker.current)) return {text:say('把要处理的文件发来吧。','Please attach the files.')}
     const channel = worker.current ??= new Worker(new URL('./recipeBatch.worker.ts', import.meta.url), {type:'module'})
-    const batch = files.length ? {files, recipe:handoff.incoming.recipe, labels} : undefined
+    const batch = files.length ? {files, recipe:recipe!, labels} : undefined
     return new Promise<Result>((resolve, reject) => {
       const abort = () => finish()
       const timeout = setTimeout(abort, 120000)
