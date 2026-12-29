@@ -1,0 +1,43 @@
+.proof-strip {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0 8px; width:min(365px,100%);
+}
+.proof-strip .proof-tile {
+  position:relative; width:min(80px, calc((100% - 24px)/4)); aspect-ratio:1;
+  padding:0; border:1px solid #8395af44; border-radius:10px; overflow:hidden;
+  background:#829ab11c; color:inherit; font:600 14px/1.5 system-ui,sans-serif; cursor:zoom-in;
+}
+.proof-tile:only-child { width:min(196px,100%); aspect-ratio: 3/2; }
+.proof-tile img { width:100%; height:100%; display:block; object-fit:contain; }
+.proof-tile span { position:absolute; bottom:4px; left:4px; padding:1px 6px;
+  color:white; background:#101d32c7; border-radius:5px; font-size:12px; }
+.proof-strip .proof-tile:hover { border-color:#3978e5; }
+.proof-view {
+  color-scheme:light; box-sizing:border-box; width:min(820px,96vw);
+  max-width:96vw; max-height:94dvh; border:none; border-radius:16px; margin:auto;
+  padding:0; background:#fff; color:#1c2a41; box-shadow:0 14px 70px #08132552;
+  font:14px/1.5 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+.proof-view::backdrop { background:#071427ab; }
+.proof-view .proof-bar { display:flex; align-items:center; gap:8px; padding:12px 16px; }
+.proof-view .proof-title { flex:1; min-width:0; text-align:left; }
+.proof-title b { display:block; font-size:15px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.proof-title small { font-size:13px; color:#566a83; }
+.proof-view .proof-stage {
+  position:relative; width:100%; min-height:min(38dvh,200px); max-height:min(58dvh,600px); background:#edf1f6;
+  background-image:repeating-conic-gradient(#f9fafc 0 25%,transparent 0 50%); background-size:22px 22px;
+}
+.proof-view .proof-stage img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
+.proof-view .proof-bar button,.proof-view .proof-bar a {
+  box-sizing:border-box; min-width:40px; min-height:40px; padding:0 11px; border:none;
+  display:inline-flex; align-items:center; justify-content:center; border-radius:9px;
+  color:#264568; background:#eef3f9; font:inherit; text-decoration:none; cursor:pointer;
+}
+.proof-view .proof-bar .proof-icon { font-size:22px; padding:0; }
+.proof-view .proof-bar button:disabled { opacity:.38; cursor:default; }
+.proof-view .proof-bar a { margin-left:auto; background:#245ed6; color:white; }
+.proof-view .proof-bar button:not(:disabled):hover { background:#dde8f7; }
+.proof-view .proof-bar :focus-visible,.proof-strip :focus-visible { outline:2px solid #3179f3; outline-offset:2px; }
+@media(max-width:460px) {
+  .proof-view .proof-bar { padding:10px; gap:5px; }
+  .proof-view .proof-bar button,.proof-view .proof-bar a { padding:0 8px; }
+}

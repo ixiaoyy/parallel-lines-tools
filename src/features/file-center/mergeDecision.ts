@@ -6,7 +6,10 @@ import type { Choice, Conflict, Resolution } from './tidyRows'
 export type PendingMerge = {
   plan: Plan; index: number; page: number; choices: Record<number, Resolution>
   json?: {move?:import('./jsonRows').Relocation;kind:'each'|'field';field?:number;suggestion?:string;unmatched?:boolean}
-  binding?: Binding; blank?:string[]; alignment?: [string,string]; missingKey?: boolean; monthly?: MonthlyStep
+  // 仅保存当前对话中已编码且只差大小未达标的完整一批，不自动发布为正式成品。
+  offer?: {file:File; photos:import('./fileVersions').PhotoOutput[]; details?:string[]; text:string}
+  imageFailure?: import('./imageRepair').ImageFailure
+  jpeg?:true; binding?: Binding; blank?:string[]; alignment?: [string,string]; missingKey?: boolean; monthly?: MonthlyStep
 }
 export type Answers = { choices: PendingMerge['choices']; focus?: number; page?: number }
 

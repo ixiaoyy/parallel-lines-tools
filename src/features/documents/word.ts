@@ -67,7 +67,7 @@ export async function readWord(file: File) {
     preserveOrder: true, removeNSPrefix: true, trimValues: false,
     // 由解析器一次还原十进制和十六进制字符引用，避免把转义后的字面实体二次解码。
     parseTagValue: false, htmlEntities: true, maxNestedTags: 128,
-    ignoreAttributes: (name, path) => name !== 'val' || !/(?:^|[.:])vanish$/.test(String(path))
+    ignoreAttributes: (name, path) => name !== 'val' || !/(?:^|[.:])(?:vanish|pStyle)$/.test(String(path))
   });
   const tree = parser.parse(xml) as XmlNode[];
   const root = tree.find(item => Array.isArray(item.document))?.document;
@@ -97,7 +97,12 @@ export async function readWord(file: File) {
           const line = ++paragraph;
           const parts: string[] = [];
           visit(items, parts);
-          add({ line, text: parts.join('') });
+          // 只读取本段直接声明的标题层级，保留原段落计数，不按首行或内容猜测标题。
+          const props=items.find(item=>Array.isArray(item.pPr))?.pPr
+          const style=Array.isArray(props) ? props.find(item=>Array.isArray(item.pStyle))?.[':@']?.['@_val'] : undefined
+          const block={line,text:parts.join('')}
+          if (style==='Heading1' || style==='Heading2') add({...block,heading:style==='Heading1' ? 1 : 2})
+          else add(block)
         } else if (tag === 't' && runs) {
           for (const part of items) if (typeof part['#text'] === 'string') runs.push(part['#text']);
         } else if (tag === 'tab' || tag === 'ptab') runs?.push('\t');

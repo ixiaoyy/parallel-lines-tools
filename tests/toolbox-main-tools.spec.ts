@@ -334,10 +334,12 @@ test('旧内置 Markdown 与图片压缩入口仍在当前标签，不被外链�
     'Markdown'
   );
   await page.goto('/categories/image-generic');
-  const image = page.locator('a[href="/image-generic/compress"]').last();
+  await expect(page.locator('a[href="/image-generic/compress"]')).toHaveCount(0);
+  const image = page.locator('.MuiCard-root a[href="/?view=files"]').filter({hasText:'文件处理中心'});
   await expect(image).not.toHaveAttribute('target', '_blank');
   await noNewTab(context, () => image.click());
-  await expect(page).toHaveURL(toolboxOrigin + '/image-generic/compress');
+  await expect(page).toHaveURL(toolboxOrigin + '/?view=files');
+  await expect(page.getByRole('textbox',{name:'消息'})).toHaveValue('');
 });
 
 test('页脚保留四产品导航，跨站入口在当前标签打开', async ({

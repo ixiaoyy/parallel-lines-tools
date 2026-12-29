@@ -122,6 +122,17 @@ def cutout_assets(dist):
     return files
 
 
+def check_image_entry(tools):
+    """图片压缩仍须能从公开目录找到，但只推荐可直接使用的统一文件中心。"""
+    centers = [entry for entry in tools if entry.get("url") == "/?view=files"]
+    require(len(centers) == 1, "Expected exactly one file center in the toolbox index")
+    center = centers[0]
+    require(center.get("action") == "online" and "online" in center.get("formats", []), "File center is not an online tool")
+    require("压缩图片" in center.get("keywords", []) and "压缩" in center.get("description", ""), "Missing image compression in file center")
+    require(not any(urllib.parse.urlsplit(item["url"]).path.rstrip("/") == "/image-generic/compress" for item in tools),
+            "Legacy compression route must not be in the published tool index")
+
+
 def run_check(dist, base_url):
     """验证实际运行的静态站与本次 dist 一致；只对当前服务生效，不探测其他端口。"""
     require(dist.is_dir(), "Built dist is missing")
@@ -145,7 +156,7 @@ def run_check(dist, base_url):
     require(parser.scripts and parser.styles, "Entry HTML does not reference built JS and CSS")
     checks.append("homepage-title-csp-no-store")
 
-    for route in ("/converters/markdown-to-docx", "/image-generic/compress"):
+    for route in ("/converters/markdown-to-docx", "/image-generic/compress", "/?view=files"):
         status, headers, body = client.request(route)
         require(status == 200 and body == index and media_type(headers) == "text/html", f"SPA deep link did not return the actual entry: {route}")
         assert_cache(headers, False)
@@ -176,7 +187,7 @@ def run_check(dist, base_url):
     require(body == (dist / "search-index.json").read_bytes(), "Served search index differs from the built dist")
     search_index = json.loads(body)
     require(search_index.get("version") == 1 and isinstance(search_index.get("tools"), list), "Tool index schema is invalid")
-    require(any(item.get("url") == "/image-generic/compress" for item in search_index["tools"]), "Tool index is missing the image compression route")
+    check_image_entry(search_index["tools"])
     checks.append("public-search-index-cors-revalidate")
 
     # 以同批构建文件校验规范地址，避免 SPA 首页的 200 被误判为落地页。

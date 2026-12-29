@@ -1,6 +1,7 @@
+import { projectItems, type ResultItem } from './resultSource'
 import { limits as documentLimits, readDocument } from '../documents/source'
 import { exportWorkbook, limits, previewValue, readSourceTable } from '../../pages/tools/office/excel-merge/service'
-import type { Row, CellIssue } from '../../pages/tools/office/excel-merge/table'
+import type { ReadTable, Row, CellIssue } from '../../pages/tools/office/excel-merge/table'
 import type { RecordStep } from './recordStep'
 import { rename, tidy, type Choice, type Conflict, type Audit } from './tidyRows'
 
@@ -11,8 +12,10 @@ type Entry = {
 }
 export type Records = { headers: string[]; entries: Entry[] }
 type Input = { ref: string; file?: File }
-export type Command = { id: string; step: RecordStep | {op:'structure';from:string[]}; inputs: Input[]; keep: string[]; choice?: Choice; mergeCells?: boolean; english?: boolean }
+export type Command = { id: string; step: RecordStep | {op:'checked';from:string[];rows:Records} | {op:'structure';from:string[]} | {op:'comparison';from:string[]}; inputs: Input[]; keep: string[]; choice?: Choice; complete?:boolean; mergeCells?: boolean; english?: boolean }
 export type Output = {
+  items?:ResultItem[]
+  table?: ReadTable
   file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[]
   alignment?: { ref:string; before:string; columns:string[] }
   paths?: string[]
@@ -154,9 +157,20 @@ function deliver({ headers, entries }: Records, format: 'xlsx' | 'txt', notes: A
 /** 一个任务持有一组记录引用，跨分支只读复用；执行后释放无后续引用的中间结果。 */
 export function recordExecutor() {
   const cache = new Map<string, Records>()
-  return async ({ id, step, inputs, keep, choice, mergeCells, english }: Command): Promise<Output> => {
+  return async ({ id, step, inputs, keep, choice, complete, mergeCells, english }: Command): Promise<Output> => {
     let data: Records
     const sourceColumns: [string, string[]][] = []
+    // 核对只取已经完成的一个分支。临时行号与核对报告的来源表一一对应，包括空键和全空记录。
+    if (step.op === 'comparison') {
+      const source = cache.get(step.from[0])
+      if (!source || step.from.length!==1) throw invalid()
+      const {headers,entries} = source
+      return {
+        count: entries.length, origins: entries.map(row => row.origins),
+        table: {headers, rows:entries.map(row => row.cells), formulasWithoutValue:0,
+          origins:entries.map((_,i) => ({line:i+2}))}
+      }
+    }
     // 结构检查是本地确认前的只读操作，不是模型可调用的步骤。
     if (step.op === 'structure') {
       const { describeJson } = await import('./jsonRows')
@@ -164,11 +178,14 @@ export function recordExecutor() {
       const output=await describeJson(inputs[0].file)
       return 'issue' in output ? {count:0,jsonIssue:output.issue} : {count:0,paths:output.paths}
     }
-    if (step.op === 'json') {
+    if (step.op==='checked') {
+      // 仅执行器可交接已核对的记录，模型计划不能自行注入单元格或来源。
+      data=step.rows
+    } else if (step.op === 'json') {
       const { file, ref } = inputs[0]
       if (!file) throw invalid()
       const { jsonRows } = await import('./jsonRows')
-      const output = await jsonRows(file, ref, step)
+      const output = await jsonRows(file, ref, step, complete)
       if ('issue' in output) return {count:0,jsonIssue:output.issue}
       if ('ask' in output) return {count:0,askJson:output.ask}
       data = output.data
@@ -202,6 +219,12 @@ export function recordExecutor() {
     } else {
       const source = cache.get(step.from[0])
       if (!source) throw invalid()
+      if (step.op==='items') {
+        // 直接交给本机工作台，不写工作簿，不让用户重新打开中间文件。
+        const {headers,entries}=source
+        const items=projectItems({headers,rows:entries.map(row=>row.cells)},entries.map(row=>row.origins),step)
+        return {count:items.length,items}
+      }
       if (step.op === 'monthly') {
         const { monthlyRows } = await import('./monthlyRows')
         return {count:source.entries.length, monthly:await monthlyRows(source,step,!!english)}

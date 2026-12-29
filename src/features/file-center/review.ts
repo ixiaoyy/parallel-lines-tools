@@ -1,8 +1,13 @@
+import { workspaceReview,type Delivery } from './workspaceReview'
+import { hasRevision } from './batchRevision'
+import { listInput, type ListAnswer } from './listQuery'
+import type { Joint, Repeat } from './workspaceRepeat'
+import type { FileTask } from './execute'
 import { readLayout } from './jsonLayout';
 import type { Context as FileContext } from './intent';
 
 const desk = 'https://pingxingxian.space';
-type Failure = 'unavailable' | 'cancelled' | 'not_sent' | 'unknown';
+type Failure = 'save_unknown' | 'failed' | 'unavailable' | 'cancelled' | 'not_sent' | 'unknown';
 let active = false;
 const formats = new Set(['png', 'jpg', 'jpeg', 'webp', 'txt', 'docx', 'pdf', 'csv', 'xlsx', 'json', 'other']);
 
@@ -27,13 +32,16 @@ function readContext(value: unknown): FileContext | undefined {
   return { messages: turns, formats: types, last };
 }
 
+type Response={decision?:unknown;delivery?:Delivery;rerun?:Repeat;answer?:ListAnswer}
+
 /** 只能由用户手势同步开启主站确认窗口。一次授权只接收一份已校验的判断，本页继续用原件处理。 */
-export function requestFileReview(context: FileContext, signal: AbortSignal): Promise<unknown> {
+export function requestFileReview(context:FileContext,signal:AbortSignal,task:FileTask,repeat?:Repeat,lists?:Joint): Promise<Response> {
   return new Promise((resolve, reject) => {
     const fail = (reason: Failure) => reject(new Error('file_review_' + reason));
     if (signal.aborted) return fail('cancelled');
     const snapshot = readContext(context);
-    if (!snapshot || active || window.top !== window || location.origin !== 'https://tools.pingxingxian.space') {
+    if (!snapshot || (repeat || lists) && (snapshot.layout || snapshot.last) || lists && (repeat || snapshot.formats.length) ||
+        active || window.top !== window || location.origin !== 'https://tools.pingxingxian.space') {
       return fail('unavailable');
     }
     let popup: Window | null;
@@ -44,11 +52,16 @@ export function requestFileReview(context: FileContext, signal: AbortSignal): Pr
     const started = Date.now();
     let port: MessagePort | undefined;
     let approved = false;
+    const query=lists && listInput(lists,snapshot)
+    let supportsRevision=false,supportsChanges=false,supportsLists=false,supportsWork=false,supportsRepeat=false,settled=false
+    const local=new AbortController()
+    const work=workspaceReview(task,snapshot,local.signal,repeat)
     let finished = false;
 
-    function finish(reason?: Failure, result?: unknown) {
+    function finish(reason?: Failure, result?: Response) {
       if (finished) return;
       finished = true;
+      local.abort();
       active = false;
       window.clearInterval(timer);
       window.removeEventListener('message', connect);
@@ -56,17 +69,24 @@ export function requestFileReview(context: FileContext, signal: AbortSignal): Pr
       signal.removeEventListener('abort', cancel);
       port?.postMessage(reason ? 'close' : 'received');
       port?.close();
-      if (reason) fail(reason);
-      else resolve(result);
+      // 已通知待办卡写入却没收到回执时，不把关闭窗口解释成未写入。
+      if (reason) fail(work.saving ? 'save_unknown' : reason);
+      else resolve(result ?? {});
     }
 
     function cancel() {
-      finish(approved ? 'unknown' : 'cancelled');
+      finish(approved && !settled && !repeat ? 'unknown' : 'cancelled');
     }
 
     function connect(event: MessageEvent) {
-      if (finished || port || event.origin !== desk || event.source !== popup ||
-          event.data !== 'file-review-ready-v1' || event.ports.length !== 1) return;
+      if (finished || port || event.origin !== desk || event.source !== popup) return;
+      // 新工作台先声明支持联合处理；旧窗口继续使用原三字段协议。
+      if (event.data==='file-review-revise-v1') { supportsRevision=true;return }
+      if (event.data==='file-review-lists-v1') { supportsLists=true;return }
+      if (event.data==='file-review-repeat-v2') { supportsChanges=true;return }
+      if (event.data==='file-review-repeat-v1') { supportsRepeat=true;return }
+      if (event.data==='file-review-workspace-v1') { supportsWork=true;return }
+      if (event.data !== 'file-review-ready-v1' || event.ports.length !== 1) return;
       if (Date.now() - started > 20000) return finish('unavailable');
       window.removeEventListener('message', connect);
       port = event.ports[0];
@@ -79,16 +99,55 @@ export function requestFileReview(context: FileContext, signal: AbortSignal): Pr
         // 用户在主站确认时再核对工具箱仍在等本次请求，旧窗口不能单方发起生成。
         if (data === 'confirm' && !approved && !signal.aborted && !popup?.closed) {
           approved = true;
-          port.postMessage('continue');
+          port.postMessage(query?.payload ?? 'continue');
           return;
         }
-        if (approved && data?.type === 'accepted' && data.result && typeof data.result === 'object') {
-          finish(undefined, data.result);
+        if (query) {
+          if (!approved || data?.type!=='list-result') return cancel()
+          settled=true
+          try { finish(undefined,{answer:query.result(data)}) }
+          catch { finish('failed') }
+          return
+        }
+        if (approved && supportsWork && data?.type==='failed') return finish('failed')
+        if (approved && supportsWork && (settled || data?.type==='read')) {
+          // 模型已成功返回，此后的取消或读取失败不属于钱包状态未知。
+          settled=true
+          void work.handle(data,message=>{
+            if (!finished && !signal.aborted && !popup?.closed) port?.postMessage(message)
+          }).then(delivery=>{if (delivery) finish(undefined,{delivery,rerun:work.rerun})},()=>finish('failed'))
+          return
+        }
+        if (!repeat && approved && data?.type === 'accepted' && data.result && typeof data.result === 'object') {
+          finish(undefined, {decision:data.result});
           return;
         }
-        finish(approved ? 'unknown' : 'unavailable');
+        finish(approved && !repeat ? 'unknown' : 'unavailable');
       };
-      port.postMessage(snapshot);
+      if (query) {
+        if (!supportsLists) return finish('unavailable')
+        port.postMessage({type:'workspace-lists-v1',context:snapshot})
+        return
+      }
+      // 局部修改不能降级成普通文件请求，旧窗口可能丢掉上批条件或把批次误判为纯重做。
+      if (task.workspace || repeat && hasRevision(context.messages)) {
+        if (!supportsRevision || !supportsWork) return finish('unavailable')
+        if (!repeat) {
+          port.postMessage({type:'workspace-revise-v1',context:snapshot})
+          return
+        }
+      }
+      // 旧工作台不能安全重做，不能降级到一次新的模型请求。
+      if (repeat) {
+        if (!supportsWork || !supportsRepeat) return finish('unavailable')
+        // 不兼容时停止，绝不能只跑原要求，或重新发起付费规划。
+        if (repeat.changes?.length) {
+          if (!supportsChanges) return finish('unavailable')
+          port.postMessage({type:'workspace-repeat-v2',context:snapshot,plan:repeat.actions,changes:repeat.changes})
+        } else port.postMessage({type:'workspace-repeat-v1',context:snapshot,plan:repeat.actions})
+        return
+      }
+      port.postMessage(supportsWork ? {type:'workspace-v1',context:snapshot,sheet:work.sheet} : snapshot);
     }
 
     const timer = window.setInterval(() => {

@@ -1,11 +1,12 @@
+import type { CaseSelection } from './caseSelection'
 import { limits } from '../../pages/tools/office/excel-merge/table';
 import { amountText, toleranceCents, type Pair, type Rules } from '../../pages/tools/office/sheet-reconcile/reconcile';
-import type { PreviewRow, Reply, Request } from '../../pages/tools/office/sheet-reconcile/reconcile.worker';
+import type { CheckSource, PreviewRow, Reply, Request } from '../../pages/tools/office/sheet-reconcile/reconcile.worker';
 import { reasonLabel } from '../../pages/tools/office/sheet-reconcile/wording';
 import type { Lineage } from '../../pages/tools/office/sheet-reconcile/report';
 
 type Headers = [string[], string[]];
-export type SheetInspection = { files: [File, File]; rules: Rules; origins: Lineage };
+export type SheetInspection = { files: [CheckSource, CheckSource]; rules: Rules; origins: Lineage };
 type Failure = 'missing_column' | 'duplicate_column' | 'invalid_rules' | 'file_count' | 'file_size' |
   'too_large' | 'empty' | 'invalid_file' | 'report_size' | 'timeout' | 'worker_failed';
 type Command = { [K in Request['kind']]: Omit<Extract<Request, {kind: K}>, 'id'> }[Request['kind']];
@@ -63,7 +64,7 @@ function mapRules(value: unknown, headers: Headers): Rules {
 }
 
 /** 使用原两表核对 Worker，表头、预览和下载都基于同一次读取。取消或失败不交付部分结果。 */
-async function readPair<T>(files: File[], signal: AbortSignal,
+async function readPair<T>(files: CheckSource[], signal: AbortSignal,
   consume: (headers: Headers, ask: Ask) => Promise<T>): Promise<T> {
   const cancelled = () => new DOMException('sheet_cancelled', 'AbortError');
   if (signal.aborted) throw cancelled();
@@ -154,8 +155,18 @@ function describe(row: PreviewRow, rules: Rules, headers: Headers, names: string
   return label + [...locations, ...reasons].join('，') + '。';
 }
 
+/** 将选中的核对组作为记录交回本地执行链，映射、精度、大小与完整报告使用相同校验。 */
+export async function checkedRecords(files:CheckSource[],rules:unknown,signal:AbortSignal,origins:Lineage,
+  selection:CaseSelection,english=false) {
+  return readPair(files,signal,async (headers,ask)=>{
+    const reply=await ask({kind:'records',rules:mapRules(rules,headers),selection,origins,english});
+    if (reply.kind!=='records') throw new SheetCheckError('worker_failed');
+    return reply.records;
+  });
+}
+
 /** 在本机按确认的字段和可选金额阈值核对；中间表可携带原件来源，完整导出后才返回摘要。 */
-export async function checkSheets(files: File[], rules: unknown, signal: AbortSignal, origins: Lineage = [],
+export async function checkSheets(files: CheckSource[], rules: unknown, signal: AbortSignal, origins: Lineage = [],
   inspect?: (value: SheetInspection) => void, english = false) {
   return readPair(files, signal, async (headers, ask) => {
     const mapped = mapRules(rules, headers);

@@ -1,3 +1,6 @@
+import { exactRepeat } from './batchRevision'
+import { caseRequest } from './caseSelection'
+import { imageInputs, imageSpec, reviseEncoding, type ImageStep } from './imageSpec'
 import type { JsonLayout } from './jsonLayout'
 import type { RecordStep } from './recordStep'
 import { pdfInputs } from './toPdf'
@@ -11,11 +14,12 @@ export type Check = {
   trimKeys: boolean; literal: boolean; tolerance?: string
 }
 export type Step =
+  | ImageStep
   | RecordStep
   | { op: 'pdf'; from: string[] }
   | { op: 'merge'; from: string[] }
   | { op: 'extract'; from: string[]; pages: string }
-  | { op: 'check'; from: string[]; rules: Check }
+  | { op: 'check'; from: string[]; rules: Check; take?:string }
 export type Plan = { steps: Step[] }
 export type Context = { messages: string[]; formats: string[]; last: string | null; layout?:JsonLayout }
 
@@ -30,7 +34,7 @@ export function continuesPdf(text: string) {
 
 /** 有新附件、无新要求时沿用上轮；有其他条件则按新要求重新判断。 */
 export function repeatRequest(text: string) {
-  return !text.trim() || /^(?:这(?:批|两份|些)也一样|这(?:批|些)也按刚才的来|照刚才的做|同样处理)[。！!]*$/.test(text.trim())
+  return !text.trim() || exactRepeat(text)
 }
 
 const clean = (s: string) => s.normalize('NFKC').trim().replace(/[\s，,、。!！]+$/g, '')
@@ -104,11 +108,11 @@ export function explicitComparison(text: string, previous?: Check): Check | unde
   if (!body || extraSheetConditions(body)) return
   const tolerance = body.match(/(?:,?\s*(?:绝对)?(?:相差|差额|差值|误差)(?:超过|大于)\s*(\d+(?:\.\d{1,2})?)\s*元?(?:才|就)?(?:算|视为|标为|算作|标记为)?(?:不一致|有问题|问题|差异|异常|有差异)?)$/)
   const query = body.slice(0, tolerance?.index).replace(start, '')
-    .replace(/^(?:这|那)?(?:两个|两份|两张|2个|2份|2张)(?:文件|表格|表|附件|excel|csv)[,\s]*/i, '')
+    .replace(/^(?:这|那)?(?:两个|两份|两张|2个|2份|2张)(?:文件|表格|表|附件|excel|csv|json(?:文件)?)[,\s]*/i, '')
   const request = query.match(/^(?:(?:以|按照|按|用|根据)\s*(.+?)(?:为准|为键|作为关联键|进行匹配|匹配|关联|对齐)?\s*,?\s*)?(?:再|改为|换成|只|再帮我)?(?:检查|查|核对|比对|比较|对比|看看|看|找出|核实)(?:一下|下)?\s*(.+?)(?:是否一致|是不是一致|一不一致|是否相同|有没有问题|有无差异|是否有差异|有没有差异|是否一样|对不对|的差异|有无问题|是否有问题)?[?？]?$/)
   if (!request) return
   const keys = request[1] ? namedPairs(request[1], quoted) : previous?.keys
-  const target = request[2].replace(/^(?:这|那)?(?:两|2)(?:份|张|个)?\s*(?:excel|csv|xlsx|表格|表|文件)(?:的)?\s*/i, '')
+  const target = request[2].replace(/^(?:这|那)?(?:两|2)(?:份|张|个)?\s*(?:excel|csv|xlsx|json(?:文件)?|表格|表|文件)(?:的)?\s*/i, '')
   const values = /^(?:其他|所有|全部|其余)?同名(?:列|字段)$/.test(target) ? 'common' : namedPairs(target, quoted)
   if (!keys || !values) return
   if (keys.length > 3 || values.length > 99) return
@@ -183,8 +187,47 @@ export function retainRows(text:string, plan?:Plan):Plan|undefined {
   })}
 }
 
+/** 同一批图片既可直接交付，也可把整个中间结果传给下一步。改参数从原件重做，不对 ZIP 再压缩。 */
+function imagePlan(text:string, formats:string[], previous?:Plan):Plan|undefined {
+  if (!formats.length || formats.length>20 || !formats.every(f=>imageInputs.includes(f))) return
+  const input=formats.length>1 ? clean(text).replace(/[,，]?(?:并|再)?打包(?:下载|成zip|为zip)?$/i,'') : clean(text)
+  const prior=previous?.steps.at(-1)
+  const continuing=prior?.op==='compress' || prior?.op==='resize'
+  if (continuing && prior.op==='compress') {
+    const request=reviseEncoding(prior.request,input)
+    if (request) return {steps:[...previous!.steps.slice(0,-1),{...prior,request}]}
+  }
+  const from=formats.map((_,i)=>'f'+(i+1))
+  const steps:Step[]=continuing && !previous!.steps.some(s=>s.from.includes('last')) ? previous!.steps.slice() : []
+  // 单一体积目标可附带长边和格式。只拆明确的先后关系，整句不认识则不执行局部。
+  const actions=input.replace(/^(?:接着|然后再?|再)/,'').split(/\s*[,，]?\s*(?:然后再?|接着|再(?!转成(?:jpeg|jpg|png|webp)))\s*/i)
+  const parts=actions.length>1 && actions.every(part=>imageSpec(part)) ? actions : imageSpec(input) ? [input] : actions
+  for (const [index,part] of parts.entries()) {
+    const spec=imageSpec(part)
+    const end=steps.at(-1)
+    const refs=steps.length ? ['s'+steps.length] : from
+    if (spec && (!end || end.op==='compress' || end.op==='resize')) {
+      if (!index && end?.op===spec.op) steps[steps.length-1]={...end,request:part}
+      else steps.push({op:spec.op,request:part,from:refs})
+      continue
+    }
+    if (!end) return
+    const command=clean(part).replace(/\s/g,'').replace(start,'')
+    if ((end.op==='resize' || end.op==='compress') && (simplePdf(command) || /pdf/i.test(command) && mergeRequest(command))) {
+      steps.push({op:'pdf',from:refs})
+      continue
+    }
+    const pages=requestedPages(part)
+    if (!pages || pages.original || end.op!=='pdf' && end.op!=='extract') return
+    steps.push({op:'extract',from:refs,pages:pages.pages})
+  }
+  if (steps.length<=8) return {steps}
+}
+
 /** 将明确要求编译为依赖前一步成品的操作，首个与后续文件共用同一格式校验。 */
 export function localPlan(text: string, formats: string[], last: string | null, previous?: Plan): Plan | undefined {
+  // 仅移除独立的「不沿用」开场白。不得截掉针对某项操作的否定，或改写仍在处理的旧批次。
+  if (!last && !previous) text=text.trim().replace(/^(?:请)?(?:这批|这次)?(?:不要|不用|别|不再|不必|无需)(?:再)?(?:按|照|沿用)(?:上次|刚才|之前)(?:的)?(?:要求|规则|方式|方法)?(?:做|来|处理)?[，,；;。]\s*/,'')
   // 默认就是保留原行。只消化独立的保留要求，不从互相冲突的指令中截取去重动作。
   if (formats.every(f => ['json','csv','xlsx'].includes(f))) {
     const clauses = text.trim().replace(/[。!！]$/, '').split(/\s*[，,;；]\s*/)
@@ -193,8 +236,20 @@ export function localPlan(text: string, formats: string[], last: string | null, 
     const rest = clauses.filter(clause => !keepRows.test(clause))
     if (rest.length && rest.length < clauses.length && !rest.some(clause => /去重|重复/.test(clause))) text = rest.join('，')
   }
+  const images=imagePlan(text,formats,previous)
+  if (images) return images
+  // 优先区分「只保留有差异的记录」与选列，不能将整句当作 JSON 字段。
+  const lastStep=previous?.steps.at(-1)
+  const penultimate=previous?.steps.at(-2)
+  const continuing=lastStep?.op==='export' && penultimate?.op==='check' && penultimate.take
+  if (lastStep?.op==='check' || continuing) {
+    const before=continuing ? {steps:previous!.steps.slice(0,-1)} : previous
+    const follow=comparisonPlan(text,formats,before)
+    if (follow) return follow
+  }
   const selected=jsonPlan(text,formats,previous)
-  if (selected || formats.includes('json')) return selected
+  if (selected) return selected
+  if (formats.includes('json')) return comparisonPlan(text,formats,previous)
   if (formats.every(f => f === 'csv' || f === 'xlsx')) {
     const corrected = reviseAlignment(text, previous)
     if (corrected) return corrected
@@ -206,7 +261,11 @@ export function localPlan(text: string, formats: string[], last: string | null, 
   if (ambiguousPages(text)) return
   const from = formats.map((_, i) => 'f' + (i + 1))
   const pdfs = formats.length > 0 && formats.every(f => f === 'pdf')
-  const command = clean(text).replace(/\s/g, '').replace(start, '').replace(/^先/, '')
+  let command = clean(text).replace(/\s/g, '').replace(start, '').replace(/^先/, '')
+  // 只有当前版本本身是这份 Word 时才消解指代。仍需下方完整解析全部转换、选页条件。
+  if (last==='docx' && formats.length===1 && formats[0]==='docx') {
+    command=command.replace(/^(?:(?:刚才|刚刚|刚|上次)(?:生成|导出|做|给我)?的?(?:那份|这份)?|这份|那份|上一版|当前版本)(?:的)?(?:word|docx|文档|文件|清单|成品)?(?:也|再)?(?=转|转换|导出|另存|生成|做成)/i,'')
+  }
   // 不能丢掉末尾未说完的操作，否则会把半句直接当成完整任务交付。
   const parts = command.replace(/^再/, '').split(/,?(?:(?:然后|之后|接着)再?|再)(?:从中)?/)
   const steps: Step[] = []
@@ -230,9 +289,24 @@ export function localPlan(text: string, formats: string[], last: string | null, 
   // 表格等材料不能直接传给转换器。交由规划判断是否需要先整理记录，不能截掉非 PDF 条件。
   if (steps.length && steps.length === parts.length && steps.length <= 8 &&
       formats.every(f => f === 'pdf' || pdfInputs.includes(f))) return { steps }
+  return comparisonPlan(text, formats, previous)
+}
+
+/** 只在字段和匹配关系明确时本机执行。JSON 分别解析，原表直读，保持用户指定的左右顺序。 */
+function comparisonPlan(text:string, formats:string[], previous?:Plan):Plan|undefined {
   const prior = previous?.steps.at(-1)
   const check = prior?.op === 'check' ? prior.rules : undefined
-  let rules = explicitComparison(text, check)
+  // 可在核对的同一句指定输出范围，也可以拿到报告后再说；只吃完整、可识别的末段。
+  const query=clean(text)
+  const tail=query.split(/[,;]/)
+  // 至多回看范围与原行说明两段；不对长输入逐项拼接所有后缀。
+  const split=Math.max(0,tail.length-2)
+  const startAt=caseRequest(tail.slice(split).join(',')) ? split :
+    caseRequest(tail.at(-1)!) ? tail.length-1 : -1
+  const take=startAt<0 ? undefined : tail.slice(startAt).join(',')
+  const base=take ? tail.slice(0,startAt).join(',') : text
+  const command = clean(base).replace(/\s/g,'').replace(start,'').replace(/^先/,'')
+  let rules = !base && take ? check : explicitComparison(base, check)
   if (!rules && check) {
     const limit = /^(?:把)?(?:容差|阈值|误差|允许误差|差额)(?:改成|调整为|改为|设为|为|是)?(\d+(?:\.\d{1,2})?)元?$/.exec(command)
     if (limit) rules = { ...check, tolerance: limit[1] }
@@ -242,11 +316,47 @@ export function localPlan(text: string, formats: string[], last: string | null, 
     }
   }
   if (!rules) return
+  const deliver=(steps:Step[],from:string[],selection?:string):Plan|undefined=>{
+    if (steps.length+(selection?2:1)>8) return
+    steps.push({op:'check',from,rules,...(selection ? {take:selection} : {})})
+    if (selection) steps.push({op:'export',from:['s'+steps.length],as:'xlsx'})
+    return {steps}
+  }
+  const fieldsFor = (side:number) => rules.values==='common' ? [] :
+    [...new Set([...rules.keys,...rules.values].map(pair=>pair[side]))]
   // 修改核对口径时沿用实际来源及筛选步骤，不能把中间表悄悄换回未经筛选的原件。
   if (prior?.op === 'check' && previous) {
     if (previous.steps.some(step => step.from.includes('last'))) return
-    return { steps: [...previous.steps.slice(0, -1), { ...prior, rules }] }
+    const steps = previous.steps.slice(0,-1)
+    // 直接读取 JSON 后换对照列，补入本轮明确要求的字段，不删除已有别名和用户确认的列表层级。
+    for (const [side,ref] of prior.from.entries()) {
+      const index = Number(ref.slice(1))-1
+      const step=steps[index]
+      if (!ref.startsWith('s') || step?.op!=='json' || !step.columns.length) continue
+      if (rules.values==='common') {
+        if (step.columns.some(([source,title])=>source!==title)) return
+        steps[index]={...step,columns:[]}
+        continue
+      }
+      const columns=step.columns.slice()
+      for (const name of fieldsFor(side)) {
+        if (columns.some(([,title])=>title===name)) continue
+        if (columns.length>=100 || columns.some(([source])=>source===name)) return
+        columns.push([name,name])
+      }
+      steps[index]={...step,columns}
+    }
+    return deliver(steps,prior.from,take ?? prior.take)
   }
-  if (formats.length !== 2 || !formats.every(f => /^(xlsx|csv)$/.test(f))) return
-  return { steps: [{ op: 'check', from, rules }] }
+  if (formats.length!==2 || !formats.every(f=>['xlsx','csv','json'].includes(f))) return
+  const steps:Step[]=[]
+  const from=formats.map((format,side)=>{
+    const ref='f'+(side+1)
+    if (format!=='json') return ref
+    // 让提取器用用户给出的字段判定明细层级。核对同名列时保留全量列，交给本机求交集。
+    const fields=fieldsFor(side)
+    steps.push({op:'json',from:[ref],each:'',columns:fields.map(name=>[name,name])})
+    return 's'+steps.length
+  })
+  return deliver(steps,from,take)
 }

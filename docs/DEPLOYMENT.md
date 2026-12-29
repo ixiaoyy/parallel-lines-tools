@@ -64,7 +64,7 @@ node scripts/package-deployment.mjs --application-revision <40位小写Git提交
 构建使用公开仓库的明确提交与当前修改版锁文件；前端源码由该仓库交付，不再增加应用源码 ZIP 的生成或解包重建步骤。原生第三方源码及许可检查仍保留。
 
 1. 使用回执固定的基础 digest 和同一份 dist/config 封装临时测试镜像，运行 `nginx -t`，以实际目标架构启动容器并等待健康。
-2. 首页及 `/converters/markdown-to-docx`、`/image-generic/compress` 深链接为 200，标题正确且入口 HTML 的 CSP 保留；入口 Cache-Control 为 no-store。实际 HTTP 返回的 `/search-index.json` 须与本批构建相同，能够跨域匿名读取且不能被长缓存。
+2. 首页及 `/converters/markdown-to-docx`、`/?view=files` 及兼容地址 `/image-generic/compress` 深链接为 200，标题正确且入口 HTML 的 CSP 保留；入口 Cache-Control 为 no-store。实际 HTTP 返回的 `/search-index.json` 须与本批构建相同，能够跨域匿名读取且不能被长缓存。索引只允许一条可在线使用的文件处理中心记录，描述与关键词可检索图片压缩，不再收录旧压缩页。
 3. 从该 index 实际引用中选取 JS/MJS、CSS 和 WASM，检查 200、正确 MIME；指纹资源为 immutable。WASM 另以 Range 请求验证 206 与正确内容类型。
 4. 检查第三方许可、vendor 源材料和核心回执身份；核心回执的外部 GitHub 对应源码 URL 独立检查公开可下载，不能要求 GitHub 的响应缓存服从本站 Nginx 配置。新候选不提供额外应用源码 ZIP。不存在的 assets 必须 404 且不能长缓存，不能用 HTML 回退伪装资源。
 5. 静态服务 POST 返回 405，不提供上传或转换 API。真实 Markdown、图片与媒体的产物/隐私检查按各自已有验收入口执行。

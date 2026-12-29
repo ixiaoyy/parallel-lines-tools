@@ -1,11 +1,17 @@
-import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Check, type Context, type Plan, type Step } from './intent'
+import { validatePlan } from './validatePlan'
+export { validatePlan } from './validatePlan'
+import { caseDelivery } from './caseRowsDelivery'
+import { readSelection } from './caseSelection'
+import { failedImage, omitImage } from './repairPlan'
+import { jpegStep, jpegReply } from './jpegConsent'
+import type { PhotoOutput } from './fileVersions'
+import { imageInputs, parseCompressionSpec, reviseEncoding } from './imageSpec'
+import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Context, type Plan, type Step } from './intent'
 import { jsonMessage, jsonQuestion, jsonReply } from './jsonIntent'
 import { bindReply, bindingQuestion, checkBinding, proposedName } from './fieldBinding'
 import { sameWorkbook, continueRecords, withinWorkbook, replayColumns } from './recordRevision'
 import { reviseAlignment } from './alignment'
-import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
-import { pdfInputs } from './toPdf'
 import type { SheetInspection } from './checkSheets'
 import { projectRecipe } from './recipeProjection'
 import { monthlyAnswer } from './monthlyAnswer'
@@ -14,6 +20,8 @@ import type { SheetRecipe } from '../../pages/tools/office/excel-merge/workflowR
 import { answerFor, askConflict, choiceAt, decisionFor, type Answers, type PendingMerge } from './mergeDecision'
 
 export type Result = {
+  items?:import('./resultSource').ResultItem[]
+  photos?: PhotoOutput[]
   reissued?: true
   recipe?: SheetRecipe
   pending?: PendingMerge
@@ -26,6 +34,7 @@ export type Result = {
 }
 
 export type FileTask = {
+  workspace?:boolean
   pending?: PendingMerge
   text: string
   messages: string[]
@@ -43,62 +52,18 @@ const sheet = (format: string) => format === 'csv' || format === 'xlsx'
 const invalid = () => new Error('invalid_file_action')
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-/** 计划可能跨窗口传回。先校验结构，避免上轮非法参数混入本轮。实际列映射仍由核对程序验证。 */
-function isCheck(value: unknown): value is Check {
-  const pairs = (rows: unknown, max: number) => Array.isArray(rows) && rows.length > 0 &&
-    rows.length <= max && rows.every(pair => Array.isArray(pair) && pair.length === 2 &&
-      pair.every(name => typeof name === 'string' && name.trim()))
-  return object(value) && Object.keys(value).length === ('tolerance' in value ? 5 : 4) &&
-    typeof value.trimKeys === 'boolean' && typeof value.literal === 'boolean' &&
-    pairs(value.keys, 3) && (value.values === 'common' || pairs(value.values, 99)) && (!('tolerance' in value) ||
-      (typeof value.tolerance === 'string' && /^\d{1,13}(?:\.\d{1,2})?$/.test(value.tolerance)))
-}
-
-/** 实际文件而非模型声明决定格式与引用合法性。未引用分支、未有成品、额外步骤或参数一律拒绝。 */
-export function validatePlan(raw: unknown, formats: string[], last: string | null, messages?: string[], layout?:Context['layout']): Plan {
-  if (!object(raw) || Object.keys(raw).length !== 1 || !Array.isArray(raw.steps) ||
-    !raw.steps.length || raw.steps.length > 8) throw invalid()
-  const sources = new Map(formats.map((f, i) => ['f' + (i + 1), f]))
-  if (last) sources.set('last', last)
-  const used = new Set<string>()
-  const rawSteps = raw.steps
-  const steps = rawSteps.map((step, i): Step => {
-    if (!object(step) || !Array.isArray(step.from) || !step.from.length || step.from.length > 20 ||
-      new Set(step.from).size !== step.from.length) throw invalid()
-    const from = step.from.map((ref: unknown) => {
-      if (typeof ref !== 'string' || !sources.has(ref)) throw invalid()
-      used.add(ref)
-      return ref
-    })
-    const inputs = from.map(ref => sources.get(ref)!)
-    const count = Object.keys(step).length
-    const record = recordStep(step, from, inputs, messages, layout?.find(item=>item.source===from[0])?.paths)
-    if (record) {
-      if (record.op === 'monthly' && i !== rawSteps.length - 1) throw invalid()
-      const type = record.op === 'export' ? record.as : record.op === 'monthly' ? 'xlsx' : 'rows'
-      if (type === 'rows' && i === rawSteps.length - 1) throw invalid()
-      sources.set('s' + (i + 1), type)
-      return record
-    }
-    sources.set('s' + (i + 1), step.op === 'check' ? 'xlsx' : 'pdf')
-    // 模型只需描述成品顺序。已有 PDF 保留原页，纯 PDF 仍由 merge 处理。
-    if (step.op === 'pdf' && count === 2 && inputs.some(f => f !== 'pdf') &&
-        inputs.every(f => f === 'pdf' || pdfInputs.includes(f))) return { op: 'pdf', from }
-    if (step.op === 'merge' && count === 2 && from.length >= 2 && inputs.every(f => f === 'pdf')) return { op: 'merge', from }
-    if (step.op === 'extract' && count === 3 && from.length === 1 && inputs[0] === 'pdf' &&
-      typeof step.pages === 'string' && step.pages && step.pages.length <= 512) {
-      return { op: 'extract', from, pages: step.pages }
-    }
-    if (step.op === 'check' && count === 3 && from.length === 2 && inputs.every(sheet) && isCheck(step.rules)) {
-      // 同名列全选只来自本地明确要求或其重跑，模型不能用通配符扩大核对范围。
-      if (messages && step.rules.values === 'common') throw invalid()
-      // checkSheets 在已解析的真实表头上校验完整规则、列映射和金额精度。
-      return { op: 'check', from, rules: step.rules }
-    }
-    throw invalid()
-  })
-  if (steps.slice(1).some((_, i) => !used.has('s' + (i + 1)))) throw invalid()
-  return { steps }
+/** 只为明确要求原行的单路 JSON 读取补列。整行筛选、去重、分支和投影都可能因补列改变结果。 */
+function needsOriginalRow(steps:Step[],index:number) {
+  let ref='s'+(index+1)
+  for (let i=index+1;i<steps.length;i++) {
+    const step=steps[i]
+    if (!step.from.includes(ref)) continue
+    if (steps.slice(i+1).some(next=>next.from.includes(ref))) return false
+    if (step.op==='check') return !!readSelection(step.take)?.full && step.rules.values!=='common'
+    if (step.op!=='filter' || !step.field) return false
+    ref='s'+(i+1)
+  }
+  return false
 }
 
 /** 顺序处理依赖，任一步出错不把中间文件当成最终交付。只在浏览器内缓存仍有后续引用的副本。 */
@@ -106,6 +71,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
   const files = new Map(task.files.map((file, i) => ['f' + (i + 1), file]))
   if (task.last) files.set('last', task.last)
   let result: Result = { text: '' }
+  let selectedDelivery:ReturnType<typeof caseDelivery>|undefined
   let bodyCopy = false
   let wordSource = false
   // 只在结果直接交付为合并工作簿或月报时允许沿用已存公式值。中间表再用于核对时仍严格拒绝公式。
@@ -113,6 +79,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
   const mergeCells = (last?.op === 'monthly' || last?.op === 'export' && last.as === 'xlsx') &&
     !plan.steps.slice(0,-1).some(step => step.op === 'export' || step.op === 'check')
   const records = recordSession(signal, mergeCells, task.english)
+  const batches = new Map<string,PhotoOutput[]>()
   const origins = new Map<string, string[][]>()
   const sourceColumns = new Map<string, string[]>()
   try {
@@ -120,8 +87,15 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       const id = 's' + (index + 1)
       const keep = plan.steps.slice(index + 1).flatMap(next => next.from)
-      if (step.op === 'json' || step.op === 'pick' || step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export' || step.op === 'monthly') {
-        const output = await records.run(step, id, files, keep, choiceAt(answers,index))
+      if (step.op==='items' || step.op === 'json' || step.op === 'pick' || step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export' || step.op === 'monthly') {
+        const output = await records.run(step, id, files, keep, choiceAt(answers,index),
+          step.op==='json' && needsOriginalRow(plan.steps,index))
+        if (step.op==='items') {
+          if (signal.aborted) throw new DOMException('Cancelled','AbortError')
+          if (!task.workspace || !output.items) throw invalid()
+          // 仅在用户已补齐列名、列表层级和冲突后返回实际生效的步骤；取舍、授权都不在计划内。
+          return {text:'',items:output.items,plan}
+        }
         if (step.op === 'json') {
           if (output.jsonIssue) return {text:jsonMessage(output.jsonIssue,task.english)}
           if (output.askJson) {
@@ -172,14 +146,53 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
         if (step.op !== 'export') continue
         const audit = output.auditCount && step.as === 'xlsx'
           ? (task.english ? ' See the source sheet for details.' : '处理记录和原行见来源表。') : ''
-        result = { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
+        result = selectedDelivery && output.file ? selectedDelivery(output.file) :
+          { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
+      } else if (step.op === 'check') {
+        const { checkSheets, checkedRecords } = await import('./checkSheets')
+        const input = await records.forCheck(step.from,files,origins)
+        const links=step.from.map(ref => origins.get(ref))
+        if (step.take) {
+          const selection=readSelection(step.take)
+          if (!selection) throw invalid()
+          const rows=await checkedRecords(input,step.rules,signal,links,selection,task.english)
+          if (last?.op==='export' && last.as==='xlsx' && last.from[0]===id && index===plan.steps.length-2)
+            selectedDelivery=caseDelivery(selection,rows,task.english)
+          await records.run({op:'checked',from:step.from,rows},id,files,keep)
+          continue
+        }
+        const { summary, details, file } = await checkSheets(input, step.rules, signal, links,
+          index === plan.steps.length - 1 ? task.inspect : undefined, task.english)
+        result = { file, details, text: summary }
       } else {
-        const input = step.from.map(ref => files.get(ref)!)
-        if (step.op === 'check') {
-          const { checkSheets } = await import('./checkSheets')
-          const { summary, details, file } = await checkSheets(input, step.rules, signal, step.from.map(ref => origins.get(ref)),
-            index === plan.steps.length - 1 ? task.inspect : undefined, task.english)
-          result = { file, details, text: summary }
+        // 图片组在本机按引用展开，只有用户最后要下载多张时才打包。
+        const input = step.from.flatMap(ref => batches.get(ref)?.map(item=>item.file) ?? [files.get(ref)!])
+        if (step.op==='compress' || step.op==='resize') {
+          const {imageBatch}=await import('./imageBatch')
+          const terminal=index===plan.steps.length-1
+          const resized=step.from.some(ref=>ref.startsWith('s') && plan.steps[Number(ref.slice(1))-1]?.op==='resize')
+          const batch=await imageBatch(step,input,terminal,resized,signal,task.english)
+          // 对照关系随真实引用传递，不能拿最后输出的下标猜原图顺序。
+          const sources=step.from.flatMap(ref=>batches.get(ref)?.map(item=>item.source) ?? [ref])
+          if ('issue' in batch) return failedImage(task,plan,index,batch.failed===undefined ? undefined : sources[batch.failed],batch.issue)
+          const photos=batch.photos.map((item,i)=>({...item,source:sources[i]}))
+          if (!terminal) {
+            batches.set(id,photos)
+            for (const ref of step.from) if (!keep.includes(ref)) {batches.delete(ref);files.delete(ref)}
+            continue
+          }
+          if (batch.over!==undefined && batch.delivery) {
+            const warning=task.english ? 'This image did not reach the target size. Try smaller dimensions or lower quality.' :
+              '这张图片未达到目标大小，可尝试减小尺寸或降低质量。'
+            const problem=failedImage(task,plan,index,sources[batch.over],warning)
+            if (problem.pending) {
+              problem.pending.offer={file:batch.delivery,photos,details:batch.details,text:batch.text}
+              problem.details=[batch.text,...(batch.details ?? []),task.english ? 'To keep these sizes, reply export as is.' :
+                '如需这批文件，可以说「按实际大小导出」。']
+            }
+            return problem
+          }
+          result={file:batch.delivery,photos,text:batch.text,details:batch.details}
         } else if (step.op === 'pdf') {
           const { assemblePdf } = await import('./assemblePdf')
           const text = input.some(file => /\.(docx|txt)$/i.test(file.name))
@@ -200,7 +213,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       if (!result.file?.size) throw invalid()
       files.set(id, result.file)
-      for (const ref of step.from) if (!keep.includes(ref)) files.delete(ref)
+      for (const ref of step.from) if (!keep.includes(ref)) { files.delete(ref); batches.delete(ref) }
     }
   } finally {
     records.close()
@@ -218,6 +231,13 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
 
 /** 补齐缺列只影响当前批次；连续追问携带本批留空决定，不写入成品的可重跑计划。 */
 async function perform(task:FileTask,plan:Plan,signal:AbortSignal,answers?:Answers):Promise<Result> {
+  // JPEG 转换会改变透明区域；先在对话中问一次，用户同意之前不执行任何转换步骤。
+  const index=jpegStep(plan,task.files,task.last)
+  if (index!==undefined) return {
+    text:task.english ? 'JPEG does not support transparency. Transparent areas will be white. Continue with JPEG?' :
+      'JPEG 不支持透明背景，透明区域会变成白色。仍然转为 JPEG 吗？',
+    pending:{plan,index,page:0,choices:{},jpeg:true}
+  }
   const result = await runPlan(task,plan,signal,answers)
   if (result.pending && task.pending?.blank?.length) result.pending.blank = task.pending.blank
   return result
@@ -250,24 +270,78 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   if (!files.length || files.some(file => !(file instanceof File))) throw invalid()
   const formats = files.map(formatOf)
   const pdf = last ? formatOf(last) : null
-  const tables = files.length === 2 && formats.every(sheet)
+  const tables = files.length === 2 && formats.every(f=>sheet(f) || f==='json')
+  // 跨能力任务只预览本次范围，模型给出完整计划后才取数，补答沿用已校验的计划。
+  if (task.workspace && previous) {
+    if (decision || last || task.pending || task.approvedLayout || !repeatRequest(text)) throw invalid()
+    const replay=validatePlan(previous,formats,null,undefined,undefined,true)
+    if (!text.trim() && replay.steps.some(s=>s.op==='unique' || s.op==='tidy' && s.key))
+      return {text:english ? 'What should I do with these files?' : '你想怎么处理这些文件？'}
+    return perform(task,replay,signal)
+  }
+  if (task.workspace && (last || task.pending && (decision || task.pending.jpeg ||
+      task.pending.imageFailure || task.pending.monthly))) throw invalid()
+  if (task.workspace && !task.pending) {
+    if (!decision) return previewRequest(task,formats,null,signal)
+    return perform(task,validatePlan(decision,formats,null,task.messages,task.approvedLayout,true),signal)
+  }
   if (task.pending && !decision) {
     const action = decisionFor(text)
     if (action === 'cancel') return { text:english ? 'Cancelled.' : '已取消。' }
-    const plan = validatePlan(task.pending.plan, formats, pdf)
+    if (task.pending.imageFailure) {
+      const {slot,count,action,format}=task.pending.imageFailure
+      const dropping=action==='skip'
+      if (!Number.isInteger(slot) || slot<0 || slot>=count || count!==files.length+(dropping?1:0)) throw invalid()
+      // 删去附件后先按原槽位校验待恢复计划，再按当前实际文件校验重新编号的引用。
+      const before=formats.slice()
+      if (dropping) before.splice(slot,0,format)
+      const prior=validatePlan(task.pending.plan,before,pdf)
+      // 没有换件且明确接受实际大小才取回已检查过的候选，不再次调用编码器或模型。
+      if (!action && task.pending.offer && task.pending.index===prior.steps.length-1 &&
+          prior.steps.at(-1)?.op==='compress' && /^(?:按实际大小导出|按现有大小导出|就这样导出|export as is)[。!！]?$/i.test(text.trim())) {
+        const {file,photos,text:summary,details}=task.pending.offer
+        return {file,photos,text:summary,details,plan:prior}
+      }
+      if (action==='retry' || action==='replace' || dropping) {
+        const revised=dropping ? omitImage(prior,slot) : prior
+        if (!revised) throw invalid()
+        return perform(task,validatePlan(revised,formats,pdf),signal)
+      }
+      // 即使压缩后还需要合订，也只修改未达标的那一步，不能丢掉后续交付要求。
+      const failed=prior.steps[task.pending.index]
+      if (failed?.op==='compress') {
+        const request=reviseEncoding(failed.request,text)
+        if (request) {
+          failed.request=request
+          return perform(task,validatePlan(prior,formats,pdf),signal)
+        }
+      }
+      // 允许在失败后直接调整目标，不把旧失败问题当作额外的一步处理。
+      return executeTask({...task,pending:undefined,previous:prior},signal)
+    }
+    const resume=(raw:unknown)=>validatePlan(raw,formats,pdf,undefined,undefined,task.workspace)
+    const plan = resume(task.pending.plan)
+    if (task.pending.jpeg) {
+      const index=jpegStep(plan,files,last)
+      if (index===undefined || index!==task.pending.index) throw invalid()
+      const answer=jpegReply(plan,index,text)
+      if (answer==='cancel') return {text:english?'Cancelled.':'已取消。'}
+      if (answer==='continue') return runPlan(task,plan,signal)
+      return perform(task,resume(plan),signal)
+    }
     const retained = retainRows(text,plan)
     if (retained) return perform(task, retained, signal)
     if (task.pending.binding) {
       const blank = bindReply(plan,task.pending,text)
-      return perform({...task,pending:{...task.pending,blank}},validatePlan(plan,formats,pdf),signal)
+      return perform({...task,pending:{...task.pending,blank}},resume(plan),signal)
     }
     if (task.pending.json) {
       const revised = jsonReply(plan,task.pending,text)
-      return perform(task,validatePlan(revised,formats,pdf),signal)
+      return perform(task,resume(revised),signal)
     }
     // 用户修正原件对应关系时必须重算，任何旧的按键取舍都不再适用。
     const revision = reviseAlignment(text, plan, task.pending.alignment)
-    if (revision || task.pending.alignment) return perform(task, validatePlan(revision ?? plan, formats, pdf), signal)
+    if (revision || task.pending.alignment) return perform(task, resume(revision ?? plan), signal)
     return perform(task, plan, signal, answerFor(task.pending, plan, text))
   }
   // 只索取本批已经生成的工作簿，不重新解析原件，也不重问冲突或调用模型。
@@ -306,9 +380,17 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     return { text: decision.question }
   }
   if (!proposal) {
+    // 明确的单张容量如果拼错或超限，沿用原有提示，不要求用户为纠正数值使用额度。
+    if (formats.every(type=>imageInputs.includes(type)) && /压缩|压到|压至|压图/.test(text) &&
+        !/pdf|合订|合并|抠图|背景|裁剪|旋转|[?？]/i.test(text)) {
+      const parsed=parseCompressionSpec(/图片|照片|图像|压图/.test(text) ? text : '图片'+text)
+      if (parsed?.kind==='clarify' && parsed.invalidNumber) return {text:parsed.message}
+    }
     const matching = tables && pendingKey(text)
     if (matching) return askForColumns(files, signal, english, matching)
-    if (tables && /查|核对|对比|一致|差异|比对|对账|比较|compare (?:the )?two (?:tables|spreadsheets)/i.test(text) && !/按|以|根据|规则|用|对应/.test(text) &&
+    const comparing=formats.includes('json') ? /核对|对比|比对|对账|比较|compare/i :
+      /查|核对|对比|一致|差异|比对|对账|比较|compare (?:the )?two (?:tables|spreadsheets)/i
+    if (tables && comparing.test(text) && !/按|以|根据|规则|用|对应/.test(text) &&
         !extraSheetConditions(text) && !previous) {
       return askForColumns(files, signal, english)
     }
@@ -347,15 +429,16 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
 /** 列名只给本人核实，不拼进后续模型输入。 */
 async function askForColumns(files: File[], signal: AbortSignal, en?: boolean, key?: string) {
   const { sheetHeaders } = await import('./checkSheets')
-  const columns = await sheetHeaders(files, signal)
+  // JSON 的列取决于明细层级，未指定匹配关系时只问业务问题，不用表格读取器猜结构。
+  const columns = files.some(file=>formatOf(file)==='json') ? [] : await sheetHeaders(files, signal)
   return {
     text: key ? (en ? 'Which fields should I compare?' : '按' + key + '匹配后，你想核对哪些字段？') :
       en ? 'What identifies a matching record, and which values should I compare?' :
       '两份文件里，什么算同一条记录？你希望核对哪些内容？',
-    details: [
+    details: columns.length ? [
       ...columns.map((cols, i) => (i ? 'B · ' : 'A · ') + files[i].name + '：' + cols.join('、')),
       en ? 'Compare fields by key. Use → for different names or ask for all common columns.' :
         '列名不同时用「对应」连接两边。也可以说核对其余同名列。'
-    ],
+    ] : undefined,
   }
 }

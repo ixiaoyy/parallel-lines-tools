@@ -27,7 +27,7 @@ type ErrorCode =
 
 /** 用稳定错误码交给界面翻译，不把原始文件名或编码器对象写入日志。 */
 export class ImageCompressionError extends Error {
-  constructor(public readonly code: ErrorCode) {
+  constructor(public readonly code: ErrorCode, public readonly index?:number) {
     super(code);
     this.name = 'ImageCompressionError';
   }
@@ -37,16 +37,10 @@ export class ImageCompressionError extends Error {
 export function validateImageBatch(files: File[]): void {
   if (files.length > IMAGE_LIMITS.count)
     throw new ImageCompressionError('count');
-  if (
-    files.some(
-      (file) => !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
-    )
-  )
-    throw new ImageCompressionError('fileType');
-  if (
-    files.some((file) => file.size === 0 || file.size > IMAGE_LIMITS.fileBytes)
-  )
-    throw new ImageCompressionError('fileSize');
+  const wrongType=files.findIndex(file=>!['image/jpeg','image/png','image/webp'].includes(file.type))
+  if (wrongType!==-1) throw new ImageCompressionError('fileType',wrongType)
+  const wrongSize=files.findIndex(file=>file.size===0 || file.size>IMAGE_LIMITS.fileBytes)
+  if (wrongSize!==-1) throw new ImageCompressionError('fileSize',wrongSize)
   if (
     files.reduce((total, file) => total + file.size, 0) >
     IMAGE_LIMITS.totalBytes
@@ -55,7 +49,7 @@ export function validateImageBatch(files: File[]): void {
 }
 
 /** 从受限文件头读取像素尺寸，在浏览器实际解码前排除过大或动画图片。 */
-export async function validateImageDimensions(file: File): Promise<void> {
+async function imageDimensions(file: File) {
   const buffer = await file.slice(0, 1024 * 1024).arrayBuffer();
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
@@ -131,6 +125,12 @@ export async function validateImageDimensions(file: File): Promise<void> {
     width * height > IMAGE_LIMITS.pixels
   )
     throw new ImageCompressionError('pixels');
+  return {width,height}
+}
+
+/** 保持旧入口的校验返回值不变。 */
+export async function validateImageDimensions(file: File): Promise<void> {
+  await imageDimensions(file)
 }
 
 /** 等待本地任务并响应取消；终止时移除监听，底层同时接收同一 signal 释放 Worker。 */
@@ -197,19 +197,32 @@ export const compressImages = async (
     controller.abort();
   }, IMAGE_LIMITS.durationMs);
   const usedNames = new Set<string>();
+  // 只在单件编码时记录失败位置。打包、取消和总超时不归咎于最后一张。
+  let working:number|undefined;
   try {
     const results: File[] = [];
     // 串行且显式限制批次，避免大图同时解码放大峰值内存；Worker 只从本站构建资源加载。
     for (let index = 0; index < files.length; index++) {
       if (controller.signal.aborted)
         throw new ImageCompressionError('cancelled');
+      working=index;
       const file = files[index];
       const mime = format === 'keep' ? file.type : format;
+      // 仅当尺寸、格式和体积同时满足这次要求时才可保留原字节；仍检查文件头及动画。
+      if (execution.keepIfFits) {
+        const {width,height} = await imageDimensions(file)
+        if (controller.signal.aborted) throw new ImageCompressionError('cancelled')
+        if (file.type===mime && Math.max(width,height)<=dimension && file.size<=options.maxFileSizeInMB*1024*1024) {
+          results.push(new File([file],outputName(file.name,mime,usedNames),{type:mime}))
+          continue
+        }
+      }
       const compressed = await withAbort(
         imageCompression(file, {
           maxSizeMB: options.maxFileSizeInMB,
           maxWidthOrHeight: dimension,
           maxIteration: 10,
+          ...(execution.keepResolution ? {alwaysKeepResolution:true} : {}),
           useWebWorker: true,
           libURL: new URL(compressionLibraryUrl, window.location.href).href,
           preserveExif: true,
@@ -228,15 +241,17 @@ export const compressImages = async (
       );
       if (compressed.type !== mime || !compressed.size)
         throw new ImageCompressionError('failed');
-      // 即使结果变大也保留明确选择的格式/尺寸，界面据实际字节提示无收益，不换回不符合尺寸的原图。
+      // 仅无指定参数的自动压缩允许保留原件。显式改尺寸或改格式不能回退。
+      const delivered=execution.preferSmaller && file.type===mime && compressed.size>=file.size ? file : compressed;
       results.push(
-        new File([compressed], outputName(file.name, mime, usedNames), {
+        new File([delivered], outputName(file.name, mime, usedNames), {
           type: mime
         })
       );
     }
+    working=undefined;
     let zipFile: File | null = null;
-    if (results.length > 1) {
+    if (results.length > 1 && execution.archive !== false) {
       const zip = new JSZip();
       results.forEach((file) => zip.file(file.name, file));
       const blob = await withAbort(
@@ -252,9 +267,11 @@ export const compressImages = async (
     }
     execution.onProgress?.(100);
     return { results, zipFile };
-  } catch {
+  } catch (error) {
+    if (error instanceof ImageCompressionError && !controller.signal.aborted) throw new ImageCompressionError(error.code,working)
     throw new ImageCompressionError(
-      timedOut ? 'timeout' : controller.signal.aborted ? 'cancelled' : 'failed'
+      timedOut ? 'timeout' : controller.signal.aborted ? 'cancelled' : 'failed',
+      controller.signal.aborted ? undefined : working
     );
   } finally {
     clearTimeout(timer);

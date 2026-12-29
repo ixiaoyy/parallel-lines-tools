@@ -1,3 +1,7 @@
+import { omitImage } from './repairPlan'
+import { imageRepair } from './imageRepair'
+import { jpegReply } from './jpegConsent'
+import { imageSpec } from './imageSpec'
 import { describe, expect, it } from 'vitest';
 import { executeTask, validatePlan } from './execute';
 import { continuesPdf, localPlan, simplePdf } from './intent';
@@ -28,7 +32,12 @@ describe('文件中心与工作台共用的处理约定', () => {
 
   it('复合核对保留完整对话，不能把剩余条件拆成列名或退回单步追问', async () => {
     const files = [new File(['a'],'a.csv'),new File(['b'],'b.xlsx')];
-    for (const text of ['按编号核对数量，再只保留差异','两表核对后只保留差异','按编号核对数量并导出结果','按编号核对金额，标出不一致的部分']) {
+    // 明确的范围现在可在本地完整执行，不能再丢掉末段，也不能把它当作数量以外的列。
+    expect(localPlan('按编号核对数量，再只保留差异',['csv','xlsx'],null)?.steps).toEqual([
+      {op:'check',from:['f1','f2'],rules:{keys:[['编号','编号']],values:[['数量','数量']],trimKeys:false,literal:false},take:'再只保留差异'},
+      {op:'export',from:['s1'],as:'xlsx'}
+    ])
+    for (const text of ['按编号核对数量，再只保留差异并按日期排序','两表核对后只保留差异','按编号核对数量并导出结果','按编号核对金额，标出不一致的部分']) {
       const messages = ['用户：' + text];
       const result = await executeTask({files,text,messages},new AbortController().signal);
       expect(result.review).toEqual({messages,formats:['csv','xlsx'],last:null});
@@ -161,4 +170,107 @@ describe('文件中心接续两表核对', () => {
     expect(next.steps[3]).toMatchObject({from:['s3','f2'],rules:{tolerance:'0.02'}})
     expect(before.steps[3]).not.toHaveProperty('rules.tolerance')
   })
+})
+
+describe('图片组直接接续',()=>{
+  it('本机处理图片组后可以合订、选页，重设字节时仍从原件走同一尺寸规则',()=>{
+    const formats=['jpg','png']
+    const plan=localPlan('把这些照片长边不超过 600 像素，然后每张压到 .2 MB，转成 WebP',formats,null)
+    expect(plan?.steps.map(s=>s.op)).toEqual(['resize','compress'])
+    expect(validatePlan(plan,formats,null)).toEqual(plan)
+    const revised=localPlan('改成 150 KiB',formats,'other',plan)
+    const updated=revised?.steps[1]
+    expect(updated?.op).toBe('compress')
+    expect(updated?.op==='compress' && imageSpec(updated.request)).toMatchObject({bytes:153600,format:'webp'})
+    expect(localPlan('接着转为 PDF，再取第2页',formats,'other',revised)?.steps.slice(-2))
+      .toEqual([{op:'pdf',from:['s2']},{op:'extract',from:['s3'],pages:'2'}])
+  })
+  it('模型不能把并非用户要求的大小或来源混进来，非图文件不能传给图片处理',()=>{
+    const step={op:'compress',from:['f1'],request:'压到200KB'}
+    const plan={steps:[step,{op:'pdf',from:['s1','f2']}]}
+    expect(validatePlan(plan,['jpg','pdf'],null,['用户：把图片压到200KB，与PDF合在一起'])).toEqual(plan)
+    for(const text of ['压到1200KB','不要压到200KB','合计压到200KB','只要长边 800px','压到.200KB']){
+      expect(()=>validatePlan(plan,['png','pdf'],null,[text])).toThrow()
+    }
+    expect(()=>validatePlan(plan,['txt','pdf'],null)).toThrow()
+    expect(()=>validatePlan({steps:[{...step,bytes:300000}]},['jpg'],null)).toThrow()
+    for (const text of ['照片压到.2.2 MB','照片压到1 2 MB','图片压到 200 KB，发到邮箱','图片合计压到 200 KB','把照片缩放到500x700']){
+      expect(localPlan(text,['jpg'],null)).toBeUndefined()
+    }
+  })
+})
+
+describe('图片转码只接收本人目标和当批次独立确认',()=>{
+  const transparent=new File(['invalid but must not be read before consent'],'甲.png',{type:'image/png'})
+  const act=(text:string,pending?:Awaited<ReturnType<typeof executeTask>>['pending'])=>
+    executeTask({text,pending,files:[transparent],messages:['用户：'+text]},new AbortController().signal)
+  it('先提醒再转换，旧确认不能代用；复合操作和新增材料也不能绕过',async()=>{
+    const first=await act('把照片转成 JPEG，质量80%，长边不超过 400 像素')
+    expect(first.pending?.jpeg).toBe(true)
+    expect(first.file).toBeUndefined()
+    expect(first.review).toBeUndefined()
+    expect((await act('确认保存',first.pending)).pending?.jpeg).toBe(true)
+    expect((await act('取消',first.pending)).pending).toBeUndefined()
+    const again=await act('照片长边不超过800像素，然后压到每张 200KB，转成 JPG')
+    expect(again.pending?.jpeg).toBe(true)
+    const pending=again.pending!
+    // 本例用损坏头阻止提前解码，改格式的实际编码由浏览器验证。
+    expect(jpegReply(pending.plan,pending.index,'改为 WebP')).toBe('review')
+    const changed=pending.plan.steps[pending.index]
+    expect(changed.op==='compress' && imageSpec(changed.request)).toMatchObject({format:'webp',bytes:200000})
+  })
+  it('质量变化保留尺寸和格式；不把编码质量当图片缩放，格式转换不添加体积目标',()=>{
+    const before=localPlan('把照片转成 WebP，质量 85%，长边不超过 640 像素',['png'],null)
+    const after=localPlan('质量改为 60%',['png'],'webp',before)?.steps[0]
+    expect(after?.op==='compress' && imageSpec(after.request)).toMatchObject({format:'webp',edge:640,quality:60,bytes:undefined})
+    expect(imageSpec('转成PNG')).toMatchObject({format:'png',edge:16384,bytes:undefined})
+    for(const request of ['质量 1000%','质量 8%','质量-30%','图片转成JPEG并删除','图片压到 .3.2 MB，质量80%']){
+      expect(imageSpec(request)).toBeUndefined()
+    }
+  })
+})
+
+describe('图片失败后的原位接续',()=>{
+  const original=(label:string)=>new File(['x'],label)
+  const files=[original('前.pdf'), original('同名.png'),original('同名.png')]
+  const pending={imageFailure:{slot:2,count:3,canSkip:true,format:'png'}}
+  it('区分第几份和第几张，只改出错的一份，不按名字猜，不静默丢掉其他要求',()=>{
+    const fresh=original('替换件.jpg')
+    const wrong=imageRepair(pending,files,[fresh],'替换第二份')
+    expect(wrong?.files).toEqual(files)
+    expect(wrong?.prompt).toBeTruthy()
+    const next=imageRepair(pending,files,[fresh],'用这张替换第二张')
+    expect(next?.files[1]).toBe(files[1])
+    expect(next?.files[2]).toBe(fresh)
+    expect(files[2]).not.toBe(fresh)
+    expect(imageRepair(pending,files,[fresh],'图片长边600像素')).toBeUndefined()
+    expect(imageRepair(pending,files,[],'不要跳过')).toBeUndefined()
+    expect(imageRepair(pending,files,[],'跳过这张再改变大小')).toBeUndefined()
+    expect(imageRepair(pending,files,[],'跳过第3份')?.files).toHaveLength(2)
+    const wait=imageRepair({...pending,imageFailure:{...pending.imageFailure,canSkip:false}},files,[],'跳过')
+    expect(wait?.pending.imageFailure.action).toBe('wait')
+    expect(imageRepair(wait?.pending,files,[fresh],'')?.files[2]).toBe(fresh)
+  })
+  it('保留独立 PDF 选页引用；合订后按页码选取时不能跳过图片改变页义',()=>{
+    const resize={op:'resize' as const,from:['f2','f1'],request:'图片宽度300像素'}
+    const page={op:'extract' as const,from:['f3'],pages:'2'}
+    const pdf={op:'pdf' as const,from:['s1','s2']}
+    const next=omitImage({steps:[resize,page,pdf]},0)
+    expect(next?.steps.map(s=>s.from)).toEqual([['f1'],['f2'],['s1','s2']])
+    expect(omitImage({steps:[resize,page,pdf,{...page,from:['s3']}]},0)).toBeUndefined()
+    expect(omitImage({steps:[{...resize,from:['f1']}]},0)).toBeUndefined()
+  })
+})
+
+it('只有明确指代当前唯一 Word 的转换才在本机接续，不漏掉选页和附加条件',()=>{
+  for (const text of ['把刚才那份转成 PDF','请把刚生成的 Word 也另存为 PDF','上一版转 PDF']){
+    expect(localPlan(text,['docx'],'docx')).toEqual({steps:[{op:'pdf',from:['f1']}]})
+    expect(localPlan(text,['docx','txt'],'docx')).toBeUndefined()
+    expect(localPlan(text,['docx'],null)).toBeUndefined()
+  }
+  expect(localPlan('把刚才那份转成 PDF，然后只保留第2页',['docx'],'docx')).toEqual({steps:[
+    {op:'pdf',from:['f1']},{op:'extract',from:['s1'],pages:'2'}
+  ]})
+  for(const text of ['不要把刚才那份转成 PDF','刚才那份怎么转 PDF？','把刚才那份转成 PDF 并发送给我','把刚才那份转成 PDF，再'])
+    expect(localPlan(text,['docx'],'docx')).toBeUndefined()
 })

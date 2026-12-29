@@ -1,7 +1,8 @@
+import { addSelection, type PrintedLine } from './pdfText'
 import { PageSizes, PDFDocument } from 'pdf-lib';
 import { readDocument, type Block } from '../documents/source';
 import { IMAGE_LIMITS, validateImageDimensions } from '../../pages/tools/image/generic/compress/service';
-import type { PdfSource } from './toPdf';
+import type { PdfSource, Publication } from './toPdf';
 
 const maxPages = 60;
 const maxBytes = 120 * 1024 * 1024;
@@ -9,7 +10,8 @@ const scale = 3; // A4 正文按 216 dpi 绘制，PDF 阅读端不需要安装�
 const width = Math.round(PageSizes.A4[0] * scale);
 const height = Math.round(PageSizes.A4[1] * scale);
 const margin = 48 * scale;
-const bodyFont = '35px "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
+const family = '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
+const bodyFont = '35px '+family;
 
 /** 按实际字宽折行，保留段内换行与代理对；异常长的零宽序列不允许无限累积。 */
 export function* wrapBody(text: string, available: number, measure: (line: string) => number) {
@@ -32,37 +34,52 @@ export function* wrapBody(text: string, available: number, measure: (line: strin
 }
 
 /** 仅重排 Word/TXT 可读正文，不把图形、修订记录或原页布局伪装成完整原件。 */
-async function addBody(blocks: Block[], append: (page: OffscreenCanvas) => Promise<void>) {
+async function addBody(blocks: Block[], append: (page: OffscreenCanvas, lines?:PrintedLine[]) => Promise<void>, selectable=false) {
   const page = new OffscreenCanvas(width, height);
   const ctx = page.getContext('2d');
   if (!ctx) throw new Error('pdf_canvas');
   let y = 0;
+  let printed:PrintedLine[]=[];
   try {
     for (const block of blocks) {
-      ctx.font = bodyFont;
+      const size=block.heading===1?56:block.heading===2?44:35;
+      const font=block.heading ? 'bold '+size+'px '+family : bodyFont;
+      const advance=block.heading===1 ? 85 : block.heading===2 ? 70 : 57;
+      ctx.font = font;
       for (const line of wrapBody(block.text, width - margin * 2, value => ctx.measureText(value).width)) {
-        if (y > height - margin) {
-          await append(page);
+        // 标题后至少留一行正文的位置，不把小节标题孤立在页末。
+        if (y > height - margin - (block.heading ? advance+28 : 0)) {
+          await append(page,printed);
+          printed=[];
           y = 0;
         }
         if (!y) {
           ctx.fillStyle = '#fff';
           ctx.fillRect(0, 0, width, height);
-          ctx.fillStyle = '#566579';
-          ctx.font = '27px "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif';
-          ctx.fillText('正文副本', margin, 106);
-          ctx.fillStyle = '#ccdae6';
-          ctx.fillRect(margin, 132, width - margin * 2, 2);
-          ctx.fillStyle = '#17212f';
-          ctx.font = bodyFont;
+          if (blocks[0].heading!==1) {
+            ctx.fillStyle = '#566579';
+            ctx.font = '27px '+family;
+            ctx.fillText('正文副本', margin, 106);
+            ctx.fillStyle = '#ccdae6';
+            ctx.fillRect(margin, 132, width - margin * 2, 2);
+          }
+          ctx.font = font;
           y = 201;
         }
+        ctx.fillStyle=block.heading===2 ? '#234b73' : '#17212f';
         ctx.fillText(line, margin, y);
-        y += 57;
+        // 文字层逐行取自同一排版位置。空行只参与布局，不附带原始数据。
+        if (selectable && line.trim()) printed.push({text:line,x:margin,y,size,width:ctx.measureText(line).width,
+          advances:Array.from(line,ch=>ctx.measureText(ch).width)});
+        y += advance;
       }
-      y += 14;
+      if (block.heading===1) {
+        ctx.fillStyle='#ccdae6';
+        ctx.fillRect(margin,y-44,width-margin*2,3);
+        y+=24;
+      } else y+=14;
     }
-    if (y) await append(page);
+    if (y) await append(page,printed);
   } finally {
     page.width = page.height = 0;
   }
@@ -108,14 +125,15 @@ async function addImage(file: File, type: string, append: (page: OffscreenCanvas
 }
 
 /** 顺序写入一张图或一页高清正文；所有输入都实际产出页面后才编码整份文件。 */
-export async function convertSources(sources: PdfSource[]): Promise<File> {
+export async function convertSources(input: PdfSource[]|Publication): Promise<File> {
+  const sources=Array.isArray(input) ? input : [];
   const pdf = await PDFDocument.create();
   let encoded = 0;
   const hasText = sources.some(item => !item.imageType);
-  const title = hasText ? (sources.some(item => item.imageType) ? '图片与正文副本' : '正文副本') : '图片合订';
+  const title = !Array.isArray(input) ? input.blocks[0].text : hasText ? (sources.some(item => item.imageType) ? '图片与正文副本' : '正文副本') : '图片合订';
   pdf.setTitle(title);
 
-  async function append(canvas: OffscreenCanvas, document: boolean) {
+  async function append(canvas: OffscreenCanvas, document: boolean, printed?:PrintedLine[]) {
     if (pdf.getPageCount() >= maxPages) throw new Error('pdf_pages');
     const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.97 });
     encoded += blob.size;
@@ -125,8 +143,10 @@ export async function convertSources(sources: PdfSource[]): Promise<File> {
     // 图片与既有单页工具一致按 96 dpi 设页幅，正文固定 A4，不拉伸或截掉边缘。
     const page = pdf.addPage(document ? PageSizes.A4 : [image.width * 0.75, image.height * 0.75]);
     page.drawImage(image, { x: 0, y: 0, ...page.getSize() });
+    if (printed?.length) addSelection(page,printed,scale)
   }
 
+  if (!Array.isArray(input)) await addBody(input.blocks,(page,lines)=>append(page,true,lines),true)
   for (const { file, imageType } of sources) {
     const before = pdf.getPageCount();
     if (imageType) await addImage(file, imageType, canvas => append(canvas, false));
@@ -139,5 +159,5 @@ export async function convertSources(sources: PdfSource[]): Promise<File> {
   if (!pdf.getPageCount()) throw new Error('pdf_empty');
   const bytes = await pdf.save({ addDefaultPage: false });
   if (!bytes.length || bytes.length > maxBytes) throw new Error('pdf_size');
-  return new File([bytes as Uint8Array<ArrayBuffer>], title + '.pdf', { type: 'application/pdf' });
+  return new File([bytes as Uint8Array<ArrayBuffer>], (Array.isArray(input) ? title : '清单') + '.pdf', { type: 'application/pdf' });
 }

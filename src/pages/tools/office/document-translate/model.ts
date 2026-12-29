@@ -37,7 +37,7 @@ export function parseReply(raw: string, ids: number[]) {
 }
 
 /** 原文、译文只作为 Markdown 字面文本，不能形成链接、图片、HTML 或公式块。 */
-const literal = (text: string) => text.trim().split(/\r\n?|\n/).map(line =>
+export const literal = (text: string) => text.trim().split(/\r\n?|\n/).map(line =>
   line.trim().replace(/[!-/:-@[-\x60{-~]/g, c => '\\' + c)).join('  \n');
 
 /** 只导出已核对的译文；文首声明覆盖率，并标出连续未导出的原文位置。 */

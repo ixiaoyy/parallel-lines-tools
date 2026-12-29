@@ -1,15 +1,21 @@
+import { nextListTask, newSession, receiveList, type FollowUp } from './fileSession';
+import { repeatContext } from './workspaceRepeat';
+import { feedback } from './feedback';
+import type { Delivery } from './workspaceReview';
+import ReviewList from './ReviewList';
+import { importDeskTask, useDeskTask } from './deskTask';
+import { useFileDraft } from './useFileDraft';
+import FileCenterShare from './FileCenterShare';
+import FileName from './FileName';
+import { imageRepair } from './imageRepair';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
 import { fileVersions, type VersionLink } from './fileVersions';
 import { useRecipeReplay } from './useRecipeReplay';
 import { confirmsExport, decisionFor } from './mergeDecision';
 import RuleNotice from './RuleNotice';
-import { readPreset } from '../../pages/tools/office/excel-merge/review';
 import { usePdfTask } from '../../pages/tools/pdf/usePdfTask';
-import { deskPages } from '../../pages/tools/pdf/split-pdf/selection';
 import { PdfAttachments, draftSelection, pageGoal, saveDraft } from './PdfAttachments';
 import { useTranslation } from 'react-i18next';
-import { requestFileReview } from './review';
 import { executeTask, type FileTask, type Result } from './execute';
 import { continuesPdf, repeatRequest, type Plan } from './intent';
 import PlayCircleOutline from '@mui/icons-material/PlayCircleOutline';
@@ -21,14 +27,14 @@ import type { SheetCheckError, SheetInspection } from './checkSheets';
 import { issueLabel } from '../../pages/tools/office/sheet-reconcile/wording';
 
 import RecipeSave from '../../pages/tools/office/excel-merge/RecipeSave';
-import { ToolPilotShare } from '../../components/ToolPilotGuide';
-import { centerHref } from './paths';
 import { MergeError } from '../../pages/tools/office/excel-merge/table';
+import PhotoProof from './PhotoProof';
 import MonthlyDetails from './MonthlyDetails';
 const WorkbookDetails = lazy(() => import('./WorkbookDetails'));
 const SheetDetails = lazy(() => import('./SheetDetails'));
 
 type Turn = {
+  delivery?: Delivery;
   monthly?: Parameters<NonNullable<FileTask['monthly']>>[0];
   workbook?: File;
   recipe?: Result['recipe'];
@@ -40,47 +46,6 @@ type Turn = {
   details?: string[];
   attachment?: VersionLink;
 };
-type Session = {
-  pending?: Result['pending'];
-  extraGoal?: string;
-  recipe?: Result['recipe'];
-  files: File[]; messages: string[]; last?: File; previous?: Plan; pendingGoal: string
-};
-
-const newSession = (): Session => ({ files: [], messages: [], pendingGoal: '' });
-
-/** 复用已核对的操作错误含义。展示处理失败不隐式升级到付费解释。 */
-function feedback(reason: unknown, en: boolean) {
-  const code = reason instanceof Error ? reason.message : '';
-  const errors: Record<string, string[]> = {
-    outside: ['页码必须从 1 开始，且不能超过原件页数。', 'Page numbers must start at 1 and cannot exceed the page count.'],
-    syntax: ['页码格式不完整，请用正整数和范围，例如 1,5-8。', 'Enter page numbers or ranges, for example 1,5-8.'],
-    encrypted: ['文件受密码保护，请使用已获授权的未加密副本。', 'This file is password protected. Use an authorized unencrypted copy.'],
-    restricted: ['文件含表单、签名或权限限制。为避免丢失内容，请改用普通 PDF 副本。', 'Use a plain PDF without forms, signatures or restrictions.'],
-    file_review_unknown: ['请求可能已提交，未自动重试。请先核对钱包记录。', 'The request may have been submitted. Check your wallet before retrying.'],
-    file_review_cancelled: ['已取消。', 'Cancelled.'],
-    file_review_not_sent: ['未能准备本次请求，尚未发送。', 'The request was not sent.'],
-    file_review_unavailable: ['未连接工作台。请检查弹窗权限和两站版本。', 'Desk unavailable. Check pop-up permissions and site versions.']
-  };
-  return (Object.hasOwn(errors, code) && errors[code][en ? 1 : 0]) ||
-    (en ? 'Could not complete the operation. Check the files and try again.' : '无法完成处理，请重新选择文件或重试。');
-}
-
-function bytes(n: number) {
-  return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
-}
-
-function FileName({file}: {file: Pick<File,'name'|'size'> & {pages?:number;version?:number}}) {
-  const { i18n } = useTranslation();
-  const ext = file.name.split('.').pop()?.toUpperCase() || '';
-  const color = ext === 'PDF' ? 'red' : ['CSV','XLSX'].includes(ext) ? 'green' : 'blue';
-  return <>
-    <span className={'fc-paper ' + color} aria-hidden="true"><b>{ext.slice(0, 5)}</b></span>
-    <span className="fc-name"><strong>{file.name}</strong><small>{file.version && (i18n.resolvedLanguage === 'zh' ? '第 ' + file.version + ' 版 · ' : 'v' + file.version + ' · ')}{file.pages ? file.pages +
-      (i18n.resolvedLanguage === 'zh' ? ' 页 · ' : ' pp · ') : ''}{bytes(file.size)}</small></span>
-  </>;
-}
-
 /** 一次任务里的原件、上一份成品和下载地址都只保留在本页；切换导航不重建任务。 */
 export default function FileCenter({ onActivity }: { onActivity: (active: boolean) => void }) {
   const { i18n, t } = useTranslation(['translation', 'pdf']);
@@ -94,33 +59,11 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const [others, setOthers] = useState<File[]>([]);
   const sortable = replay.active || others.every(file => /\.(?:xlsx|csv)$/i.test(file.name));
   const uploads = pdf.sources.length ? pdf.sources.map(source => source.file) : others;
-  // 旧链接只创建可修改的草稿。导航切换不重读参数，新对话也不恢复已用过的页码。
-  const { state: entry, hash, search } = useLocation();
-  const [sheetPreset, setSheetPreset] = useState(() => readPreset(
-    !replay.active && new URLSearchParams(search).get('view') === 'files' ? hash : ''));
-  const [preset] = useState(() => {
-    if (new URLSearchParams(search).get('view') !== 'files') return '';
-    if (hash === '#desk-monthly-v1') return 'monthly';
-    if (entry?.compare === true || hash === '#desk-check-v1') return 'compare';
-    if (entry?.merge || hash === '#desk-merge-v1') return 'merge';
-    return entry?.pages !== undefined ? entry.pages : deskPages(hash);
-  });
-  const [badPreset, setBadPreset] = useState(preset === null);
-  const [typed, setDraft] = useState<string>(() => {
-    if (preset === 'monthly') return say('生成月报', 'Monthly report');
-    if (preset === 'compare') return say('核对这两份表格', 'Compare two tables');
-    if (preset === 'merge') return say('合并这些 PDF', 'Merge PDFs');
-    if (typeof preset === 'string' && /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(preset))
-      return say('只保留第' + preset + '页', 'Extract pages ' + preset);
-    return '';
-  });
-  // 旧链接只允许在本批确实是表格、本人还没输入时展示可编辑草稿。手填或未知字段不预设任何操作。
-  const draft = !typed && sheetPreset.desk && sheetPreset.key !== null && !replay.active && others.length && sortable
-    ? ['按表头合并', sheetPreset.trim && '去掉文本首尾空格', sheetPreset.key && '按' + sheetPreset.key + '去重'].filter(Boolean).join('，')
-    : typed;
+  const {draft,setDraft,checkType,inCenter,badPreset,setBadPreset,invalidImage,suggested,focus} =
+    useFileDraft(uploads,replay.active,english);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [review, setReview] = useState<{ task: FileTask; context: NonNullable<Result['review']> }>();
+  const [review, setReview] = useState<{ task: FileTask; context: NonNullable<Result['review']>; action?:FollowUp }>();
   const session = useRef(newSession());
   const controller = useRef<AbortController | undefined>(undefined);
   const [versions] = useState(() => fileVersions<Plan, NonNullable<Result['recipe']>>());
@@ -128,13 +71,27 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const append = (turn: Turn) => setTurns(items => [...items, turn]);
+  const handoff=useDeskTask(task=>{
+    const history=importDeskTask(task,item=>versions.record({
+      files:task.files,last:item.last,plan:item.plan,recipe:item.recipe,messages:item.messages
+    },item.pages,false,item.photos,item.version));
+    const {last,plan,recipe,messages}=task.chain.at(-1)!;
+    session.current={...newSession(),files:task.files,last,previous:plan,recipe,messages:messages.slice()};
+    setTurns(history);
+    onActivity(true);
+  },()=>{
+    versions.clear();
+    append({alert:true,text:feedback(new Error('file_review_unavailable'),english)});
+    onActivity(true);
+  },clear);
   const active = replay.active || turns.length > 0;
-  const canRepeat = uploads.length > 0 && !!session.current.previous && !draft.trim() &&
-    !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key));
+  const canRepeat = uploads.length > 0 && !draft.trim() && (session.current.joint
+    ? !!session.current.joint.upcoming || !!repeatContext(session.current.joint.repeat,uploads,'')
+    : !!session.current.previous && !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key)));
   const invalidRange = pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
     typeof draftSelection(draft, pdf.total) === 'string';
   const canSend = !busy && (!replay.active || !!replay.incoming) && !invalidRange && (!pdf.sources.length || pdf.ready) &&
-    (!!draft.trim() || canRepeat || (replay.active && uploads.length > 0) || (uploads.length > 0 && !!session.current.pendingGoal));
+    (!!draft.trim() || canRepeat || (replay.active && uploads.length > 0) || (uploads.length > 0 && (!!session.current.pendingGoal || session.current.pending?.imageFailure?.action==='wait')));
 
   function cleanup() {
     controller.current?.abort();
@@ -142,9 +99,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     versions.clear();
   }
   function clear() {
+    handoff.detach();
     cleanup();
     replay.abandon();
-    setSheetPreset(readPreset(''));
     session.current = newSession();
     onActivity(false);
     showWorkbook(undefined); inspect(undefined); pdf.change([]); setBadPreset(false);
@@ -160,7 +117,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   function addFiles(list: FileList | null) {
     if (controller.current || !list?.length) return;
     const additions = Array.from(list);
-    if (sheetPreset.desk && !additions.every(file => /\.(xlsx|csv)$/i.test(file.name))) setSheetPreset(readPreset(''));
+    checkType(additions);
     if (replay.active) {
       replay.reset();
       session.current.extraGoal = undefined;
@@ -196,8 +153,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     });
   }
 
-  /** 只有本人点击核对费用才打开主站；传到对话窗口的材料仅限对话要求和格式枚举。 */
-  async function execute(task: FileTask, context?: NonNullable<Result['review']>, replayFiles?: File[]) {
+  /** 新规划先核对费用；换批另行确认本次读取，另存当前清单只使用已交付的内容。 */
+  async function execute(task: FileTask, context?: NonNullable<Result['review']>, replayFiles?: File[],
+    joint?: FollowUp) {
     if (controller.current) return;
     const operation = new AbortController();
     controller.current = operation;
@@ -207,9 +165,19 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     let snapshot: SheetInspection | undefined;
     let monthly: Turn['monthly'];
     try {
-      const decision = context ? await requestFileReview(context, signal) : undefined;
+      const response = context || joint ? await receiveList(session.current,task,signal,context,joint) : undefined;
+      const decision = response?.decision;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       timer = window.setTimeout(() => operation.abort(), 120000);
+      // 联合规划已经在本机完整执行过，不再用原件做第二遍或把私有结果写进模型历史。
+      if (response?.delivery) {
+        const {file,text}=response.delivery;
+        pdf.change([]);
+        session.current=response.session;
+        const attachment=file && versions.record({files:[file],last:file,messages:[]});
+        append({text,delivery:joint && 'source' in joint ? undefined : response.delivery,attachment});
+        return;
+      }
       const result = replayFiles ? await replay.run(replayFiles, task.text, signal, data => { monthly = data; })
         : await saveDraft(pdf, { ...task, decision }, signal)
         ?? await executeTask({ ...task, decision, approvedLayout:context?.layout, inspect: value => { snapshot = value; }, monthly: data => { monthly = data; } }, signal);
@@ -232,7 +200,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         const attachment = versions.record({
           files:result.plan ? task.files : [file], last:file, plan:result.plan,
           recipe:session.current.recipe, messages:session.current.messages
-        }, result.pages, result.reissued);
+        }, result.pages, result.reissued, result.photos);
         // 只预览本地生成的普通表格；月报与核对结果沿用各自的原行查看方式。
         const workbook = /\.xlsx$/i.test(file.name) && !monthly && !snapshot ? file : undefined;
         append({ text:result.text, details:result.details, monthly, workbook, inspection:snapshot, recipe:session.current.recipe, attachment });
@@ -260,7 +228,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           append({ text:issueLabel.reportSize[english ? 1 : 0], inspection:snapshot });
           return;
         }
-        const unknown = err instanceof Error && err.message === 'file_review_unknown';
+        const unknown = err instanceof Error && ['file_review_unknown','file_review_save_unknown'].includes(err.message);
         append({ text:signal.aborted && !unknown ? say('已停止', 'Stopped') : feedback(err, english) });
       }
     } finally {
@@ -286,15 +254,33 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       const {files,last,plan,recipe,messages,attachment} = restored.item;
       if (replay.active) replay.abandon();
       session.current = {...newSession(),files,last,previous:plan,recipe,messages};
-      append({text:restored.text,attachment});
+      append({text:restored.text,attachment,workbook:/\.xlsx$/i.test(last.name) ? last : undefined,recipe});
       if (!restored.tail) return;
       text = restored.tail;
+      const photo=versions.takePhoto(text,last,english);
+      if (photo) return append(photo);
       session.current.messages.push('用户：' + text);
       void execute({text,files,last,previous:plan,messages:session.current.messages.slice(-6),english});
       return;
     }
     const state = session.current;
-    if (sheetPreset.desk) setSheetPreset(readPreset(''));
+    // 只替换出错原件的槽位，其余文件与原计划一起保留。不继承上次对外请求的决定。
+    const repair=imageRepair(state.pending,state.files,uploads,text,english);
+    if (repair) {
+      append({mine:true,text,files:uploads}); setDraft(''); setReview(undefined); setOthers([]); pdf.change([]);
+      state.pending=repair.pending;
+      if (repair.prompt) return append({text:repair.prompt});
+      state.files=repair.files;
+      state.last=state.previous=state.recipe=undefined;
+      void execute({files:state.files,text,messages:state.messages.slice(-6),pending:state.pending,english});
+      return;
+    }
+    const photo = !uploads.length && versions.takePhoto(text,state.last,english);
+    if (photo) {
+      setDraft(''); setReview(undefined); state.pending = undefined;
+      append({mine:true,text}); append(photo);
+      return;
+    }
     // 只有本人发送才读取本批材料。规则预览和取舍不拼进下一次模型上下文。
     const month = replay.active && !uploads.length && !!replay.monthRequest(text);
     if (replay.active && (uploads.length || (replay.phase !== 'idle' && replay.phase !== 'done') || month || !state.last)) {
@@ -330,6 +316,19 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     }
     // 离开已导出的合并快照时不再让后续问题误用旧批次。
     if (replay.phase === 'done') replay.reset();
+    // 有新材料即隔离会话；只有本人要沿用的指令会出现在下一次核对中。
+    const next=nextListTask(state,uploads,text,english);
+    if (next) {
+      if (uploads.length) {
+        session.current={...newSession(),files:uploads,messages:typeof next==='string'||next.task.workspace?[]:next.task.messages.slice()};
+        setOthers([]); pdf.change([]);
+      }
+      append({mine:true,text,files:uploads}); setDraft(''); setReview(undefined);
+      if (typeof next==='string') return append({text:next});
+      if (next.review && next.context) return setReview({task:next.task,context:next.context,action:next.action});
+      return void execute(next.task,next.context,undefined,next.action);
+    }
+    state.joint=state.revision=undefined;
     // 先说追加、下一条再发附件时，不能把已处理过的原件重复拼入上一版。
     const waitingForAddition = !uploads.length && state.last?.type === 'application/pdf' &&
       !!state.previous && continuesPdf(text);
@@ -375,6 +374,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     field.current?.focus();
   }
 
+  if (handoff.waiting) return <section className="file-center" aria-busy="true"><span role="status">•••</span></section>;
   return <section className={'file-center' + (dragging ? ' dragging' : '') + (active ? ' started' : '')}
     aria-label={say('文件处理中心','File center')}
     onDragOver={e => {e.preventDefault(); if (!busy) setDragging(true);}}
@@ -401,7 +401,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           {!!turn.files?.length && <div className="fc-sources">{turn.files.map((file,j) =>
             <span key={j} className="fc-reference">{file.name}</span>)}</div>}
           {turn.text && <p role={turn.alert ? 'alert' : undefined}>{turn.text}</p>}
-          {turn.details?.length ? <details open>
+          {turn.delivery && <ReviewList delivery={turn.delivery} english={english}/>}
+          {turn.attachment?.photos && <PhotoProof photos={turn.attachment.photos} en={english}/>}
+          {turn.details?.length ? <details open={!turn.attachment?.photos}>
             <summary>{say('查看明细','Details')}</summary>
             {turn.details.map((row,j) => <p key={j}>{row}</p>)}
           </details> : null}
@@ -422,8 +424,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
             <a className="fc-preview" target="_blank" rel="noopener noreferrer" href={turn.attachment.url}>{t('toolFileResult.preview')}</a>}
         </div>)}
         {review && <div className="fc-response">
-          <p>{review.context.layout ? say('可以先核对要发给 AI 的 JSON 字段和层级。确认后才使用额度，不发送文件名、原件或记录值。','Review JSON fields and levels before using your quota. No file names, files or values are sent.') : say('理解这次要求需要使用本人额度。只发送对话和文件类型，不发送文件内容。','This request needs your model quota. Only your messages and file types will be sent.')}</p>
-          <button type="button" className="fc-review" onClick={() => void execute(review.task, review.context)}>
+          <p>{review.action ? say('只发送这次的追问和清单分节数，不发送条目或原件。确认后才使用额度。','Only the follow-up and section counts are sent after confirmation. No entries or files.') : review.context.layout ? say('可以先核对要发给 AI 的 JSON 字段和层级。确认后才使用额度，不发送文件名、原件或记录值。','Review JSON fields and levels before using your quota. No file names, files or values are sent.') : say('理解这次要求需要使用本人额度。只发送对话和文件类型，不发送文件内容。','This request needs your model quota. Only your messages and file types will be sent.')}</p>
+          <button type="button" className="fc-review" onClick={() => void execute(review.task, review.context,undefined,review.action)}>
             {say('核对发送内容和费用','Review request and charges')}
           </button>
         </div>}
@@ -432,6 +434,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     </>}
     <form className="fc-prompt" onSubmit={e => { e.preventDefault(); submit(); }}>
       {replay.active && <RuleNotice replay={replay} busy={busy} leave={leaveRecipe}/>}
+      {invalidImage && <p className="fc-preset" role="alert">{say('未能读取工作台的压缩设置。请手动核对大小、格式和长边。','Could not read Desk settings. Check the size, format and longest edge.')}</p>}
       {badPreset && <p className="fc-preset" role="alert">{t('pdf:pdfTask.invalidPreset')}</p>}
       {!busy && pdf.sources.length > 0 && <PdfAttachments task={pdf} draft={draft}
         pending={!!session.current.pendingGoal} edit={value => { setBadPreset(false); setDraft(value); }}/>}
@@ -457,15 +460,15 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           <svg viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.5-7.5"/></svg>
           <span>{say('添加文件','Add files')}</span>
         </button>
-        {!active && !sheetPreset.desk && !uploads.length && !draft.trim() && <button type="button" className="fc-example" onClick={stageExample}>
+        {!active && !suggested && !uploads.length && !draft.trim() && <button type="button" className="fc-example" onClick={stageExample}>
           <PlayCircleOutline/>{say('体验示例','Try an example')}
         </button>}
-        <textarea autoFocus={entry?.sheets === true || sheetPreset.desk} rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
+        <textarea autoFocus={focus} rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
           placeholder={canRepeat ? say('直接发送沿用上次要求，或写下新要求','Send to reuse the last request, or type a new one') :
             active ? say('继续提问或添加文件','Ask a follow-up or attach files') : uploads.length ? say('告诉我你想要的结果','What would you like to do?') :
               say('拖入文件，或者直接告诉我你想要的结果…','Drop files here, or tell me what you need…')}
           onPaste={e => {if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); }}}
-          onChange={e => {if (sheetPreset.desk) setSheetPreset(readPreset('')); setBadPreset(false); setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
+          onChange={e => {setBadPreset(false); setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault(); if (!e.repeat) submit();
@@ -477,9 +480,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         </button>}
       </div>
     </form>
-    {!active && !uploads.length && new URLSearchParams(search).get('view') === 'files' &&
+    {!active && !uploads.length && inCenter &&
       <div className="fc-links">
-        <ToolPilotShare path={centerHref.slice(1)}/>
+        <FileCenterShare/>
         <a href="https://pingxingxian.space/?pin-tool=file-center" target="_blank" rel="noopener noreferrer"
           aria-describedby="fc-pin-info">{t('toolHeader.pinToDesk')}</a>
         <span id="fc-pin-info" className="px-reader">{t('toolHeader.pinConfirmation')}</span>

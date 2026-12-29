@@ -3,6 +3,7 @@ import { lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet';
 import { useTranslation } from 'react-i18next';
+import { publicCenterUrl } from '../../features/file-center/paths';
 import FileCenter from '../../features/file-center/FileCenter';
 import { useHomeView } from './views';
 import Discovery from './Discovery';
@@ -36,7 +37,8 @@ export default function Home() {
       className={'home-shell px-home ' + theme.palette.mode}
     >
       <Helmet>
-        <title>{t('hero.brand')}</title>
+        <title>{view==='files' ? title+' · '+t('hero.brand') : t('hero.brand')}</title>
+        {view==='files' && <link rel="canonical" href={publicCenterUrl} />}
         <meta name="description" content={t('hero.description')} />
       </Helmet>
       {view !== 'catalog' && <h1 className="px-reader">{title}</h1>}

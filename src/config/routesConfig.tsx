@@ -1,7 +1,7 @@
 import { Navigate, RouteObject } from 'react-router-dom';
 import { lazy } from 'react';
-import { LegacyPdfEntry, LegacySheetEntry } from '../features/file-center/entries';
-import { centerHref, legacyCheck, legacyMerge, legacySheet, legacySplit } from '../features/file-center/paths';
+import { LegacyCompressionEntry, LegacyPdfEntry, LegacySheetEntry } from '../features/file-center/entries';
+import { centerHref, legacyCheck, legacyCompression, legacyMerge, legacySheet, legacySplit } from '../features/file-center/paths';
 
 const Home = lazy(() => import('../pages/home'));
 const ToolsByCategory = lazy(() => import('../pages/tools-by-category'));
@@ -11,6 +11,7 @@ const BeadPatternPage = lazy(() => import('../pages/tools/image/bead-pattern'));
 import deferred from './deferred-tools.json';
 
 const routes: RouteObject[] = [
+  { path: '/' + legacyCompression, element: <LegacyCompressionEntry /> },
   { path: '/' + legacySheet, element: <LegacySheetEntry /> },
   { path: '/' + legacyMerge, element: <LegacyPdfEntry merge /> },
   { path: '/' + legacySplit, element: <LegacyPdfEntry /> },
