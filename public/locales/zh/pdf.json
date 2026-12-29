@@ -1,4 +1,8 @@
 {
+  "fileCenter": {
+    "title": "文件处理中心",
+    "description": "添加文件，说出想要的结果。支持合并 PDF、拆分选页和继续修改。"
+  },
   "pdfTask": {
     "previewSource": "预览原件",
     "replace": "更换 PDF",

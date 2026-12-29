@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { usePdfTask } from '../../pages/tools/pdf/usePdfTask';
+import { deskPages } from '../../pages/tools/pdf/split-pdf/selection';
+import { PdfAttachments, draftSelection, pageGoal, saveDraft } from './PdfAttachments';
 import { useTranslation } from 'react-i18next';
 import { requestFileReview } from './review';
 import { executeTask, type FileTask, type Result } from './execute';
@@ -55,12 +59,27 @@ function FileName({file}: {file: Pick<File,'name'|'size'> & {pages?:number}}) {
 
 /** 一次任务里的原件、上一份成品和下载地址都只保留在本页；切换导航不重建任务。 */
 export default function FileCenter({ onActivity }: { onActivity: (active: boolean) => void }) {
-  const { i18n } = useTranslation();
+  const { i18n, t } = useTranslation(['translation', 'pdf']);
   const english = i18n.resolvedLanguage !== 'zh';
   const say = (zh: string, en: string) => english ? en : zh;
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [uploads, setUploads] = useState<File[]>([]);
-  const [draft, setDraft] = useState('');
+  const pdf = usePdfTask();
+  const [others, setOthers] = useState<File[]>([]);
+  const uploads = pdf.sources.length ? pdf.sources.map(source => source.file) : others;
+  // 旧链接只创建可修改的草稿。导航切换不重读参数，新对话也不恢复已用过的页码。
+  const { state: entry, hash, search } = useLocation();
+  const [preset] = useState(() => {
+    if (new URLSearchParams(search).get('view') !== 'files') return '';
+    if (entry?.merge || hash === '#desk-merge-v1') return 'merge';
+    return entry?.pages !== undefined ? entry.pages : deskPages(hash);
+  });
+  const [badPreset, setBadPreset] = useState(preset === null);
+  const [draft, setDraft] = useState<string>(() => {
+    if (preset === 'merge') return say('合并这些 PDF', 'Merge PDFs');
+    if (typeof preset === 'string' && /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(preset))
+      return say('只保留第' + preset + '页', 'Extract pages ' + preset);
+    return '';
+  });
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<{ task: FileTask; context: NonNullable<Result['review']> }>();
@@ -73,7 +92,10 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const append = (turn: Turn) => setTurns(items => [...items, turn]);
   const active = turns.length > 0;
   const canRepeat = uploads.length > 0 && !!session.current.previous && !draft.trim();
-  const canSend = !busy && (!!draft.trim() || canRepeat || (uploads.length > 0 && !!session.current.pendingGoal));
+  const invalidRange = pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
+    typeof draftSelection(draft, pdf.total) === 'string';
+  const canSend = !busy && !invalidRange && (!pdf.sources.length || pdf.ready) &&
+    (!!draft.trim() || canRepeat || (uploads.length > 0 && !!session.current.pendingGoal));
 
   function cleanup() {
     controller.current?.abort();
@@ -85,7 +107,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     cleanup();
     session.current = newSession();
     onActivity(false);
-    setTurns([]); setUploads([]); setDraft(''); setReview(undefined); setBusy(false);
+    pdf.change([]); setBadPreset(false);
+    setTurns([]); setOthers([]); setDraft(''); setReview(undefined); setBusy(false);
     field.current?.focus();
   }
   useEffect(() => cleanup, []);
@@ -97,7 +120,13 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   function addFiles(list: FileList | null) {
     if (controller.current || !list?.length) return;
     const additions = Array.from(list);
-    setUploads(prior => [...prior, ...additions]);
+    // 只在整批均为 PDF 时逐份读取页数。混合材料按实际顺序交回通用对话。
+    if (!others.length && additions.every(file => /\.pdf$/i.test(file.name))) {
+      pdf.select(additions, true);
+    } else {
+      setOthers([...uploads, ...additions]);
+      pdf.change([]);
+    }
     setReview(undefined);
     field.current?.focus();
   }
@@ -114,9 +143,12 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       const decision = context ? await requestFileReview(context, signal) : undefined;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       timer = window.setTimeout(() => operation.abort(), 120000);
-      const result = await executeTask({ ...task, decision }, signal);
+      const result = await saveDraft(pdf, { ...task, decision }, signal)
+        ?? await executeTask({ ...task, decision }, signal);
       if (controller.current !== operation) return;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+      // 正常返回的成品、追问或授权均由会话接管原件。导出失败或取消时保留附件供修正。
+      pdf.change([]);
       if (result.review) {
         setReview({task, context: result.review});
         return;
@@ -150,7 +182,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   /** 只有明确追加才保留上一版 PDF，换批重跑也不能带上旧成品。 */
   function submit() {
     if (!canSend || controller.current) return;
-    const text = draft.trim();
+    const text = pdf.sources.length === 1 ? pageGoal(draft.trim(), english) : draft.trim();
     const state = session.current;
     // 先说追加、下一条再发附件时，不能把已处理过的原件重复拼入上一版。
     const waitingForAddition = !uploads.length && state.last?.type === 'application/pdf' &&
@@ -165,7 +197,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     }
     onActivity(true);
     append({ mine:true, files:uploads, text });
-    setDraft(''); setUploads([]); setReview(undefined);
+    setDraft(''); setOthers([]); setReview(undefined); setBadPreset(false);
     if (text) state.messages.push('用户：' + text);
     if (!state.files.length || waitingForAddition) {
       state.pendingGoal = text;
@@ -188,7 +220,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       ['草稿','周六 · 返程备忘（草稿）'],
       ['返程','周日 · 返程\n\n09:00 在饭店门口集合\n11:30 乘车前往车站'],
     ];
-    setUploads(notes.map(([name, body]) => new File([body], name + '.txt', {type:'text/plain'})));
+    setOthers(notes.map(([name, body]) => new File([body], name + '.txt', {type:'text/plain'})));
     setDraft(say('把这几份文件转成 PDF，再取第 1、3 页', 'Convert these files to PDF'));
     field.current?.focus();
   }
@@ -217,9 +249,11 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
             <summary>{say('查看明细','Details')}</summary>
             {turn.details.map((row,j) => <p key={j}>{row}</p>)}
           </details> : null}
-          {turn.attachment && <a className="fc-download" href={turn.attachment.url} download={turn.attachment.name}>
+          {turn.attachment && <a className="fc-download" data-traffic-action="tool_download" href={turn.attachment.url} download={turn.attachment.name}>
             <FileName file={turn.attachment}/><span>{say('下载','Download')} ↓</span>
           </a>}
+          {turn.attachment?.name.toLowerCase().endsWith('.pdf') &&
+            <a className="fc-preview" target="_blank" rel="noopener noreferrer" href={turn.attachment.url}>{t('toolFileResult.preview')}</a>}
         </div>)}
         {review && <div className="fc-response">
           <p>{say('理解这次要求需要使用本人额度。只发送对话和文件类型，不发送文件内容。','This request needs your model quota. Only your messages and file types will be sent.')}</p>
@@ -231,9 +265,17 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       </div>
     </>}
     <form className="fc-prompt" onSubmit={e => { e.preventDefault(); submit(); }}>
-      {uploads.length > 0 && <div className="fc-files">{uploads.map((file,i) =>
+      {badPreset && <p className="fc-preset" role="alert">{t('pdf:pdfTask.invalidPreset')}</p>}
+      {!busy && pdf.sources.length > 0 && <PdfAttachments task={pdf} draft={draft}
+        pending={!!session.current.pendingGoal} edit={value => { setBadPreset(false); setDraft(value); }}/>}
+      {others.length > 0 && <div className="fc-files">{others.map((file,i) =>
         <button key={i} type="button" title={file.name} aria-label={say('移除 ','Remove ') + file.name}
-          onClick={() => setUploads(items => items.filter((_,index) => index !== i))}>
+          onClick={() => {
+            const next = others.filter((_, index) => index !== i);
+            if (next.length && next.every(item => /\.pdf$/i.test(item.name))) {
+              setOthers([]); pdf.select(next);
+            } else setOthers(next);
+          }}>
           <FileName file={file}/><span aria-hidden="true">×</span>
         </button>)}</div>}
       <div className="fc-composer">
@@ -249,7 +291,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
             active ? say('继续提问或添加文件','Ask a follow-up or attach files') : uploads.length ? say('告诉我你想要的结果','What would you like to do?') :
               say('拖入文件，或者直接告诉我你想要的结果…','Drop files here, or tell me what you need…')}
           onPaste={e => {if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); }}}
-          onChange={e => {setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
+          onChange={e => {setBadPreset(false); setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault(); if (!e.repeat) submit();

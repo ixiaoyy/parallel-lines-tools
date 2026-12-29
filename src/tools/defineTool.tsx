@@ -1,4 +1,5 @@
 import ToolLayout from '../components/ToolLayout';
+import { getToolHref } from './toolCatalog';
 import React, { JSXElementConstructor, LazyExoticComponent } from 'react';
 import { IconifyIcon } from '@iconify/react';
 import { FullI18nKey, validNamespaces, type I18nNamespaces } from '../i18n';
@@ -118,7 +119,7 @@ export function openTool(
 ): void {
   if (tool.externalUrl)
     window.open(tool.externalUrl, '_blank', 'noopener,noreferrer');
-  else navigate(`/${tool.path}`);
+  else navigate(getToolHref(tool));
 }
 
 export interface ToolComponentProps {

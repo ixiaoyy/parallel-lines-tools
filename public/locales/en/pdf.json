@@ -1,4 +1,8 @@
 {
+  "fileCenter": {
+    "title": "File center",
+    "description": "Add files and describe the result. Merge PDFs, extract pages and refine the result."
+  },
   "pdfTask": {
     "previewSource": "Preview original",
     "replace": "Replace PDF",

@@ -1,6 +1,8 @@
 # 工具源码清单
 
-由 `node scripts/audit-toolbox.mjs` 生成；129 个 meta 文件展开为 133 个工具（含 5 个通用计算器），126 个注册图可达。ID 使用上游稳定路由，不另造一套编号。
+由 `node scripts/audit-toolbox.mjs` 生成；127 个 meta 文件展开为 131 个工具（含 5 个通用计算器），124 个注册图可达。ID 使用上游稳定路由，不另造一套编号。
+
+旧 PDF 合并和拆分地址只兼容转入[文件处理中心](../src/features/file-center/entries.tsx)，不再登记独立工具。以下为原 meta 清单扣除这两项的范围，不代表当前完整目录。
 
 中文列只核名称键；正常与否均未逐工具实测，禁止将此表当作可用性承诺。依赖来自静态/动态 import 的本地源码图，剔除全局工具目录及其他工具 meta 的回路，不包括包的传递依赖。
 
@@ -78,12 +80,10 @@
 | /pdf/editor | pdf | PDF Editor | PDF编辑器 | 未注册 | @embedpdf/react-pdf-viewer, @iconify/react, @mui/icons-material, @mui/material, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/pdf/editor/meta.ts |
 | /pdf/extract-image-from-pdf | pdf | Extract Images from PDF | 提取 PDF 图片 | 可达 | @iconify/react, @mui/icons-material, @mui/material, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, jszip, lodash, notistack, pdfjs-dist, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/pdf/extract-images-from-pdf/meta.ts |
 | /pdf/form-pdf | pdf | PDF Form Builder | PDF 表单设计器 | 未注册 | @iconify/react, @mui/icons-material, @mui/material, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, pdf-lib, react, react-helmet, react-i18next, react-pdf, react-rnd, react-router-dom, yup | 未逐项验证；src/pages/tools/pdf/form-pdf/meta.ts |
-| /pdf/merge-pdf | pdf | Merge PDF | 合并 PDF | 可达 | @iconify/react, @mui/icons-material, @mui/material, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, notistack, pdf-lib, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/pdf/merge-pdf/meta.ts |
 | /pdf/pdf-to-epub | pdf | PDF to EPUB | PDF 转 EPUB | 可达 | @iconify/react, @mui/icons-material, @mui/material, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, jszip, lodash, notistack, pdfjs-dist, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/pdf/pdf-to-epub/meta.ts |
 | /pdf/pdf-to-png | pdf | PDF to PNG | PDF 转 PNG | 可达 | @iconify/react, @mui/icons-material, @mui/material, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, jszip, lodash, notistack, pdfjs-dist, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/pdf/pdf-to-png/meta.ts |
 | /pdf/protect-pdf | pdf | Protect PDF | 保护 PDF | 未注册 | @iconify/react, @mui/icons-material, @mui/material, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, lodash, notistack, pdf-lib, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/pdf/protect-pdf/meta.ts |
 | /pdf/rotate-pdf | pdf | Rotate PDF | 旋转 PDF | 可达 | @iconify/react, @mui/icons-material, @mui/material, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, lodash, notistack, pdf-lib, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/pdf/rotate-pdf/meta.ts |
-| /pdf/split-pdf | pdf | Split PDF | 拆分 PDF | 可达 | @iconify/react, @mui/icons-material, @mui/material, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, lodash, notistack, pdf-lib, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/pdf/split-pdf/meta.ts |
 | /png/compress-png | png | Compress png | PNG 压缩 | 可达 | @iconify/react, @mui/icons-material, @mui/material, formik, heic-to, i18next, i18next-browser-languagedetector, i18next-http-backend, jszip, notistack, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/image/png/compress-png/meta.ts |
 | /png/convert-jgp-to-png | png | Convert JPG to PNG | JPG 转换为 PNG | 可达 | @iconify/react, @mui/icons-material, @mui/material, color, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, lodash, notistack, react, react-helmet, react-i18next, react-image-crop, react-router-dom, yup | 未逐项验证；src/pages/tools/image/png/convert-jgp-to-png/meta.ts |
 | /string/base64 | string | Base64 Encoder/Decoder | Base64 编码器/解码器 | 可达 | @iconify/react, @mui/icons-material, @mui/material, buffer, formik, i18next, i18next-browser-languagedetector, i18next-http-backend, mime, notistack, react, react-helmet, react-i18next, react-router-dom, yup | 未逐项验证；src/pages/tools/string/base64/meta.ts |

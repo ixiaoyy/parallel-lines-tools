@@ -1,0 +1,59 @@
+.fc-pdf {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--fc-edge);
+  font-size: 14px;
+}
+.fc-pdf ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: min(32vh, 275px);
+  overflow: auto;
+}
+.fc-pdf li, .fc-pdf-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.fc-pdf li { padding: 8px 0; }
+.fc-pdf li + li { border-top: 1px solid var(--fc-edge); }
+.fc-pdf li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fc-pdf small { display: block; font-size: 12px; color: var(--fc-quiet); }
+.fc-pdf-line { flex-wrap: wrap; color: var(--fc-quiet); }
+.fc-pdf button, .fc-pdf a, .fc-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  min-width: 36px;
+  color: var(--fc-highlight);
+  border-radius: 8px;
+  text-decoration: none;
+}
+.fc-pdf button:disabled:not([aria-pressed=true]) { opacity: .38; }
+.fc-pdf button:enabled:not([aria-pressed=true]):hover, .fc-pdf a:hover, .fc-preview:hover { background: var(--fc-hover); }
+.fc-pdf .fc-pdf-line button { color: var(--fc-highlight); padding: 0 8px; }
+.fc-pdf-line span { margin-left: auto; overflow-wrap: anywhere; }
+.fc-pdf-line span:first-child { margin: 0 auto 0 0; }
+.fc-pdf-line span:not(:last-child):not(:first-child) { margin: 0; }
+.fc-pdf-line:first-of-type { margin-top: 4px; }
+.fc-preview { padding: 0 9px; }
+.fc-pdf-pages {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.fc-pdf-pages button { color: inherit; border: 1px solid var(--fc-edge); }
+.fc-pdf-pages button[aria-pressed=true] { background: var(--fc-highlight); color: var(--fc-sheet); }
+.fc-pdf [role=alert], .fc-preset { color: #a43935; }
+.dark .fc-pdf [role=alert], .dark .fc-preset { color: #ffafa5; }
+.fc-preset { font-size: 14px; margin: 0 0 10px; }
+.fc-preview { margin-top: 4px; font-size: 14px; }
+@media (max-width: 680px) {
+  .fc-pdf-pages { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .fc-pdf li:has(button:nth-of-type(2)) { flex-wrap: wrap; }
+  .fc-pdf li:has(button:nth-of-type(2)) > div { flex: 1 0 100%; }
+  .fc-pdf li > button:last-child { margin-left: auto; }
+  .fc-pdf-line span:last-child { flex: 1 0 100%; padding: 0 8px; }
+}

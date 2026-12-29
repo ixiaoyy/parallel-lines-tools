@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 describe('PDF 清单变更与迟到回执', () => {
-  it('追加不丢已有进度；移除在读项并调序后只按当前清单合并', () => {
+  it('追加不丢已有进度；移除在读项并调序后只按当前清单合并', async () => {
     const { result } = renderHook(usePdfTask);
     act(() => result.current.select([pdf('same.pdf'), pdf('b.pdf')], true));
     const [a, b] = result.current.sources;
@@ -60,18 +60,25 @@ describe('PDF 清单变更与迟到回执', () => {
     reads[2].finish(3);
     expect(result.current.total).toBe(5);
     expect(result.current.ready).toBe(true);
-    act(() => { result.current.merge(); result.current.merge(); });
+    const controller = new AbortController();
+    let first!: Promise<File>;
+    act(() => { first = result.current.save(controller.signal); });
+    await expect(result.current.save(controller.signal)).rejects.toThrow('invalid_file');
     expect(merges.map(m => m.ids)).toEqual([[c.id, a.id]]);
     const output = pdf('merged.pdf');
     merges[0].finish(output);
-    expect(result.current.result).toBe(output);
+    expect(await first).toBe(output);
 
     act(() => result.current.change([a, c]));
-    expect(result.current.result).toBeUndefined();
     expect(result.current.ready).toBe(true);
-    act(() => result.current.merge());
+    let second!: Promise<File>;
+    act(() => { second = result.current.save(controller.signal); });
     expect(merges[1].ids).toEqual([a.id, c.id]);
     expect(reads).toHaveLength(3);
+    act(() => controller.abort());
+    merges[1].finish(pdf('late.pdf'));
+    await expect(second).rejects.toThrow('pdf_failed');
+    expect(await first).toBe(output);
   });
 
   it('取消后重试同一文件，旧回执不能使新请求提前就绪', () => {

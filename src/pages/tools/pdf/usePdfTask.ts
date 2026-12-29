@@ -12,11 +12,11 @@ export function usePdfTask() {
   const [{ sources, byId }, setList] = useState(latest.current);
   const [stage, setStage] = useState<Stage>();
   const [notice, setNotice] = useState<Notice>();
-  const [result, setResult] = useState<File>();
   const serial = useRef(0);
   const worker = useRef<Worker>();
   const pending = useRef<Work>();
   const timer = useRef<number>();
+  const complete = useRef<(result?: File) => void>();
 
   /** 读取回执可能先于下一次 React 渲染，始终按最新清单排下一份。 */
   function publish(list: List) {
@@ -25,6 +25,7 @@ export function usePdfTask() {
   }
 
   function stop() {
+    complete.current?.();
     window.clearTimeout(timer.current);
     worker.current?.terminate();
     worker.current = undefined;
@@ -36,7 +37,6 @@ export function usePdfTask() {
   function cancel(reason: Notice) {
     stop();
     setStage(undefined);
-    setResult(undefined);
     setNotice(reason);
   }
 
@@ -45,7 +45,6 @@ export function usePdfTask() {
     if (pending.current) return;
     pending.current = request;
     setStage(request.type === 'read' ? 'reading' : 'writing');
-    setResult(undefined);
     setNotice(undefined);
     try {
       const active = worker.current ?? new Worker(new URL('./pdfTask.worker.ts', import.meta.url), { type: 'module' });
@@ -70,7 +69,7 @@ export function usePdfTask() {
             return;
           }
         } else {
-          setResult(data.file);
+          complete.current?.(data.file);
         }
         window.clearTimeout(timer.current);
         pending.current = undefined;
@@ -86,13 +85,12 @@ export function usePdfTask() {
     }
   }
 
-  /** 页码编辑不打断原件读取，也不会自动导出。 */
+  /** 只有原件清单改变才中断写出；已经交付给对话的历史结果独立保留。 */
   function invalidate() {
     if (pending.current && pending.current.type !== 'read') {
       stop();
       setStage(undefined);
     }
-    setResult(undefined);
     if (latest.current.byId.size === latest.current.sources.length) setNotice(undefined);
   }
 
@@ -138,14 +136,28 @@ export function usePdfTask() {
   let total = 0;
   for (const info of byId.values()) if ('pages' in info) total += info.pages;
 
+  /** 对话发送时沿用已读原件和当前顺序，取消时终止同一个 Worker，不发起第二次转换。 */
+  function save(signal: AbortSignal, range?: string) {
+    return new Promise<File>((resolve, reject) => {
+      if (!ready || pending.current || signal.aborted) return reject(new Error('invalid_file'));
+      const abort = () => cancel('cancelled');
+      complete.current = file => {
+        complete.current = undefined;
+        signal.removeEventListener('abort', abort);
+        if (file?.size && file.type === 'application/pdf') resolve(file);
+        else reject(new Error('pdf_failed'));
+      };
+      signal.addEventListener('abort', abort, { once: true });
+      run(range === undefined ? { type: 'merge', sources } : { type: 'extract', sources, range });
+    });
+  }
+
   return {
-    sources, byId, total, ready, stage, notice, result, invalidate, change, select,
+    sources, byId, total, ready, stage, notice, change, select, save,
     cancel: () => cancel('cancelled'),
     retry: () => {
       const source = sources.find(s => !byId.has(s.id));
       if (source) run({ type: 'read', source });
     },
-    extract: (range: string) => run({ type: 'extract', sources, range }),
-    merge: () => run({ type: 'merge', sources })
   };
 }

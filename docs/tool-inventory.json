@@ -1971,32 +1971,6 @@
     "runtime": "未逐项验证"
   },
   {
-    "id": "pdf/merge-pdf",
-    "category": "pdf",
-    "route": "/pdf/merge-pdf",
-    "name": "Merge PDF",
-    "chinese": "合并 PDF",
-    "registered": true,
-    "source": "src/pages/tools/pdf/merge-pdf/meta.ts",
-    "dependencies": [
-      "@iconify/react",
-      "@mui/icons-material",
-      "@mui/material",
-      "formik",
-      "i18next",
-      "i18next-browser-languagedetector",
-      "i18next-http-backend",
-      "notistack",
-      "pdf-lib",
-      "react",
-      "react-helmet",
-      "react-i18next",
-      "react-router-dom",
-      "yup"
-    ],
-    "runtime": "未逐项验证"
-  },
-  {
     "id": "pdf/pdf-to-epub",
     "category": "pdf",
     "route": "/pdf/pdf-to-epub",
@@ -2087,33 +2061,6 @@
     "chinese": "旋转 PDF",
     "registered": true,
     "source": "src/pages/tools/pdf/rotate-pdf/meta.ts",
-    "dependencies": [
-      "@iconify/react",
-      "@mui/icons-material",
-      "@mui/material",
-      "formik",
-      "i18next",
-      "i18next-browser-languagedetector",
-      "i18next-http-backend",
-      "lodash",
-      "notistack",
-      "pdf-lib",
-      "react",
-      "react-helmet",
-      "react-i18next",
-      "react-router-dom",
-      "yup"
-    ],
-    "runtime": "未逐项验证"
-  },
-  {
-    "id": "pdf/split-pdf",
-    "category": "pdf",
-    "route": "/pdf/split-pdf",
-    "name": "Split PDF",
-    "chinese": "拆分 PDF",
-    "registered": true,
-    "source": "src/pages/tools/pdf/split-pdf/meta.ts",
     "dependencies": [
       "@iconify/react",
       "@mui/icons-material",

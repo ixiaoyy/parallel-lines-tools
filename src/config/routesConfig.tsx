@@ -1,5 +1,7 @@
 import { Navigate, RouteObject } from 'react-router-dom';
 import { lazy } from 'react';
+import { LegacyPdfEntry } from '../features/file-center/entries';
+import { legacyMerge, legacySplit } from '../features/file-center/paths';
 
 const Home = lazy(() => import('../pages/home'));
 const ToolsByCategory = lazy(() => import('../pages/tools-by-category'));
@@ -9,6 +11,8 @@ const BeadPatternPage = lazy(() => import('../pages/tools/image/bead-pattern'));
 import deferred from './deferred-tools.json';
 
 const routes: RouteObject[] = [
+  { path: '/' + legacyMerge, element: <LegacyPdfEntry merge /> },
+  { path: '/' + legacySplit, element: <LegacyPdfEntry /> },
   { path: '/deferred-tools', element: <DeferredTools /> },
   // 主站迁移工具的新入口路由（目录卡片仍保留旧外链，验收通过后再统一切换）。
   { path: '/office/excel-formulas', element: <ExcelFormulasPage /> },

@@ -167,9 +167,11 @@ test('代码编辑器和PDF Blob预览只加载本地资源', async ({ page }) =
   await page.locator('input[type=file]').setInputFiles([
     { name: 'one.pdf', mimeType: 'application/pdf', buffer: data }, { name: 'two.pdf', mimeType: 'application/pdf', buffer: data }
   ]);
-  const tool = page.locator('#tool');
+  const tool = page.locator('.file-center');
+  await expect(page).toHaveURL(/\?view=files$/);
+  await expect(tool.getByRole('textbox')).toHaveValue(/合并这些 PDF|Merge PDFs/);
   await expect(tool.locator('iframe[src^="blob:"], a[download]')).toHaveCount(0);
-  await tool.getByRole('button', { name: /合并为新 PDF|Merge into new PDF/ }).click();
+  await tool.getByRole('button', { name: /^(发送|Send)$/ }).click();
   const link = tool.locator('a[download]');
   await expect(link).toHaveAttribute('href', /^blob:/);
   const preview = tool.getByRole('link', { name: /结果预览|Result preview/i });

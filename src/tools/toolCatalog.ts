@@ -1,5 +1,6 @@
 import type { DefinedTool, ToolFormat } from './defineTool';
 import type { FullI18nKey } from '../i18n';
+import { centerHref, centerId } from '../features/file-center/paths';
 
 type ToolActionKey = Extract<
   FullI18nKey,
@@ -9,7 +10,7 @@ type ToolActionKey = Extract<
 
 /** 返回真实入口；纯目录消费者不依赖页面工厂，path 仍是原收藏 ID。 */
 export const getToolHref = (tool: DefinedTool): string =>
-  tool.externalUrl ?? `/${tool.path}`;
+  tool.externalUrl ?? (tool.path === centerId ? centerHref : `/${tool.path}`);
 
 /** 读取目录形态；旧条目缺省为在线工具，不推断其费用、平台或隐私。 */
 export const getToolFormats = (tool: DefinedTool): ToolFormat[] =>

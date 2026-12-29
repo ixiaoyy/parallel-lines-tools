@@ -79,12 +79,13 @@ export function formatOf(file: File): string {
 /** 保留数字之间的边界。空格或重复页标记不能把第 1、3 页错误拼成第 13 页。 */
 export function ambiguousPages(text: string) {
   const input = text.normalize('NFKC')
-  return /页|PDF/i.test(input) && /\d(?:\s+|\s*页\s*第?\s*|\s*第\s*)\d/.test(input)
+  return /页|PDF|extract pages/i.test(input) && /\d(?:\s+|\s*页\s*第?\s*|\s*第\s*)\d/.test(input)
 }
 
 /** 只识别完整选页要求。兼容页码在动词前后、上版和原件，不消费后续附加条件。 */
 function requestedPages(value: string) {
   const input = clean(value).replace(/\s/g, '').replace(start, '').replace(/^(?:只|仅)?从/, '')
+    .replace(/^extractpages([\d,\-–—]+)$/i, '提取第$1页')
   if (!/页|pdf/i.test(input)) return
   const source = /(?:原件|原文件|刚才的|刚生成的|合并后的|这份|上次的|上一个)(?:pdf(?:文件|文档)?|文件)?|pdf(?:文件|文档)?|文件/i
   const body = input.replace(source, '#').replace(/^#(?:中|里面?)?(?:的|把|将)?/, '')
@@ -98,6 +99,7 @@ function requestedPages(value: string) {
 }
 
 function mergeRequest(message: string) {
+  if (/^mergepdfs$/i.test(message)) return true
   // 数量修饰的是原件时才允许复数；不能把要求多个输出的指令解释成一份。
   const source = /(?:这|那)?(?:(?:[二两三四五六七八九十多几]|[2-9]|[1-9]\d+)[个份]|些|批|份|个|所有|全部)?(?:pdf(?:文件|文档)?|文件)/i
   const action = /^(?:按顺序|按文件顺序)?(?:合并[成为到]|合成|拼成|拼接[成为到])/.test(message)
