@@ -6,7 +6,7 @@ import { publishPdf } from './toPdf'
 export type Actions={steps:unknown[][];format:'list'|'word'|'pdf';title:string;sections:unknown[];todo:unknown[]|null;end:true}
 type ListChange={request:string;plan:Actions}
 export type Repeat={changes?:ListChange[];read:Plan;actions:Actions;sheet:boolean;messages:string[];formats:string[]}
-export type Joint={delivery:Delivery;repeat?:Repeat;earlier?:Delivery;trail?:string[]}
+export type Joint={delivery:Delivery;upcoming?:string;repeat?:Repeat;earlier?:Delivery;trail?:string[]}
 
 /** 只接收工作台确认过的结构。复用时工作台仍按实际来源重新校验每步参数。 */
 export function isActions(value:unknown):value is Actions {

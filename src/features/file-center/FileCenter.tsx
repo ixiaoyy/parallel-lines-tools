@@ -86,7 +86,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   },clear);
   const active = replay.active || turns.length > 0;
   const canRepeat = uploads.length > 0 && !draft.trim() && (session.current.joint
-    ? !!repeatContext(session.current.joint.repeat,uploads,'')
+    ? !!session.current.joint.upcoming || !!repeatContext(session.current.joint.repeat,uploads,'')
     : !!session.current.previous && !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key)));
   const invalidRange = pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
     typeof draftSelection(draft, pdf.total) === 'string';
@@ -320,7 +320,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     const next=nextListTask(state,uploads,text,english);
     if (next) {
       if (uploads.length) {
-        session.current={...newSession(),files:uploads};
+        session.current={...newSession(),files:uploads,messages:typeof next==='string'||next.task.workspace?[]:next.task.messages.slice()};
         setOthers([]); pdf.change([]);
       }
       append({mine:true,text,files:uploads}); setDraft(''); setReview(undefined);

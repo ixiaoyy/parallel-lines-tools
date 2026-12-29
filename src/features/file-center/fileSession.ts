@@ -1,5 +1,5 @@
 import type { FileTask, Result } from './execute'
-import { changesBatch, priorMessage } from './batchRevision'
+import { batchTurn, changesBatch, priorMessage } from './batchRevision'
 import { repeatRequest, type Plan, type Context } from './intent'
 import { listContext, reviseList } from './listQuery'
 import { requestFileReview } from './review'
@@ -75,6 +75,13 @@ type Submission={task:FileTask;context?:Context;action?:FollowUp;review?:boolean
 /** 分清本批追问、完整重做、局部改写和独立新任务。只有整句重做才能不经模型确认直接使用原步骤。 */
 export function nextListTask(state:Session,files:File[],text:string,english:boolean):Submission|string|undefined {
   const {joint,revision}=state
+  if (joint?.repeat && !joint.trail) {
+    const turn=batchTurn(joint,text,!!files.length)
+    if ('cancel' in turn) return english?'Cancelled.':'已取消。'
+    if ('wait' in turn) return english?'Please attach the files.':'把要处理的文件发来吧。'
+    if ('fresh' in turn) return {task:{files,text:turn.goal,messages:['用户：'+turn.goal],english}}
+    text=turn.goal
+  }
   const task={files,messages:[],text,english}
   const ask=english?'What should I do with these files?':'你想怎么处理这些文件？'
   if (files.length && joint) {

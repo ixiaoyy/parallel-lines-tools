@@ -54,3 +54,37 @@ it('只去掉明确重开的独立开场白，操作本身的否定和新旧文�
   expect(localPlan('不要按上次的做，不要把 JSON 转成 Excel。',['json'],null)).toBeUndefined()
   expect(localPlan('不要按上次的规则去重，把 JSON 转成 Excel。',['json'],null)).not.toEqual(plan)
 })
+
+it('先说下一批只等待附件；补充条件只消费一次，未收到文件时不问本批额度',()=>{
+  const state={...newSession(),joint:{...jointCopy()}}
+  const start='下一批还按刚才的来，不过改成只留前两项。'
+  expect(nextListTask(state,[],start,false)).toBe('把要处理的文件发来吧。')
+  expect(nextListTask(state,[],'另外只要标题',false)).toBe('把要处理的文件发来吧。')
+  const action=nextListTask(state,files,'',false)
+  if (!action || typeof action==='string') throw new Error()
+  expect(action.task.workspace).toBe(true)
+  expect(action.task.text).toBe(start+'，另外只要标题')
+  expect(action.task.messages[0]).toContain('开放的项目')
+  expect(nextListTask(state,files,'',false)).toHaveProperty('action.repeat')
+})
+
+it('等待时取消、重新指定独立任务或附件不符，均不得串入原先的修改',()=>{
+  const state={...newSession(),joint:jointCopy()}
+  const wait=()=>nextListTask(state,[],'下一批只留第二项',false)
+  expect(wait()).toBe('把要处理的文件发来吧。')
+  expect(nextListTask(state,[],'算了',false)).toBe('已取消。')
+  expect(nextListTask(state,files,'把 JSON 转成 Excel',false)).toBeUndefined()
+  wait()
+  expect(nextListTask(state,files,'不要按上次的做，把 JSON 转成 Excel',false)).toBeUndefined()
+  wait()
+  expect(nextListTask(state,[new File(['x'],'材料.docx')],'',false)).toBe('你想怎么处理这些文件？')
+  expect(nextListTask(state,[],'下一批不要按上次的做，把 JSON 转成 Excel',false)).toBe('把要处理的文件发来吧。')
+  const action=nextListTask(state,files,'',false)
+  if (!action || typeof action==='string') throw new Error()
+  expect(action.task.messages).toEqual(['用户：不要按上次的做，把 JSON 转成 Excel'])
+  expect(action.task.workspace).toBeUndefined()
+})
+
+function jointCopy() {
+  return {delivery:{text:'已交付',groups:[]},repeat}
+}

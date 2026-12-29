@@ -1,3 +1,4 @@
+import { exactRepeat } from './batchRevision'
 import { caseRequest } from './caseSelection'
 import { imageInputs, imageSpec, reviseEncoding, type ImageStep } from './imageSpec'
 import type { JsonLayout } from './jsonLayout'
@@ -33,7 +34,7 @@ export function continuesPdf(text: string) {
 
 /** 有新附件、无新要求时沿用上轮；有其他条件则按新要求重新判断。 */
 export function repeatRequest(text: string) {
-  return !text.trim() || /^(?:这(?:批|两份|些)也一样|这(?:批|些)也按刚才的来|照刚才的做|同样处理|这批也这么做|换一批照旧)[。！!]*$/.test(text.trim())
+  return !text.trim() || exactRepeat(text)
 }
 
 const clean = (s: string) => s.normalize('NFKC').trim().replace(/[\s，,、。!！]+$/g, '')
