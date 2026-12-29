@@ -1,14 +1,13 @@
+import { useFileDraft } from './useFileDraft';
+import FileCenterShare from './FileCenterShare';
 import FileName from './FileName';
 import { imageRepair } from './imageRepair';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
 import { fileVersions, type VersionLink } from './fileVersions';
 import { useRecipeReplay } from './useRecipeReplay';
 import { confirmsExport, decisionFor } from './mergeDecision';
 import RuleNotice from './RuleNotice';
-import { readPreset } from '../../pages/tools/office/excel-merge/review';
 import { usePdfTask } from '../../pages/tools/pdf/usePdfTask';
-import { deskPages } from '../../pages/tools/pdf/split-pdf/selection';
 import { PdfAttachments, draftSelection, pageGoal, saveDraft } from './PdfAttachments';
 import { useTranslation } from 'react-i18next';
 import { requestFileReview } from './review';
@@ -23,8 +22,6 @@ import type { SheetCheckError, SheetInspection } from './checkSheets';
 import { issueLabel } from '../../pages/tools/office/sheet-reconcile/wording';
 
 import RecipeSave from '../../pages/tools/office/excel-merge/RecipeSave';
-import { ToolPilotShare } from '../../components/ToolPilotGuide';
-import { centerHref } from './paths';
 import { MergeError } from '../../pages/tools/office/excel-merge/table';
 import PhotoProof from './PhotoProof';
 import MonthlyDetails from './MonthlyDetails';
@@ -82,30 +79,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const [others, setOthers] = useState<File[]>([]);
   const sortable = replay.active || others.every(file => /\.(?:xlsx|csv)$/i.test(file.name));
   const uploads = pdf.sources.length ? pdf.sources.map(source => source.file) : others;
-  // 旧链接只创建可修改的草稿。导航切换不重读参数，新对话也不恢复已用过的页码。
-  const { state: entry, hash, search } = useLocation();
-  const [sheetPreset, setSheetPreset] = useState(() => readPreset(
-    !replay.active && new URLSearchParams(search).get('view') === 'files' ? hash : ''));
-  const [preset] = useState(() => {
-    if (new URLSearchParams(search).get('view') !== 'files') return '';
-    if (hash === '#desk-monthly-v1') return 'monthly';
-    if (entry?.compare === true || hash === '#desk-check-v1') return 'compare';
-    if (entry?.merge || hash === '#desk-merge-v1') return 'merge';
-    return entry?.pages !== undefined ? entry.pages : deskPages(hash);
-  });
-  const [badPreset, setBadPreset] = useState(preset === null);
-  const [typed, setDraft] = useState<string>(() => {
-    if (preset === 'monthly') return say('生成月报', 'Monthly report');
-    if (preset === 'compare') return say('核对这两份表格', 'Compare two tables');
-    if (preset === 'merge') return say('合并这些 PDF', 'Merge PDFs');
-    if (typeof preset === 'string' && /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(preset))
-      return say('只保留第' + preset + '页', 'Extract pages ' + preset);
-    return '';
-  });
-  // 旧链接只允许在本批确实是表格、本人还没输入时展示可编辑草稿。手填或未知字段不预设任何操作。
-  const draft = !typed && sheetPreset.desk && sheetPreset.key !== null && !replay.active && others.length && sortable
-    ? ['按表头合并', sheetPreset.trim && '去掉文本首尾空格', sheetPreset.key && '按' + sheetPreset.key + '去重'].filter(Boolean).join('，')
-    : typed;
+  const {draft,setDraft,checkType,inCenter,badPreset,setBadPreset,invalidImage,suggested,focus} =
+    useFileDraft(uploads,replay.active,english);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<{ task: FileTask; context: NonNullable<Result['review']> }>();
@@ -132,7 +107,6 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   function clear() {
     cleanup();
     replay.abandon();
-    setSheetPreset(readPreset(''));
     session.current = newSession();
     onActivity(false);
     showWorkbook(undefined); inspect(undefined); pdf.change([]); setBadPreset(false);
@@ -148,7 +122,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   function addFiles(list: FileList | null) {
     if (controller.current || !list?.length) return;
     const additions = Array.from(list);
-    if (sheetPreset.desk && !additions.every(file => /\.(xlsx|csv)$/i.test(file.name))) setSheetPreset(readPreset(''));
+    checkType(additions);
     if (replay.active) {
       replay.reset();
       session.current.extraGoal = undefined;
@@ -301,7 +275,6 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       append({mine:true,text}); append(photo);
       return;
     }
-    if (sheetPreset.desk) setSheetPreset(readPreset(''));
     // 只有本人发送才读取本批材料。规则预览和取舍不拼进下一次模型上下文。
     const month = replay.active && !uploads.length && !!replay.monthRequest(text);
     if (replay.active && (uploads.length || (replay.phase !== 'idle' && replay.phase !== 'done') || month || !state.last)) {
@@ -440,6 +413,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     </>}
     <form className="fc-prompt" onSubmit={e => { e.preventDefault(); submit(); }}>
       {replay.active && <RuleNotice replay={replay} busy={busy} leave={leaveRecipe}/>}
+      {invalidImage && <p className="fc-preset" role="alert">{say('未能读取工作台的压缩设置。请手动核对大小、格式和长边。','Could not read Desk settings. Check the size, format and longest edge.')}</p>}
       {badPreset && <p className="fc-preset" role="alert">{t('pdf:pdfTask.invalidPreset')}</p>}
       {!busy && pdf.sources.length > 0 && <PdfAttachments task={pdf} draft={draft}
         pending={!!session.current.pendingGoal} edit={value => { setBadPreset(false); setDraft(value); }}/>}
@@ -465,15 +439,15 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           <svg viewBox="0 0 24 24"><path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8l7.5-7.5"/></svg>
           <span>{say('添加文件','Add files')}</span>
         </button>
-        {!active && !sheetPreset.desk && !uploads.length && !draft.trim() && <button type="button" className="fc-example" onClick={stageExample}>
+        {!active && !suggested && !uploads.length && !draft.trim() && <button type="button" className="fc-example" onClick={stageExample}>
           <PlayCircleOutline/>{say('体验示例','Try an example')}
         </button>}
-        <textarea autoFocus={entry?.sheets === true || sheetPreset.desk} rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
+        <textarea autoFocus={focus} rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
           placeholder={canRepeat ? say('直接发送沿用上次要求，或写下新要求','Send to reuse the last request, or type a new one') :
             active ? say('继续提问或添加文件','Ask a follow-up or attach files') : uploads.length ? say('告诉我你想要的结果','What would you like to do?') :
               say('拖入文件，或者直接告诉我你想要的结果…','Drop files here, or tell me what you need…')}
           onPaste={e => {if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); }}}
-          onChange={e => {if (sheetPreset.desk) setSheetPreset(readPreset('')); setBadPreset(false); setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
+          onChange={e => {setBadPreset(false); setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault(); if (!e.repeat) submit();
@@ -485,9 +459,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         </button>}
       </div>
     </form>
-    {!active && !uploads.length && new URLSearchParams(search).get('view') === 'files' &&
+    {!active && !uploads.length && inCenter &&
       <div className="fc-links">
-        <ToolPilotShare path={centerHref.slice(1)}/>
+        <FileCenterShare/>
         <a href="https://pingxingxian.space/?pin-tool=file-center" target="_blank" rel="noopener noreferrer"
           aria-describedby="fc-pin-info">{t('toolHeader.pinToDesk')}</a>
         <span id="fc-pin-info" className="px-reader">{t('toolHeader.pinConfirmation')}</span>

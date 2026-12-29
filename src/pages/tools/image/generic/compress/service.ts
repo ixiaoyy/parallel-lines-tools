@@ -241,9 +241,10 @@ export const compressImages = async (
       );
       if (compressed.type !== mime || !compressed.size)
         throw new ImageCompressionError('failed');
-      // 即使结果变大也保留明确选择的格式/尺寸，界面据实际字节提示无收益，不换回不符合尺寸的原图。
+      // 仅无指定参数的自动压缩允许保留原件。显式改尺寸或改格式不能回退。
+      const delivered=execution.preferSmaller && file.type===mime && compressed.size>=file.size ? file : compressed;
       results.push(
-        new File([compressed], outputName(file.name, mime, usedNames), {
+        new File([delivered], outputName(file.name, mime, usedNames), {
           type: mime
         })
       );

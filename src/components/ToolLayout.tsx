@@ -16,7 +16,6 @@ import {
   getToolHref
 } from '@tools/defineTool';
 import { FullI18nKey } from '../i18n';
-import ToolPilotGuide, { publicToolUrl, toolPilotGuide } from './ToolPilotGuide';
 
 export default function ToolLayout({
   children,
@@ -42,10 +41,6 @@ export default function ToolLayout({
 
   const toolTitle = t(i18n!.name);
   const toolDescription = t(i18n!.description);
-  const guide = toolPilotGuide(fullPath);
-  const pilotTitle = guide
-    ? t(`translation:toolPilot.${guide.id}.seoTitle`)
-    : toolTitle;
 
   const related =
     getToolsByCategory([], t).find((category) => category.type === type)
@@ -101,9 +96,8 @@ export default function ToolLayout({
       sx={{ backgroundColor: 'background.default' }}
     >
       <Helmet>
-        <title>{`${pilotTitle} · ${t('translation:hero.brand')}`}</title>
+        <title>{`${toolTitle} · ${t('translation:hero.brand')}`}</title>
         <meta name="description" content={toolDescription} />
-        {guide && <link rel="canonical" href={publicToolUrl(fullPath)} />}
       </Helmet>
       <Box width={{ xs: '94%', md: '85%' }}>
         <ToolHeader
@@ -114,9 +108,8 @@ export default function ToolLayout({
           path={fullPath}
         />
         {children}
-        {guide && <ToolPilotGuide guide={guide} />}
-        {!guide && <Separator backgroundColor="#5581b5" margin="50px" />}
-        {!guide && <Box ref={relatedRef} sx={{ minHeight: 80 }}>
+        <Separator backgroundColor="#5581b5" margin="50px" />
+        <Box ref={relatedRef} sx={{ minHeight: 80 }}>
           {relatedReady && (
             <AllTools
               title={t('translation:toolLayout.allToolsTitle', '', {
@@ -129,7 +122,7 @@ export default function ToolLayout({
               toolCards={otherCategoryTools}
             />
           )}
-        </Box>}
+        </Box>
       </Box>
     </Box>
   );

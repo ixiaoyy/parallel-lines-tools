@@ -201,6 +201,17 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
             for (const ref of step.from) if (!keep.includes(ref)) {batches.delete(ref);files.delete(ref)}
             continue
           }
+          if (batch.over!==undefined && batch.delivery) {
+            const warning=task.english ? 'This image did not reach the target size. Try smaller dimensions or lower quality.' :
+              '这张图片未达到目标大小，可尝试减小尺寸或降低质量。'
+            const problem=failedImage(task,plan,index,sources[batch.over],warning)
+            if (problem.pending) {
+              problem.pending.offer={file:batch.delivery,photos,details:batch.details,text:batch.text}
+              problem.details=[batch.text,...(batch.details ?? []),task.english ? 'To keep these sizes, reply export as is.' :
+                '如需这批文件，可以说「按实际大小导出」。']
+            }
+            return problem
+          }
           result={file:batch.delivery,photos,text:batch.text,details:batch.details}
         } else if (step.op === 'check') {
           const { checkSheets } = await import('./checkSheets')
@@ -296,6 +307,12 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
       const before=formats.slice()
       if (dropping) before.splice(slot,0,format)
       const prior=validatePlan(task.pending.plan,before,pdf)
+      // 没有换件且明确接受实际大小才取回已检查过的候选，不再次调用编码器或模型。
+      if (!action && task.pending.offer && task.pending.index===prior.steps.length-1 &&
+          prior.steps.at(-1)?.op==='compress' && /^(?:按实际大小导出|按现有大小导出|就这样导出|export as is)[。!！]?$/i.test(text.trim())) {
+        const {file,photos,text:summary,details}=task.pending.offer
+        return {file,photos,text:summary,details,plan:prior}
+      }
       if (action==='retry' || action==='replace' || dropping) {
         const revised=dropping ? omitImage(prior,slot) : prior
         if (!revised) throw invalid()

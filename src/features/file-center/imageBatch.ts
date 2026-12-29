@@ -9,7 +9,7 @@ import { preset } from '../../pages/tools/image/generic/resize/dimensions'
 import { imageSpec, type ImageStep } from './imageSpec'
 
 type Photo = {file:File; width:number; height:number}
-type Output = {photos:Photo[]; delivery?:File; text:string; details?:string[]} | {issue:string; failed?:number}
+type Output = {photos:Photo[]; delivery?:File; text:string; details?:string[];over?:number} | {issue:string; failed?:number}
 
 /** 在本机重读导出尺寸，不能把编码器设置值当作成品实际大小。 */
 async function dimensions(file:File,signal:AbortSignal) {
@@ -32,6 +32,8 @@ export async function imageBatch(
   const details:string[]=[]
   const size=(value:number)=> value>=1000 ? (value/1000).toLocaleString('en-US',{maximumFractionDigits:3})+' KB' : value+' B'
   const photos:Photo[]=[]
+  const auto='auto' in spec && spec.auto
+  const over:number[]=[]
   let checking:number|undefined
   let singleDimensions=''
   let bundle:File|undefined
@@ -68,13 +70,14 @@ export async function imageBatch(
         }
         checking=undefined
       }
-      const compressed=await compressImages(input,{...parsed.values,quality:spec.quality ?? 80},{signal,archive:terminal,keepResolution:locked,keepIfFits:spec.quality===undefined})
+      const compressed=await compressImages(input,{...parsed.values,quality:spec.quality ?? 80},{signal,archive:terminal,keepResolution:locked,keepIfFits:spec.quality===undefined,preferSmaller:auto})
       if (!compressed) throw new Error('invalid_file_action')
       for (const [index,file] of compressed.results.entries()) {
         checking=index
         const actual=await dimensions(file,signal)
         const before=locked ? await dimensions(input[index],signal) : null
-        if (file.size>spec.bytes || Math.max(actual.width,actual.height)>edge ||
+        if (!auto && file.size>spec.bytes) over.push(index)
+        if ((!terminal && over.length) || (!auto && Math.max(actual.width,actual.height)>edge) ||
             before && (before.width!==actual.width || before.height!==actual.height)) {
           return {failed:index,issue:say('这张图片未达到目标大小，可尝试减小尺寸或降低质量。','This image did not reach the target size. Try smaller dimensions or lower quality.')}
         }
@@ -88,11 +91,22 @@ export async function imageBatch(
     if (photos.length!==input.length) throw new Error('invalid_file_action')
     const single=photos.length===1
     const summary=single ? singleDimensions : say(photos.length+' 张图片已打包。',photos.length+' images in one ZIP.')
-    const text=spec.op==='compress' && spec.bytes!==undefined && !single
+    let text=spec.op==='compress' && spec.bytes!==undefined && !auto && !single && !over.length
       ? say(photos.length+' 张图片均不超过 '+size(spec.bytes)+'。',photos.length+' images, each ≤ '+size(spec.bytes)+'.') : summary
+    if (spec.op==='compress' && spec.bytes!==undefined && terminal) {
+      const total=input.reduce((n,file)=>n+file.size,0)
+      const bytes=photos.reduce((n,photo)=>n+photo.file.size,0)
+      const saved=Math.floor(100*(1-bytes/total))
+      if (over.length) text=say(photos.length+' 张中有 '+over.length+' 张超过 '+size(spec.bytes)+'。',over.length+' of '+photos.length+' images exceed '+size(spec.bytes)+'.')
+      if (saved>0) text+=' '+say('体积减小 '+saved+'%。','Size reduced by '+saved+'%.')
+      else if (bytes>=total) text+=' '+say('文件没有变小。','No size reduction.')
+      details.unshift(size(total)+' → '+size(bytes))
+      if (photos.some((photo,i)=>photo.file.type==='image/jpeg' && input[i].type==='image/jpeg'))
+        text+=' '+say('JPEG 可能保留拍摄位置等 EXIF 信息。','JPEG may retain EXIF information including location.')
+    }
     const delivery=!terminal ? undefined : single ? photos[0].file :
       bundle && new File([bundle],say('图片 · '+photos.length+' 张.zip',bundle.name),{type:'application/zip'})
-    return {photos,text,details:single ? undefined : details,delivery}
+    return {photos,text,details:details.length>1 ? details : undefined,delivery,over:over[0]}
   } catch (error) {
     signal.throwIfAborted()
     if (error instanceof ResizeError) return {issue:resizeLabels(say)[error.issue]}

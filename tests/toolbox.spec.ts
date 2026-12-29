@@ -98,18 +98,18 @@ test('Markdown 真实DOCX、远程图片隔离、设置变更使旧下载失效'
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
-test('图片批量重名ZIP、真实WebP尺寸与结果过期', async ({ page }) => {
+test('图片批量重名ZIP、真实WebP尺寸与新旧版本隔离', async ({ page }) => {
   await page.goto('/image-generic/compress');
   const png = await fixture(page, 'image/png');
-  await page.locator('input[type=file]').setInputFiles([
+  await page.locator('.file-center input[type=file]').setInputFiles([
     { name: '同名.png', mimeType: 'image/png', buffer: png },
     { name: '同名.png', mimeType: 'image/png', buffer: png }
   ]);
-  await page.getByLabel(image.outputFormat).click();
-  await page.getByRole('option', { name: 'WebP', exact: true }).click();
-  await page.getByLabel(image.maxEdge).fill('128');
-  await page.getByRole('button', { name: image.start, exact: true }).click();
-  const zipButton = page.getByRole('button', { name: image.downloadZip, exact: true });
+  const field=page.getByRole('textbox',{name:'消息'});
+  await expect(field).toHaveValue('压缩图片');
+  await field.fill('压到每张 200 KB，转成 WebP，长边不超过 128 像素');
+  await field.press('Enter');
+  const zipButton = page.locator('.fc-download');
   await expect(zipButton).toBeVisible();
   const downloaded = page.waitForEvent('download'); await zipButton.click();
   const data = await bytes(await downloaded); const zip = await JSZip.loadAsync(data);
@@ -125,7 +125,11 @@ test('图片批量重名ZIP、真实WebP尺寸与结果过期', async ({ page })
   }
   await fs.writeFile('docs/evidence/browser-images.zip', data);
   await page.screenshot({ path: 'docs/evidence/candidate-image-desktop.png', fullPage: true });
-  await page.getByLabel(image.maxEdge).fill('120');
+  await field.fill('长边不超过120像素');
+  await field.press('Enter');
+  await expect(zipButton).toHaveCount(2);
+  await expect(zipButton.last()).toContainText('第 2 版');
+  await page.getByRole('button',{name:'新对话'}).click();
   await expect(zipButton).toHaveCount(0);
   await page.setViewportSize({ width: 375, height: 812 });
   await page.screenshot({ path: 'docs/evidence/candidate-image-mobile.png' });
@@ -135,26 +139,31 @@ test('图片批量重名ZIP、真实WebP尺寸与结果过期', async ({ page })
 test('JPEG透明度提示、PNG/JPEG可重新打开、损坏文件与重置', async ({ page }) => {
   await page.goto('/image-generic/compress');
   const png = await fixture(page, 'image/png');
-  await page.locator('input[type=file]').setInputFiles({ name: '透明.png', mimeType: 'image/png', buffer: png });
-  await page.getByLabel(image.outputFormat).click(); await page.getByRole('option', { name: 'JPEG', exact: true }).click();
-  await expect(page.getByRole('button', { name: image.start, exact: true })).toBeDisabled();
-  await page.getByRole('checkbox', { name: image.jpegConsent }).check();
-  await page.getByRole('button', { name: image.start, exact: true }).click();
-  const button = page.getByRole('button', { name: image.download, exact: true }); await expect(button).toBeVisible();
+  await page.locator('.file-center input[type=file]').setInputFiles({ name: '透明.png', mimeType: 'image/png', buffer: png });
+  const field=page.getByRole('textbox',{name:'消息'});
+  const ask=async (text:string)=>{await field.fill(text);await field.press('Enter')};
+  const button=page.locator('.fc-download');
+  await ask('转为JPEG');
+  await expect(page.getByText(/JPEG 不支持透明背景/)).toBeVisible();
+  await expect(button).toHaveCount(0);
+  await ask('确认');
+  await expect(button).toBeVisible();
   const event = page.waitForEvent('download'); await button.click(); const data = await bytes(await event);
   expect(data.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
   expect(await decodeDimensions(page, data, 'image/jpeg')).toEqual([256, 128]);
-  await page.getByRole('button', { name: image.reset, exact: true }).click();
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
   const jpg = await fixture(page, 'image/jpeg');
-  await page.locator('input[type=file]').setInputFiles({ name: '照片.jpg', mimeType: 'image/jpeg', buffer: jpg });
-  await page.getByLabel(image.outputFormat).click(); await page.getByRole('option', { name: 'PNG', exact: true }).click();
-  await page.getByRole('button', { name: image.start, exact: true }).click(); await expect(button).toBeVisible();
+  await page.locator('.file-center input[type=file]').setInputFiles({ name: '照片.jpg', mimeType: 'image/jpeg', buffer: jpg });
+  await ask('转成PNG');
+  await expect(button).toBeVisible();
   const next = page.waitForEvent('download'); await button.click(); const data2 = await bytes(await next);
   expect(data2.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   expect(await decodeDimensions(page, data2, 'image/png')).toEqual([256, 128]);
-  await page.locator('input[type=file]').setInputFiles({ name: '坏图.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
+  await page.locator('.file-center input[type=file]').setInputFiles({ name: '坏图.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
+  await ask('压缩图片');
   await expect(page.getByText(image.errors.invalidImage, { exact: true })).toBeVisible();
-  await expect(button).toHaveCount(0);
+  await expect(button).toHaveCount(1);
+  await expect(button).toContainText('第 1 版');
 });
 
 test('代码编辑器和PDF Blob预览只加载本地资源', async ({ page }) => {
@@ -212,18 +221,23 @@ test('真实JPEG的EXIF保留与批量取消', async ({ page }) => {
   const payload = Buffer.concat([Buffer.from('Exif\0\0'), tiff]); const marker = Buffer.alloc(4);
   marker[0] = 0xff; marker[1] = 0xe1; marker.writeUInt16BE(payload.length + 2, 2);
   const photo = Buffer.concat([jpeg.subarray(0, 2), marker, payload, jpeg.subarray(2)]);
-  await page.locator('input[type=file]').setInputFiles({ name: 'metadata.jpg', mimeType: 'image/jpeg', buffer: photo });
-  await page.getByRole('button', { name: image.start, exact: true }).click();
-  const button = page.getByRole('button', { name: image.download, exact: true }); await expect(button).toBeVisible();
+  await page.locator('.file-center input[type=file]').setInputFiles({ name: 'metadata.jpg', mimeType: 'image/jpeg', buffer: photo });
+  const field=page.getByRole('textbox',{name:'消息'});
+  await field.fill('压到每张 200KB，质量 80%');
+  await field.press('Enter');
+  const button=page.locator('.fc-download');
+  await expect(button).toBeVisible();
+  await expect(page.getByText(/EXIF/)).toBeVisible();
   const event = page.waitForEvent('download'); await button.click(); const output = await bytes(await event);
   expect(output.includes(Buffer.from('toolbox-fixture'))).toBe(true);
   expect(await decodeDimensions(page, output, 'image/jpeg')).toEqual([256, 128]);
-  await page.getByRole('button', { name: image.reset, exact: true }).click();
+  await page.getByRole('button', { name: '新对话', exact: true }).click();
   const png = await fixture(page, 'image/png');
-  await page.locator('input[type=file]').setInputFiles(Array.from({ length: 20 }, (_, i) => ({ name: `batch-${i}.png`, mimeType: 'image/png', buffer: png })));
-  await page.getByRole('button', { name: image.start, exact: true }).click();
-  await page.getByRole('button', { name: image.cancel, exact: true }).click();
-  await expect(page.getByText(image.errors.cancelled, { exact: true })).toBeVisible();
+  await page.locator('.file-center input[type=file]').setInputFiles(Array.from({ length: 20 }, (_, i) => ({ name: `batch-${i}.png`, mimeType: 'image/png', buffer: png })));
+  await field.fill('把图片长边不超过180像素');
+  await field.press('Enter');
+  await page.getByRole('button',{name:'停止'}).click();
+  await expect(page.getByText('已停止',{exact:true})).toBeVisible();
   await expect(button).toHaveCount(0);
-  await expect(page.getByRole('button', { name: image.downloadZip, exact: true })).toHaveCount(0);
+  await expect(page.locator('a[download$=".zip"]')).toHaveCount(0);
 });

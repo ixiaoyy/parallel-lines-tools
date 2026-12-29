@@ -1,23 +1,18 @@
 import { expect, test } from '@playwright/test';
 
-const cases = [
-  { path: '/image-generic/compress', title: '在线图片压缩', related: '裁剪图片', href: '/image-generic/crop' }
-];
-
-for (const item of cases) {
-  test(item.title, async ({ page }) => {
+test('旧压缩链接转入文件中心，分享不带入参数或对话', async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem('lang', 'zh');
       Object.defineProperty(navigator, 'clipboard', {
         value: { writeText: async (url: string) => { window.sessionStorage.setItem('test-copy', url); } }
       });
     });
-    await page.goto(item.path + '?draft=hiddendata#test');
-    await expect(page).toHaveTitle(new RegExp(item.title));
-    const url = 'https://tools.pingxingxian.space' + item.path;
+    await page.goto('/image-generic/compress?draft=hiddendata#test');
+    await expect(page).toHaveTitle(/文件处理中心/);
+    const url = 'https://tools.pingxingxian.space/?view=files';
     await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', url);
-    await expect(page.getByRole('region', { name: '使用示例' }).getByRole('link', { name: item.related }))
-      .toHaveAttribute('href', item.href);
+    await expect(page.locator('main a[href="/image-generic/compress"]')).toHaveCount(0);
+    await expect(page.getByRole('textbox',{name:'消息'})).toHaveValue('');
     await page.getByRole('button', { name: '复制工具链接' }).click();
     await expect(page.getByText('已复制工具链接')).toBeVisible();
     expect(await page.evaluate(() => sessionStorage.getItem('test-copy'))).toBe(url);
@@ -29,4 +24,3 @@ for (const item of cases) {
     await expect(fallback).toBeFocused();
     await expect(fallback).toHaveValue(url);
   });
-}
