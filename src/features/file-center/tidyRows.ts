@@ -31,7 +31,7 @@ export function tidy(data: Records, key: string, trim: boolean, choice: Choice):
   const book = {
     headers: [...data.headers, ''],
     rows: data.entries.map((entry, i) => [...entry.cells, { value: i }]),
-    origins: data.entries.map((_, i) => ({ line: i })),
+    origins: data.entries.map((entry, i) => ({ line: i, issue:entry.location?.issue })),
     formulasWithoutValue: 0
   }
   const report = review(book, key, trim, choice.policy ?? 'ask')
@@ -51,7 +51,16 @@ export function tidy(data: Records, key: string, trim: boolean, choice: Choice):
 
   // 每条被折叠的记录仍可在来源表核对；不把缺键行和重复行混为一类。
   const history = data.entries.map(entry => entry.audit?.slice() ?? [])
+  const removed = data.entries.map(entry => entry.removed?.slice() ?? [])
   for (const note of report.notes) {
+    // 读取器已经登记公式和错误单元格；它们不属于空键。
+    if (note.reason === 'formula' || note.reason === 'cellError') continue
+    const location = data.entries[note.line].location
+    if (note.retainedIndex !== undefined && location) {
+      removed[note.retainedIndex].push({
+        location, cells:note.row.slice(0,-1), reason:note.reason === 'conflict' ? 'conflict' : 'same'
+      }, ...removed[note.line])
+    }
     const audit = history[note.retainedIndex ?? note.line]
     if (note.removed) audit.push(...history[note.line])
     const action = note.removed ? '排除' : '保留'
@@ -65,7 +74,8 @@ export function tidy(data: Records, key: string, trim: boolean, choice: Choice):
     headers:data.headers,
     entries:report.result.rows.map((cells, i) => ({
       cells: cells.slice(0, -1), origins:data.entries[report.origins[i].line].origins,
-      audit: history[report.origins[i].line]
+      audit: history[report.origins[i].line], location:data.entries[report.origins[i].line].location,
+      removed:removed[report.origins[i].line]
     }))
   }
 }

@@ -24,7 +24,7 @@ const hasValue = (cell: CellObject | undefined) =>
   cell?.v !== undefined && cell.v !== null && cell.v !== '';
 
 /** Excel 只读首张表，CSV 不猜测数据类型；两者都记录原始行号。 */
-async function readTable(file: InputFile, inspectCells = false): Promise<ReadTable> {
+async function readTable(file: InputFile, inspectCells: boolean | 'merge' = false): Promise<ReadTable> {
   const buffer = await file.arrayBuffer();
   if (/\.csv$/i.test(file.name)) return readCsv(buffer, file.name);
   const start = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
@@ -100,7 +100,7 @@ async function readTable(file: InputFile, inspectCells = false): Promise<ReadTab
       const cell = getCell(r, c);
       if (cell?.f) nonempty = true;
       // 核对不把公式缓存或解析器补出的值当原始事实，单独记录受影响的列。
-      if (inspectCells && (cell?.f || cell?.F || cell?.t === 'e')) {
+      if (inspectCells === true && (cell?.f || cell?.F || cell?.t === 'e')) {
         nonempty = true;
         const hasError = cell.t === 'e' && (!(cell.f || cell.F) || hasValue(cell));
         (origin.diagnostics ??= []).push({ column: c - left, issue: hasError ? 'cellError' : 'formula' });
@@ -108,7 +108,8 @@ async function readTable(file: InputFile, inspectCells = false): Promise<ReadTab
         continue;
       }
       if (!hasValue(cell)) {
-        if (cell?.f && cell.v == null) {
+        if ((cell?.f || (inspectCells && cell?.F)) && cell?.v == null) {
+          nonempty = true;
           formulasWithoutValue++;
           origin.issue = 'formula';
         }
@@ -151,12 +152,12 @@ async function readTable(file: InputFile, inspectCells = false): Promise<ReadTab
   return { headers, rows, origins, formulasWithoutValue };
 }
 
-/** 核对单表，保留逐列异常；两份同名文件可分别放进 A、B。 */
-export async function readSourceTable(file: InputFile): Promise<SourceTable> {
+/** 默认核对逐列记录公式和错误；合并及月报采用原合并口径，只使用已存结果，缺缓存或错误标记整行。 */
+export async function readSourceTable(file: InputFile, mode: 'compare' | 'merge' = 'compare'): Promise<SourceTable> {
   if (!/\.(xlsx|csv)$/i.test(file.name)) throw new MergeError('fileType', { file: file.name });
   if (file.size > limits.bytes) throw new MergeError('fileSize');
   if (!file.size) throw new MergeError('noSheet', { file: file.name });
-  return { ...await readTable(file, true), filename: file.name };
+  return { ...await readTable(file, mode === 'merge' ? 'merge' : true), filename: file.name };
 }
 
 /** 一次读取，后续调整映射和去重不重新解压工作簿。单文件可单独清洗。 */

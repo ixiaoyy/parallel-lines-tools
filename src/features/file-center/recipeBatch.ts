@@ -4,12 +4,15 @@ import { auditSheet } from '../../pages/tools/office/excel-merge/auditSheet'
 import type { useMergeLabels } from '../../pages/tools/office/excel-merge/useMergeLabels'
 import { compareRecipeHeaders, readSheetRecipe, type SheetRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
 import { confirmsExport, decisionFor } from './mergeDecision'
+import type { MonthlyStep } from './monthlyIntent'
+import type { MonthResult } from './monthlyRows'
 
 type Labels = ReturnType<typeof useMergeLabels>
 type Change = ReturnType<typeof compareRecipeHeaders>[number]
 type Report = ReturnType<typeof review>
-export type ReplayRequest = { text: string; batch?: { files: File[]; recipe: SheetRecipe; labels: Labels } }
+export type ReplayRequest = { text: string; batch?: { files: File[]; recipe: SheetRecipe; labels: Labels }; month?: MonthlyStep; english?: boolean }
 export type ReplayResult =
+  | { kind:'month'; output:MonthResult; step:MonthlyStep }
   | { kind:'changed'; changes: Change[] }
   | { kind:'preview'; conflicts: number; count: number; removed: number; anomalies: number; blanks: number;
       details: string[]; page: number; pages: number; policy: Policy }
@@ -47,7 +50,7 @@ export function recipeBatch() {
   let policy: Policy = 'ask'
   let page = 0
 
-  return async ({batch, text}: ReplayRequest): Promise<ReplayResult> => {
+  return async ({batch, text, month, english}: ReplayRequest): Promise<ReplayResult> => {
     if (batch) {
       const checked = readSheetRecipe(batch.recipe)
       if (!checked || tables) throw new Error('invalid_recipe')
@@ -66,6 +69,13 @@ export function recipeBatch() {
       aligned = alignTables(tables, columns, labels.source)
       report = review(aligned, recipe.key, recipe.trim, 'ask')
     } else if (report) {
+      // 不允许未处理的冲突进入月报，按已核对的映射、顺序和取舍汇总。
+      if (month && !report.needsDecision) {
+        const { monthlyReport } = await import('./monthlyRows')
+        const snapshot = report
+        const output = await monthlyReport(snapshot.result.headers.slice(0,-1), () => snapshot, month, !!english)
+        return {kind:'month', output, step:month}
+      }
       const decision = decisionFor(text)
       if ((decision === 'first' || decision === 'last' || decision === 'all') && report.conflicts) {
         policy = decision

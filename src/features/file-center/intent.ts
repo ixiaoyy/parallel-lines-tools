@@ -1,6 +1,7 @@
 import type { RecordStep } from './recordStep'
 import { pdfInputs } from './toPdf'
 import { tablePlan } from './mergeIntent'
+import { monthlyPlan } from './monthlyIntent'
 
 export type Check = {
   keys: [string, string][]; values: [string, string][] | 'common'
@@ -167,6 +168,8 @@ function placement(part: string) {
 
 /** 将明确要求编译为依赖前一步成品的操作，首个与后续文件共用同一格式校验。 */
 export function localPlan(text: string, formats: string[], last: string | null, previous?: Plan): Plan | undefined {
+  const report = monthlyPlan(text, formats, previous)
+  if (report) return report
   const stack = tablePlan(text, formats)
   if (stack) return stack
   if (ambiguousPages(text)) return

@@ -20,9 +20,11 @@ import type { SheetCheckError, SheetInspection } from './checkSheets';
 import { issueLabel } from '../../pages/tools/office/sheet-reconcile/wording';
 
 import RecipeSave from '../../pages/tools/office/excel-merge/RecipeSave';
+import MonthlyDetails from './MonthlyDetails';
 const SheetDetails = lazy(() => import('./SheetDetails'));
 
 type Turn = {
+  monthly?: Parameters<NonNullable<FileTask['monthly']>>[0];
   recipe?: Result['recipe'];
   alert?: boolean;
   inspection?: SheetInspection;
@@ -89,6 +91,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     !replay.active && new URLSearchParams(search).get('view') === 'files' ? hash : ''));
   const [preset] = useState(() => {
     if (new URLSearchParams(search).get('view') !== 'files') return '';
+    if (hash === '#desk-monthly-v1') return 'monthly';
     if (entry?.compare === true || hash === '#desk-check-v1') return 'compare';
     if (entry?.merge || hash === '#desk-merge-v1') return 'merge';
     return entry?.pages !== undefined ? entry.pages : deskPages(hash);
@@ -97,6 +100,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const [draft, setDraft] = useState<string>(() => {
     if (sheetPreset.desk && sheetPreset.key !== null) return ['按表头合并',
       sheetPreset.trim && '去掉文本首尾空格', sheetPreset.key && '按' + sheetPreset.key + '去重'].filter(Boolean).join('，');
+    if (preset === 'monthly') return say('生成月报', 'Monthly report');
     if (preset === 'compare') return say('核对这两份表格', 'Compare two tables');
     if (preset === 'merge') return say('合并这些 PDF', 'Merge PDFs');
     if (typeof preset === 'string' && /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(preset))
@@ -189,13 +193,14 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     setBusy(true); setReview(undefined);
     let timer: number | undefined;
     let snapshot: SheetInspection | undefined;
+    let monthly: Turn['monthly'];
     try {
       const decision = context ? await requestFileReview(context, signal) : undefined;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       timer = window.setTimeout(() => operation.abort(), 120000);
-      const result = replayFiles ? await replay.run(replayFiles, task.text, signal)
+      const result = replayFiles ? await replay.run(replayFiles, task.text, signal, data => { monthly = data; })
         : await saveDraft(pdf, { ...task, decision }, signal)
-        ?? await executeTask({ ...task, decision, inspect: value => { snapshot = value; } }, signal);
+        ?? await executeTask({ ...task, decision, inspect: value => { snapshot = value; }, monthly: data => { monthly = data; } }, signal);
       if (controller.current !== operation) return;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       // 正常返回的成品、追问或授权均由会话接管原件。导出失败或取消时保留附件供修正。
@@ -211,10 +216,10 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         session.current.previous = result.plan;
         const url = URL.createObjectURL(file);
         urls.current.push(url);
-        append({ text:result.text, details:result.details, inspection:snapshot, recipe:result.recipe, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
+        append({ text:result.text, details:result.details, monthly, inspection:snapshot, recipe:result.recipe, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
       } else {
         if (context && !result.pending) session.current.messages.push('助手：' + result.text);
-        append({ text:result.text, details:result.details });
+        append({ text:result.text, details:result.details, monthly });
       }
     } catch (err) {
       if (controller.current === operation) {
@@ -251,7 +256,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     const state = session.current;
     if (sheetPreset.desk) setSheetPreset(readPreset(''));
     // 只有本人发送才读取本批材料。规则预览和取舍不拼进下一次模型上下文。
-    if (replay.active && (uploads.length || replay.phase !== 'idle' || !state.last)) {
+    const month = replay.active && !uploads.length && !!replay.monthRequest(text);
+    if (replay.active && (uploads.length || (replay.phase !== 'idle' && replay.phase !== 'done') || month || !state.last)) {
       if (uploads.length) {
         session.current = { ...newSession(), files:uploads };
         setOthers([]);
@@ -271,7 +277,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       }
       // 新材料与新条件同时到达，或预览后改变要求时，不擅自丢掉条件或套用旧策略。
       const cancel = decisionFor(text) === 'cancel';
-      const previewReply = replay.phase === 'preview' && (decisionFor(text) || confirmsExport(text));
+      const previewReply = month || replay.phase === 'preview' && (decisionFor(text) || confirmsExport(text));
       if (current.files.length && text && !cancel && !original && (current.extraGoal || (!previewReply && replay.phase !== 'changed'))) {
         current.extraGoal ??= text;
         append({text:say('要按原规则预览，还是只按这次的新要求处理？请回复「按原规则」或「按新要求」。',
@@ -282,6 +288,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       void execute({ files:current.files, text, messages:[], english }, undefined, original ? current.files : uploads);
       return;
     }
+    // 离开已导出的合并快照时不再让后续问题误用旧批次。
+    if (replay.phase === 'done') replay.reset();
     // 先说追加、下一条再发附件时，不能把已处理过的原件重复拼入上一版。
     const waitingForAddition = !uploads.length && state.last?.type === 'application/pdf' &&
       !!state.previous && continuesPdf(text);
@@ -359,6 +367,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           {turn.recipe && <div className="fc-rule-save">
             <RecipeSave recipe={turn.recipe} zh={!english}/>
           </div>}
+          {turn.monthly && <MonthlyDetails data={turn.monthly} zh={!english}/>}
           {turn.inspection && <button className="fc-preview" type="button" onClick={() => inspect(turn.inspection)}>
             {say('查看核对明细','Review differences')}
           </button>}

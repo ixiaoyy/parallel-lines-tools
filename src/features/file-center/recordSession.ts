@@ -2,7 +2,7 @@ import type { RecordStep } from './recordStep'
 import type { Command, Output } from './records'
 
 /** 只有计划实际读记录时才创建线程。整个计划共享一个截止时间，取消或结束后不保留记录。 */
-export function recordSession(signal: AbortSignal) {
+export function recordSession(signal: AbortSignal, mergeCells = false, english = false) {
   const deadline = Date.now() + 120000
   let worker: Worker | undefined
   const close = () => worker?.terminate()
@@ -26,7 +26,7 @@ export function recordSession(signal: AbortSignal) {
       signal.addEventListener('abort', abort, { once: true })
       channel.onmessage = ({ data }) => finish(data)
       channel.onerror = channel.onmessageerror = abort
-      try { channel.postMessage({ id, inputs, step, keep, choice } satisfies Command) }
+      try { channel.postMessage({ id, inputs, step, keep, choice, mergeCells, english } satisfies Command) }
       catch { finish() }
     })
   }

@@ -3,19 +3,16 @@ import { Alert, Box, Button, Paper, Stack, TextField, Typography } from '@mui/ma
 import { analyze, type Analysis, type Columns, type Reviewed } from './monthly';
 import Report from './Report';
 
-/** 只有唯一、明确的候选才预填，重名或缺少列时让用户选择。 */
-function suggest(names: string[], pattern: RegExp, none = -1) {
-  const matches = names.map((name, i) => pattern.test(name) ? i : -1).filter(i => i >= 0);
-  return matches.length === 1 ? matches[0] : none;
-}
+import { suggestColumns } from './columns';
 
 /** 在已确认的合并、清洗结果上选择统计口径。改列即卸载旧报告和解读通道。 */
 export default function AnalysisPanel({ data, zh }: { data: Reviewed; zh: boolean }) {
   const names = data.result.headers.slice(0, -1);
   const msg = (cn: string, en: string) => zh ? cn : en;
-  const [date, setDate] = useState(() => suggest(names, /^(日期|销售日期|月份|交易日期|订单日期|下单日期|年月|date|month|order date|下单时间|订单时间|交易时间|销售时间|order time)$/i));
-  const [group, setGroup] = useState(() => suggest(names, /^(商品|商品名称|商品编号|商品名|产品|产品名称|品类|项目|部门|分类|product|item|sku|group|category)$/i, -2));
-  const [amount, setAmount] = useState(() => suggest(names, /^(金额|销售额|销售金额|收入|支出|费用|实付金额|金额\(元\)|金额（元）|sales|amount|revenue)$/i));
+  const [initial] = useState(() => suggestColumns(names));
+  const [date, setDate] = useState(initial.date);
+  const [group, setGroup] = useState(initial.group);
+  const [amount, setAmount] = useState(initial.amount);
   const [report, setReport] = useState<Analysis>();
   const [error, setError] = useState('');
   const chosen = date >= 0 && group >= -1 && amount >= 0;

@@ -69,7 +69,7 @@ function previous(month: string) {
 }
 
 /** 以来源行和确认后的字段为唯一计算依据，预览与导出共用顺序和金额。 */
-export function analyze(data: Reviewed, columns: Columns) {
+export function analyze(data: Pick<Reviewed, 'result' | 'origins' | 'input' | 'removed' | 'notes' | 'needsDecision'>, columns: Columns) {
   const { date, group, amount } = columns;
   if (data.needsDecision || date < 0 || amount < 0 || group < -1 ||
       Math.max(date, group, amount) >= data.result.headers.length - 1 ||

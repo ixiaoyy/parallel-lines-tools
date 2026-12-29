@@ -33,7 +33,20 @@ export default function Preview({ sheet, title, notes }: { sheet: SheetData; tit
       <TableContainer tabIndex={0} role="region" aria-label={title}
         sx={{ overflowX: 'auto', maxWidth: '100%', maxHeight: 460 }}>
         <Table stickyHeader size="small" sx={{
-          '& td, & th': { minWidth: 105, maxWidth: 310, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }
+          '& td, & th': { minWidth: 105, maxWidth: 310, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' },
+          // 月报在窄屏逐条标出字段含义，原行与排除原因不再分处滚动区域两端。
+          '.monthly-report &': {
+            '@media (max-width: 700px)': {
+              display: 'block',
+              '& thead': { position:'absolute', clipPath:'inset(50%)', width:1, height:1, overflow:'hidden' },
+              '& tbody': { display:'block' },
+              '& tbody tr': { display:'grid', gridTemplateColumns:'repeat(2,minmax(0,1fr))', gap:1, p:1.5 },
+              '& tbody tr + tr': { borderTop:1, borderColor:'divider' },
+              '& tbody td': { minWidth:0, maxWidth:'none', p:0, border:0 },
+              '& tbody td:last-child:nth-child(odd)': { gridColumn:'1/-1' },
+              '& tbody td::before': { content:'attr(data-label)', display:'block', fontSize:12, color:'text.secondary' }
+            }
+          }
         }}>
           <TableHead>
             <TableRow>
@@ -47,7 +60,7 @@ export default function Preview({ sheet, title, notes }: { sheet: SheetData; tit
                   // 核对表在原列前附加了原因、处理和来源行；页偏移只用于定位原记录。
                   const marked = notes?.[offset + i].differences?.has(j - 3);
                   return (
-                    <TableCell key={j} sx={marked ? { bgcolor: 'action.selected', fontWeight: 700 } : {}}>
+                    <TableCell key={j} data-label={sheet.headers[j]} sx={marked ? { bgcolor: 'action.selected', fontWeight: 700 } : {}}>
                       {previewValue(cell)}
                       {marked && cell && (
                         <Typography display="block" variant="caption" color="text.secondary">

@@ -1,7 +1,8 @@
+import { monthlyReply, type MonthlyStep } from './monthlyIntent'
 import type { Plan } from './intent'
 import type { Choice, Conflict, Resolution } from './tidyRows'
 
-export type PendingMerge = { plan: Plan; index: number; page: number; choices: Record<number, Resolution>; missingKey?: boolean }
+export type PendingMerge = { plan: Plan; index: number; page: number; choices: Record<number, Resolution>; missingKey?: boolean; monthly?: MonthlyStep }
 export type Answers = { choices: PendingMerge['choices']; focus?: number; page?: number }
 
 /** 只把整句确认当作对当前预览的导出授权，不截掉额外要求。 */
@@ -24,11 +25,17 @@ export function decisionFor(text: string) {
 /** 跨窗接续时重新验证每个已确认步骤的位置；计划不包含答案，换批重跑必须重新判断。 */
 export function answerFor(pending: PendingMerge, plan: Plan, text: string): Answers {
   const { index, page, choices } = pending
-  if (!Number.isInteger(index) || plan.steps[index]?.op !== 'tidy' || !Number.isSafeInteger(page) || page < 0 ||
+  if (!Number.isInteger(index) || plan.steps[index]?.op !== (pending.monthly ? 'monthly' : 'tidy') || !Number.isSafeInteger(page) || page < 0 ||
       !choices || typeof choices !== 'object' || Array.isArray(choices) ||
       Object.entries(choices).some(([key, choice]) => !/^[0-7]$/.test(key) || Number(key) >= index ||
         plan.steps[Number(key)]?.op !== 'tidy' || !['first','last','all'].includes(choice))) {
     throw new Error('invalid_file_action')
+  }
+  if (pending.monthly) {
+    const step = plan.steps[index]
+    if (step.op !== 'monthly') throw new Error('invalid_file_action')
+    plan.steps[index] = monthlyReply(text, step, pending.monthly) ?? step
+    return { choices }
   }
   const action = decisionFor(text)
   if (pending.missingKey) {

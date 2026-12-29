@@ -1,29 +1,41 @@
 import { limits as documentLimits, readDocument } from '../documents/source'
 import { exportWorkbook, limits, previewValue, readSourceTable } from '../../pages/tools/office/excel-merge/service'
-import type { Row } from '../../pages/tools/office/excel-merge/table'
+import type { Row, CellIssue } from '../../pages/tools/office/excel-merge/table'
 import type { RecordStep } from './recordStep'
 import { rename, tidy, type Choice, type Conflict, type Audit } from './tidyRows'
 
-type Entry = { cells: Row; origins: string[]; audit?: Audit[] }
+export type Location = { file: string; line: number; issue?: CellIssue }
+type Entry = {
+  cells: Row; origins: string[]; audit?: Audit[]
+  location?: Location; removed?: { cells: Row; location: Location; reason:'same' | 'conflict' }[]
+}
 export type Records = { headers: string[]; entries: Entry[] }
 type Input = { ref: string; file?: File }
-export type Command = { id: string; step: RecordStep; inputs: Input[]; keep: string[]; choice?: Choice }
+export type Command = { id: string; step: RecordStep; inputs: Input[]; keep: string[]; choice?: Choice; mergeCells?: boolean; english?: boolean }
 export type Output = {
   file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[]
+  monthly?: import('./monthlyRows').MonthResult
   sourceColumns?: [string, string[]][]
 }
 const invalid = () => new Error('invalid_file_action')
 
 /** 同一份材料的每条记录附原行或页段。拒绝无法核实的单元格和读不完整的文字层。 */
-async function read(file: File, ref: string): Promise<Records> {
+async function read(file: File, ref: string, mergeCells = false): Promise<Records> {
   const source = ref === 'last' ? '上一版' : ref.startsWith('f') ? '第 ' + ref.slice(1) + ' 份' : '中间文件 ' + ref.slice(1)
   const label = source + ' · ' + file.name
   if (/\.(csv|xlsx)$/i.test(file.name)) {
-    const sheet = await readSourceTable(file)
-    if (sheet.origins.some(origin => origin.issue || origin.diagnostics?.length)) throw invalid()
+    const sheet = await readSourceTable(file, mergeCells ? 'merge' : 'compare')
+    if (!mergeCells && sheet.origins.some(origin => origin.issue || origin.diagnostics?.length)) throw invalid()
     return {
       headers: sheet.headers,
-      entries: sheet.rows.map((cells, i) => ({ cells, origins: [label + ' · 第 ' + sheet.origins[i].line + ' 行'] }))
+      entries: sheet.rows.map((cells, i) => {
+        const { line, issue } = sheet.origins[i]
+        const source = label + ' · 第 ' + line + ' 行'
+        return {
+          cells, origins:[source], location:{file:label, line, issue},
+          audit:issue ? [{source, action:'保留',field:'',key:'',reason:issue === 'formula' ? '无缓存公式' : '错误单元格', values:''}] : undefined
+        }
+      })
     }
   }
   const doc = await readDocument(file, () => {})
@@ -41,14 +53,17 @@ async function read(file: File, ref: string): Promise<Records> {
 /** 先对齐实际列名再拼接。多次引用同一分支也受行、列、单元格和来源数量约束。 */
 function combine(parts: Records[]): Records {
   const headers = [...new Set(parts.flatMap(part => part.headers))]
-  const rows = parts.reduce((sum, part) => sum + part.entries.length, 0)
-  const sources = parts.reduce((sum, part) => part.entries.reduce((n, row) => n + row.origins.length, sum), 0)
-  if (headers.length > limits.columns || rows > limits.rows || sources > limits.rows ||
-      rows * headers.length > limits.cells) throw invalid()
+  // 还要重新对齐移出行以备追溯，按实际展开的行数计算单元格预算。
+  const sources = parts.reduce((sum, part) => part.entries.reduce((n, row) => n + Math.max(row.origins.length, 1 + (row.removed?.length ?? 0)), sum), 0)
+  if (headers.length > limits.columns || sources > limits.rows || sources * headers.length > limits.cells) throw invalid()
   const entries: Entry[] = []
   for (const part of parts) {
     const indexes = headers.map(name => part.headers.indexOf(name))
-    for (const row of part.entries) entries.push({ ...row, cells: indexes.map(i => row.cells[i] ?? null) })
+    // 分支先去重再汇合时，移出行也要跟随列顺序，不能用新列位回查旧值。
+    const reorder = (cells: Row) => indexes.map(i => cells[i] ?? null)
+    for (const row of part.entries) entries.push({
+      ...row, cells:reorder(row.cells), removed:row.removed?.map(old => ({...old, cells:reorder(old.cells)}))
+    })
   }
   return { headers, entries }
 }
@@ -72,15 +87,24 @@ function filter(data: Records, step: Extract<RecordStep, { op: 'filter' }>): Rec
 /** 整行按值、类型及日期格式精确去重，不修改其他分支，保留所有原始位置。 */
 function unique(data: Records): Records {
   const rows = new Map<string, Entry>()
-  for (const { cells, origins, audit } of data.entries) {
+  const entries: Entry[] = []
+  for (const row of data.entries) {
+    // 缺缓存公式或错误值不能因为空白看起来相同就被折叠。
+    if (row.location?.issue) { entries.push(row); continue }
+    const { cells, origins, audit } = row
     const key = JSON.stringify(cells.map(cell => cell && [cell.value, cell.dateFormat]))
     const first = rows.get(key)
     if (first) {
       first.origins.push(...origins)
       if (audit) (first.audit ??= []).push(...audit)
-    } else rows.set(key, { cells, origins: [...origins], audit: audit?.slice() })
+      if (row.location) (first.removed ??= []).push({cells,location:row.location,reason:'same'}, ...(row.removed ?? []))
+    } else {
+      const entry = { ...row, origins: [...origins], audit: audit?.slice(), removed:row.removed?.slice() }
+      rows.set(key,entry)
+      entries.push(entry)
+    }
   }
-  return { ...data, entries: [...rows.values()] }
+  return { ...data, entries }
 }
 
 /** 结果首表保持业务字段与单元格类型。来源另表按结果行号回查，不能作为下次筛选的数据列。 */
@@ -122,7 +146,7 @@ function deliver({ headers, entries }: Records, format: 'xlsx' | 'txt', notes: A
 /** 一个任务持有一组记录引用，跨分支只读复用；执行后释放无后续引用的中间结果。 */
 export function recordExecutor() {
   const cache = new Map<string, Records>()
-  return async ({ id, step, inputs, keep, choice }: Command): Promise<Output> => {
+  return async ({ id, step, inputs, keep, choice, mergeCells, english }: Command): Promise<Output> => {
     let data: Records
     const sourceColumns: [string, string[]][] = []
     if (step.op === 'collect') {
@@ -132,7 +156,7 @@ export function recordExecutor() {
       // 逐份检查累计预算，不能等到解开最后一份工作簿才发现整批越界。
       let rows = 0, cells = 0
       for (const { ref, file } of inputs) {
-        const part = file ? await read(file, ref) : cache.get(ref)
+        const part = file ? await read(file, ref, mergeCells) : cache.get(ref)
         if (!part) throw invalid()
         // 只记录真实原表的字段顺序，用于核实这次完整成品能否保存为已有规则。
         if (file && /^f\d+$/.test(ref) && /\.(csv|xlsx)$/i.test(file.name)) sourceColumns.push([ref,part.headers])
@@ -145,6 +169,10 @@ export function recordExecutor() {
     } else {
       const source = cache.get(step.from[0])
       if (!source) throw invalid()
+      if (step.op === 'monthly') {
+        const { monthlyRows } = await import('./monthlyRows')
+        return {count:source.entries.length, monthly:await monthlyRows(source,step,!!english)}
+      }
       if (step.op === 'tidy') {
         // 缺列不产生未去重的假成品。只把可核实的列名交还当前用户，不写进模型请求。
         if (step.key && !source.headers.includes(step.key)) return { count:source.entries.length, headers:source.headers }

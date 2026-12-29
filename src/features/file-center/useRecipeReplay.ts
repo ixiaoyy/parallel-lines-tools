@@ -4,12 +4,14 @@ import { useSheetRecipe } from '../../pages/tools/office/excel-merge/useSheetRec
 import { useMergeLabels } from '../../pages/tools/office/excel-merge/useMergeLabels'
 import type { MergeError } from '../../pages/tools/office/excel-merge/table'
 import type { ReplayRequest, ReplayResult } from './recipeBatch'
-import type { Result } from './execute'
+import { snapshotMonth, type MonthlyStep } from './monthlyIntent'
+import { monthlyAnswer } from './monthlyAnswer'
+import type { FileTask, Result } from './execute'
 import { decisionFor } from './mergeDecision'
 
 type Failure = { kind:'error'; issue?: MergeError['issue']; detail?: MergeError['detail'] }
 
-/** 保存的规则只接收一次。换原件、取消、离开或导出后释放旧批次，不把预览和回答交给模型。 */
+/** 保存的规则只接收一次。换原件、取消或离开时释放旧批次，导出后可继续使用同一快照，不把预览和回答交给模型。 */
 export function useRecipeReplay() {
   const handoff = useSheetRecipe()
   const labels = useMergeLabels()
@@ -17,11 +19,15 @@ export function useRecipeReplay() {
   const zh = i18n.resolvedLanguage === 'zh'
   const say = (cn:string, en:string) => zh ? cn : en
   const worker = useRef<Worker>()
-  const [phase, setPhase] = useState<'idle' | 'changed' | 'preview'>('idle')
+  const month = useRef<{ step: MonthlyStep; proposal?: MonthlyStep }>()
+  const [phase, setPhase] = useState<'idle' | 'changed' | 'preview' | 'done'>('idle')
+  const monthRequest = (text: string) => (phase === 'preview' || phase === 'done') && decisionFor(text) !== 'cancel'
+    ? snapshotMonth(text, month.current) : undefined
 
   function release() {
     worker.current?.terminate()
     worker.current = undefined
+    month.current = undefined
   }
   useEffect(() => release, [])
   function reset() {
@@ -34,7 +40,12 @@ export function useRecipeReplay() {
   }
 
   /** 旧表头不一致时展示每个槽位的实际变化，不直接按位置配对。 */
-  function describe(data: ReplayResult | Failure): Result {
+  function describe(data: ReplayResult | Failure, inspect:FileTask['monthly']): Result {
+    if (data.kind === 'month') {
+      month.current = {step:data.step, proposal:data.output.kind === 'columns' ? data.output.proposal : undefined}
+      return monthlyAnswer(data.output, { english:!zh, monthly:inspect })
+    }
+    month.current = undefined
     if (data.kind === 'error') {
       reset()
       return { text: data.issue ? t(`excelMerge.errors.${data.issue}`, data.detail ?? {}) : t('excelMerge.errors.unexpected') }
@@ -55,7 +66,7 @@ export function useRecipeReplay() {
       return { text:say('表头或文件槽位有变化，已暂停套用规则。','Headers or file slots changed. Saved rules are paused.'), details }
     }
     if (data.kind === 'done') {
-      reset()
+      setPhase('done')
       return { file:data.file, text:t('excelMerge.done',{count:data.count}) }
     }
     setPhase('preview')
@@ -72,7 +83,7 @@ export function useRecipeReplay() {
   }
 
   /** 一次发送最多一个命令。交接失败或新文件未就绪时绝不回退为普通合并。 */
-  async function run(files:File[], text:string, signal:AbortSignal): Promise<Result> {
+  async function run(files:File[], text:string, signal:AbortSignal, inspect:FileTask['monthly']): Promise<Result> {
     if (signal.aborted) throw new DOMException('Cancelled','AbortError')
     if (decisionFor(text) === 'cancel') {
       abandon()
@@ -92,14 +103,14 @@ export function useRecipeReplay() {
         if (!data || worker.current !== channel || signal.aborted) {
           if (worker.current === channel) reset()
           reject(new Error('worker_failed'))
-        } else resolve(describe(data))
+        } else resolve(describe(data, inspect))
       }
       signal.addEventListener('abort',abort,{once:true})
       channel.onmessage = event => finish(event.data)
       channel.onerror = channel.onmessageerror = abort
-      try { channel.postMessage({text,batch} satisfies ReplayRequest) }
+      try { channel.postMessage({text, batch, month:batch ? undefined : monthRequest(text), english:!zh} satisfies ReplayRequest) }
       catch { abort() }
     })
   }
-  return { ...handoff, phase, reset, abandon, run }
+  return { ...handoff, phase, reset, abandon, run, monthRequest }
 }

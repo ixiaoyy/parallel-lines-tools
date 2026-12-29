@@ -4,6 +4,8 @@ import { recordSession } from './recordSession'
 import { pdfInputs } from './toPdf'
 import type { SheetInspection } from './checkSheets'
 import { projectRecipe } from './recipeProjection'
+import { monthlyAnswer } from './monthlyAnswer'
+import type { Analysis } from '../../pages/tools/office/excel-merge/analysis/monthly'
 import type { SheetRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
 import { answerFor, askConflict, choiceAt, decisionFor, type Answers, type PendingMerge } from './mergeDecision'
 
@@ -28,6 +30,7 @@ export type FileTask = {
   decision?: unknown
   english?: boolean
   inspect?: (value: SheetInspection) => void
+  monthly?: (data: Analysis) => void
 }
 
 const sheet = (format: string) => format === 'csv' || format === 'xlsx'
@@ -65,7 +68,8 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
     const count = Object.keys(step).length
     const record = recordStep(step, from, inputs, messages)
     if (record) {
-      const type = record.op === 'export' ? record.as : 'rows'
+      if (record.op === 'monthly' && i !== rawSteps.length - 1) throw invalid()
+      const type = record.op === 'export' ? record.as : record.op === 'monthly' ? 'xlsx' : 'rows'
       if (type === 'rows' && i === rawSteps.length - 1) throw invalid()
       sources.set('s' + (i + 1), type)
       return record
@@ -98,7 +102,11 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
   let result: Result = { text: '' }
   let bodyCopy = false
   let wordSource = false
-  const records = recordSession(signal)
+  // 只在结果直接交付为合并工作簿或月报时允许沿用已存公式值。中间表再用于核对时仍严格拒绝公式。
+  const last = plan.steps.at(-1)
+  const mergeCells = (last?.op === 'monthly' || last?.op === 'export' && last.as === 'xlsx') &&
+    !plan.steps.slice(0,-1).some(step => step.op === 'export' || step.op === 'check')
+  const records = recordSession(signal, mergeCells, task.english)
   const origins = new Map<string, string[][]>()
   const sourceColumns = new Map<string, string[]>()
   try {
@@ -106,8 +114,18 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       const id = 's' + (index + 1)
       const keep = plan.steps.slice(index + 1).flatMap(next => next.from)
-      if (step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export') {
+      if (step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export' || step.op === 'monthly') {
         const output = await records.run(step, id, files, keep, choiceAt(answers,index))
+        if (step.op === 'monthly') {
+          if (!output.monthly) throw invalid()
+          const month = monthlyAnswer(output.monthly, task)
+          if (!month.file) {
+            // 没有有效金额或超出导出精度时仍可在原计划里改列，不把旧成品当本次月报。
+            const proposal = output.monthly.kind === 'columns' ? output.monthly.proposal : step
+            return { ...month, pending:{ plan, index, choices:answers.choices, page:0, monthly:proposal } }
+          }
+          return { ...month, plan }
+        }
         // 后续步骤不得看到未决记录。关闭本次线程，回答后只在本机按原材料恢复计划。
         if (output.headers) return {
           text: task.english ? 'Which column identifies a duplicate?' : '按哪一列判断重复？',
@@ -119,7 +137,7 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
         for (const [ref, columns] of output.sourceColumns ?? []) sourceColumns.set(ref, columns)
         if (step.op !== 'export') continue
         const audit = output.auditCount && step.as === 'xlsx'
-          ? (task.english ? ' See the source sheet for decisions.' : '去重依据和原行见来源表。') : ''
+          ? (task.english ? ' See the source sheet for details.' : '处理记录和原行见来源表。') : ''
         result = { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
       } else {
         const input = step.from.map(ref => files.get(ref)!)
