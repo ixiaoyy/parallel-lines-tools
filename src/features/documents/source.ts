@@ -8,6 +8,7 @@ export class DocumentError extends Error {
 }
 
 export interface Block {
+  heading?: 1 | 2;
   text: string;
   line: number;
   page?: number;

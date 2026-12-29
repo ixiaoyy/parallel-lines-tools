@@ -261,3 +261,16 @@ describe('图片失败后的原位接续',()=>{
     expect(omitImage({steps:[{...resize,from:['f1']}]},0)).toBeUndefined()
   })
 })
+
+it('只有明确指代当前唯一 Word 的转换才在本机接续，不漏掉选页和附加条件',()=>{
+  for (const text of ['把刚才那份转成 PDF','请把刚生成的 Word 也另存为 PDF','上一版转 PDF']){
+    expect(localPlan(text,['docx'],'docx')).toEqual({steps:[{op:'pdf',from:['f1']}]})
+    expect(localPlan(text,['docx','txt'],'docx')).toBeUndefined()
+    expect(localPlan(text,['docx'],null)).toBeUndefined()
+  }
+  expect(localPlan('把刚才那份转成 PDF，然后只保留第2页',['docx'],'docx')).toEqual({steps:[
+    {op:'pdf',from:['f1']},{op:'extract',from:['s1'],pages:'2'}
+  ]})
+  for(const text of ['不要把刚才那份转成 PDF','刚才那份怎么转 PDF？','把刚才那份转成 PDF 并发送给我','把刚才那份转成 PDF，再'])
+    expect(localPlan(text,['docx'],'docx')).toBeUndefined()
+})

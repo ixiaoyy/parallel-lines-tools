@@ -258,7 +258,11 @@ export function localPlan(text: string, formats: string[], last: string | null, 
   if (ambiguousPages(text)) return
   const from = formats.map((_, i) => 'f' + (i + 1))
   const pdfs = formats.length > 0 && formats.every(f => f === 'pdf')
-  const command = clean(text).replace(/\s/g, '').replace(start, '').replace(/^先/, '')
+  let command = clean(text).replace(/\s/g, '').replace(start, '').replace(/^先/, '')
+  // 只有当前版本本身是这份 Word 时才消解指代。仍需下方完整解析全部转换、选页条件。
+  if (last==='docx' && formats.length===1 && formats[0]==='docx') {
+    command=command.replace(/^(?:(?:刚才|刚刚|刚|上次)(?:生成|导出|做|给我)?的?(?:那份|这份)?|这份|那份|上一版|当前版本)(?:的)?(?:word|docx|文档|文件|清单|成品)?(?:也|再)?(?=转|转换|导出|另存|生成|做成)/i,'')
+  }
   // 不能丢掉末尾未说完的操作，否则会把半句直接当成完整任务交付。
   const parts = command.replace(/^再/, '').split(/,?(?:(?:然后|之后|接着)再?|再)(?:从中)?/)
   const steps: Step[] = []

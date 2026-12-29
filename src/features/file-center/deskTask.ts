@@ -7,7 +7,7 @@ import { readSheetRecipe, type SheetRecipe } from '../../pages/tools/office/exce
 const hash='#desk-file-task-v1'
 const desk='https://pingxingxian.space'
 type Revision = {
-  last:File; version:number; summary:string; messages:string[]; plan:Plan
+  last:File; version:number; summary:string; messages:string[]; plan?:Plan
   recipe?:SheetRecipe; pages?:number; photos?:PhotoOutput[]
 }
 type Task = {files:File[];chain:Revision[]}
@@ -37,6 +37,14 @@ export function readDeskTask(value:unknown):Task {
       typeof summary==='string' && Array.isArray(item.messages) && item.messages.length<=6)
     const messages:string[]=[...item.messages]
     requireValid(messages.every(line=>typeof line==='string' && /^(用户|助手)：/.test(line)))
+    // 工作台本机生成的 Word 自身就是起点。只认同一 File 引用的独立首版，不带源数据、规则或历史指令。
+    if (item.plan===undefined) {
+      requireValid(!prior && files.length===1 && files[0]===last && formatOf(last)==='docx' &&
+        last.type==='application/vnd.openxmlformats-officedocument.wordprocessingml.document' &&
+        !messages.length && item.recipe===undefined && pages===undefined && item.photos===undefined)
+      chain.push({last,version,summary,messages})
+      continue
+    }
     const plan=validatePlan(item.plan,formats,formatOf(prior?.last ?? last))
     const end=plan.steps.at(-1)!
     const recipe=item.recipe===undefined ? undefined : readSheetRecipe(item.recipe)
@@ -81,7 +89,7 @@ export function importDeskTask(task:Task,record:(item:Revision)=>VersionLink) {
     for (const line of messages.slice(overlap)) {
       turns.push({text:line.slice(3),mine:line.startsWith('用户：'),files:turns.length ? undefined : task.files})
     }
-    if (!turns.length) turns.push({text:'',mine:true,files:task.files})
+    if (!turns.length && item.plan) turns.push({text:'',mine:true,files:task.files})
     turns.push({text:summary,attachment:record(item),workbook:formatOf(last)==='xlsx' ? last : undefined,recipe})
     before=messages
   }

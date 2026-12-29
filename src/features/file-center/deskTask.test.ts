@@ -32,3 +32,16 @@ it('拒收外部链接、授权状态、换序、异常映射及格式不符的�
   }
   expect(()=>readDeskTask({files,chain:[first],pending:{}})).toThrow()
 })
+
+it('工作台自产 Word 只能作为唯一原件和首版，文档就是后续操作的来源',()=>{
+  const doc=new File(['fixture'],'清单.docx',{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})
+  const source={...first,last:doc,plan:undefined,summary:'清单',messages:[],pages:undefined}
+  const output={...first,version:3,messages:['用户：把刚才那份转成 PDF']}
+  const task=readDeskTask({files:[doc],chain:[source,output]})
+  expect(task.chain[0].last).toBe(doc)
+  expect(task.chain[1].plan).toEqual(first.plan)
+  for(const bad of [{...source,messages:['用户：原始请求']},{...source,last:file},{...source,pages:1},{...source,recipe:{}}])
+    expect(()=>readDeskTask({files:[doc],chain:[bad]})).toThrow()
+  expect(()=>readDeskTask({files:[doc,file],chain:[source]})).toThrow()
+  expect(()=>readDeskTask({files:[doc],chain:[source,{...source,version:3}]})).toThrow()
+})

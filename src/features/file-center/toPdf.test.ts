@@ -1,3 +1,5 @@
+import { readWord } from '../documents/word';
+import JSZip from 'jszip';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { convertSources, wrapBody } from './pdfPages';
 import { pdfInputs, toPdf } from './toPdf';
@@ -67,3 +69,14 @@ describe('file center PDF', () => {
     ])).rejects.toThrow('invalidImage');
   });
 });
+
+it('只读 Word 明确的标题样式，不吞掉正常正文或带隐藏标记的修订', async()=>{
+  const zip=new JSZip()
+  zip.file('[Content_Types].xml','<Types/>')
+  zip.file('word/document.xml','<w:document xmlns:w="urn:word"><w:body>'+
+    ['Heading1','Heading2','Normal'].map(style=>'<w:p><w:pPr><w:pStyle w:val="'+style+'"/></w:pPr>'+
+      '<w:r><w:rPr><w:vanish/></w:rPr><w:t>隐藏</w:t></w:r><w:r><w:t>可见</w:t></w:r></w:p>').join('')+
+    '</w:body></w:document>')
+  const doc=await readWord(new File([await zip.generateAsync({type:'arraybuffer'})],'分节.docx'))
+  expect(doc.blocks).toEqual([{line:1,text:'可见',heading:1},{line:2,text:'可见',heading:2},{line:3,text:'可见'}])
+})
