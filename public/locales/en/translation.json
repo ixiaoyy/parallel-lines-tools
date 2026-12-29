@@ -1077,11 +1077,6 @@
     "shortDescription": "Compare PDF, Word and text versions with source references.",
     "description": "Compare each version to a reference and locate added, deleted or changed text. Files stay on this device and originals are not changed."
   },
-  "sheetReconcile": {
-    "title": "Reconcile spreadsheets",
-    "shortDescription": "Compare two Excel or CSV tables by key and trace differences to their source rows.",
-    "description": "Map keys and comparison columns. Review matches, differences, one-sided rows and exceptions, then export an Excel report. Files stay in your browser."
-  },
   "excelMerge": {
     "title": "Merge Excel by column name",
     "shortDescription": "Merge, clean and deduplicate Excel and CSV files and build monthly charts.",

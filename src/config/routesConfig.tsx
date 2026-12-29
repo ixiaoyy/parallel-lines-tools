@@ -1,7 +1,7 @@
 import { Navigate, RouteObject } from 'react-router-dom';
 import { lazy } from 'react';
 import { LegacyPdfEntry } from '../features/file-center/entries';
-import { legacyMerge, legacySplit } from '../features/file-center/paths';
+import { centerHref, legacyCheck, legacyMerge, legacySplit } from '../features/file-center/paths';
 
 const Home = lazy(() => import('../pages/home'));
 const ToolsByCategory = lazy(() => import('../pages/tools-by-category'));
@@ -13,6 +13,8 @@ import deferred from './deferred-tools.json';
 const routes: RouteObject[] = [
   { path: '/' + legacyMerge, element: <LegacyPdfEntry merge /> },
   { path: '/' + legacySplit, element: <LegacyPdfEntry /> },
+  // 旧核对地址没有可执行配置；只填意图，不从 URL 接收列名或文件。
+  { path: '/' + legacyCheck, element: <Navigate replace to={centerHref} state={{ compare: true }} /> },
   { path: '/deferred-tools', element: <DeferredTools /> },
   // 主站迁移工具的新入口路由（目录卡片仍保留旧外链，验收通过后再统一切换）。
   { path: '/office/excel-formulas', element: <ExcelFormulasPage /> },

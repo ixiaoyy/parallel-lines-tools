@@ -1,106 +1,71 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Filter, Meta, Page, Reply, Request } from './reconcile.worker';
+import type { Filter, Page, Reply, Request } from './reconcile.worker';
+import type { SheetInspection } from '../../../../features/file-center/checkSheets';
 
-type Job = Omit<Extract<Request, { kind: 'read' }>, 'id'> |
-  Omit<Extract<Request, { kind: 'compare' }>, 'id'> |
-  Omit<Extract<Request, { kind: 'page' }>, 'id'> |
-  Omit<Extract<Request, { kind: 'export' }>, 'id'>;
-type Result = Pick<Extract<Reply, { kind: 'compared' }>, 'counts' | 'unresolved'>;
-export type Failure = Extract<Reply, { kind: 'invalidFile' }> | { kind: 'failed'; issue: 'timeout' | 'download' | Extract<Reply, { kind: 'failed' }>['issue'] };
-const blank: Page = { total: 0, rows: [] };
+type Result = Extract<Reply, { kind: 'compared' }>;
+type Failure = Extract<Reply, { kind: 'invalidFile' }> |
+  { kind: 'failed'; issue: 'timeout' | Extract<Reply, { kind: 'failed' }>['issue'] };
 
-/** 本地任务串行执行；更换文件或取消时释放 Worker，并拒收之前的结果。 */
-export function useSheetReconcile(zh: boolean) {
-  const worker = useRef<Worker>();
-  const timer = useRef<number>();
-  const active = useRef<number>();
-  const serial = useRef(0);
-  const [busy, setBusy] = useState<Job['kind']>();
-  const [tables, setTables] = useState<[Meta, Meta]>();
+/** 仅打开明细期间读取对应版本的原件。翻页沿用相同核对结果，不重跑计划、调用模型或再生成下载件。 */
+export function useSheetReconcile(source: SheetInspection) {
+  const [busy, setBusy] = useState(true);
   const [result, setResult] = useState<Result>();
   const [failure, setFailure] = useState<Failure>();
-  const [downloaded, setDownloaded] = useState(false);
-  const [page, setPage] = useState(blank);
-  const [filter, setFilter] = useState<Filter>('all');
-  const [index, setIndex] = useState(0);
+  const [view, setView] = useState<{ filter: Filter; index: number; page: Page }>();
+  const navigate = useRef<(filter: Filter, index: number) => void>();
 
-  function clearResult() {
-    setResult(undefined);
-    setDownloaded(false);
-    setFailure(undefined);
-    setPage(blank);
-    setFilter('all');
-    setIndex(0);
-  }
-
-  function release() {
-    active.current = undefined;
-    window.clearTimeout(timer.current);
-    worker.current?.terminate();
-    worker.current = undefined;
-  }
-
-  function reset() {
-    release();
-    clearResult();
-    setTables(undefined);
-    setBusy(undefined);
-  }
-
-  useEffect(() => () => release(), []);
-
-  function request(job: Job) {
-    if (active.current != null) return;
-    setFailure(undefined);
-    setDownloaded(false);
-    const id = ++serial.current;
-    active.current = id;
-    setBusy(job.kind);
-    const failWorker = (issue: 'timeout' | 'unexpected') => {
-      reset();
-      setFailure({ kind: 'failed', issue });
-    };
+  useEffect(() => {
+    let worker: Worker;
     try {
-      const runner = worker.current ??= new Worker(new URL('./reconcile.worker.ts', import.meta.url), { type: 'module' });
-      runner.onerror = () => failWorker('unexpected');
-      runner.onmessage = ({ data }: MessageEvent<Reply>) => {
-        if (worker.current !== runner || active.current !== data.id) return;
-        window.clearTimeout(timer.current);
-        active.current = undefined;
-        setBusy(undefined);
-        switch (data.kind) {
-          case 'loaded': setTables(data.tables); break;
-          case 'compared': setResult(data); setPage(data.page); break;
-          case 'page':
-            if (job.kind === 'page') {
-              setPage(data.page);
-              setIndex(job.index);
-              setFilter(job.filter);
-            }
-            break;
-          case 'export': {
-            try {
-              const url = URL.createObjectURL(new Blob([data.buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-              const link = document.createElement('a');
-              link.href = url;
-              link.download = zh ? '两表核对明细.xlsx' : 'reconciliation-report.xlsx';
-              link.click();
-              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-              setDownloaded(true);
-            } catch {
-              setFailure({ kind: 'failed', issue: 'download' });
-            }
-            break;
-          }
-          default: setFailure(data);
-        }
-      };
-      timer.current = window.setTimeout(() => failWorker('timeout'), 90_000);
-      runner.postMessage({ ...job, id } satisfies Request);
+      worker = new Worker(new URL('./reconcile.worker.ts', import.meta.url), { type: 'module' });
     } catch {
-      failWorker('unexpected');
+      setFailure({ kind: 'failed', issue: 'unexpected' });
+      return;
     }
-  }
-
-  return { busy, tables, result, failure, downloaded, page, filter, index, reset, clearResult, request };
+    let serial = 0;
+    let active: Request | undefined;
+    let timer: number | undefined;
+    function release() {
+      window.clearTimeout(timer);
+      active = undefined;
+      navigate.current = undefined;
+      worker.terminate();
+    }
+    function fail(error: Failure) {
+      release();
+      setBusy(false);
+      setFailure(error);
+    }
+    function request(job: Request) {
+      if (active) return;
+      active = job;
+      setBusy(true);
+      timer = window.setTimeout(() => fail({ kind: 'failed', issue: 'timeout' }), 90000);
+      try { worker.postMessage(job); }
+      catch { fail({ kind: 'failed', issue: 'unexpected' }); }
+    }
+    worker.onerror = worker.onmessageerror = () => {
+      if (active) fail({ kind: 'failed', issue: 'unexpected' });
+    };
+    worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+      if (!active || active.id !== data.id) return;
+      window.clearTimeout(timer);
+      const job = active;
+      active = undefined;
+      if (data.kind === 'failed' || data.kind === 'invalidFile') return fail(data);
+      if (data.kind === 'loaded' && job.kind === 'read')
+        return request({ kind: 'compare', id: ++serial, rules: source.rules });
+      if (data.kind === 'compared' && job.kind === 'compare') {
+        setResult(data);
+        setView({ filter: 'all', index: 0, page: data.page });
+      } else if (data.kind === 'page' && job.kind === 'page') {
+        setView({ filter: job.filter, index: job.index, page: data.page });
+      } else return fail({ kind: 'failed', issue: 'unexpected' });
+      setBusy(false);
+    };
+    navigate.current = (filter, index) => request({ kind: 'page', id: ++serial, filter, index });
+    request({ id: ++serial, kind: 'read', files: source.files });
+    return release;
+  }, [source]);
+  return { result, view, busy, failure, request: (filter: Filter, index: number) => navigate.current?.(filter, index) };
 }

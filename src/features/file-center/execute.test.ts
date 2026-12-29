@@ -125,3 +125,40 @@ describe('文件中心与工作台共用的处理约定', () => {
     }
   });
 });
+
+describe('文件中心接续两表核对', () => {
+  const formats = ['csv','xlsx']
+  it('按左右表头确认复合键和异名列，保留引号内的连接词、空白及标点', () => {
+    const input = '按编号对应单号、区域核对「数量和价格」对应「实付，含税」、品名，关联键忽略首尾空白，允许数字和文本匹配'
+    const plan = localPlan(input,formats,null)
+    expect(plan?.steps[0]).toMatchObject({rules:{
+      keys:[['编号','单号'],['区域','区域']],values:[['数量和价格','实付，含税'],['品名','品名']],
+      trimKeys:true,literal:true
+    }})
+    expect(localPlan('关联键保留首尾空白，不允许数字和文本匹配', formats, 'xlsx', plan)?.steps[0])
+      .toMatchObject({rules:{trimKeys:false,literal:false,keys:[['编号','单号'],['区域','区域']]}})
+    for (const query of ['按编号对应单号核对金额并按月汇总','按编号对应单号核对金额，忽略其他条件','按编号对应单号对应键核对数量']) {
+      expect(localPlan(query,formats,null)).toBeUndefined()
+    }
+  })
+
+  it('同名列依实际材料解析，模型不得自行把核对范围扩大到全部同名列', () => {
+    const plan = localPlan('按编号对应订单核对其他同名列',formats,null)
+    expect(validatePlan(plan,formats,null).steps[0]).toMatchObject({ rules:{values:'common'} })
+    expect(() => validatePlan(plan,formats,null,['用户：按编号核对金额'])).toThrow('invalid_file_action')
+    expect(localPlan('按编号核对「同名列」',formats,null)?.steps[0]).toMatchObject({rules:{values:[['同名列','同名列']]}})
+  })
+
+  it('追问金额差额时保留上一次对原表做的筛选和实际核对来源', () => {
+    const before = validatePlan({steps:[
+      {op:'collect',from:['f1']},
+      {op:'filter',from:['s1'],field:'类型',test:'equals',value:'订金'},
+      {op:'export',from:['s2'],as:'xlsx'},
+      {op:'check',from:['s3','f2'],rules:{keys:[['编号','编号']],values:[['金额','金额']],trimKeys:false,literal:false}}
+    ]},formats,null)
+    const next = localPlan('误差改为0.02元',formats,'xlsx',before)!
+    expect(next.steps.slice(0,3)).toEqual(before.steps.slice(0,3))
+    expect(next.steps[3]).toMatchObject({from:['s3','f2'],rules:{tolerance:'0.02'}})
+    expect(before.steps[3]).not.toHaveProperty('rules.tolerance')
+  })
+})

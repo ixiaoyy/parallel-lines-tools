@@ -5,6 +5,7 @@ import { reasonLabel } from '../../pages/tools/office/sheet-reconcile/wording';
 import type { Lineage } from '../../pages/tools/office/sheet-reconcile/report';
 
 type Headers = [string[], string[]];
+export type SheetInspection = { files: [File, File]; rules: Rules; origins: Lineage };
 type Failure = 'missing_column' | 'duplicate_column' | 'invalid_rules' | 'file_count' | 'file_size' |
   'too_large' | 'empty' | 'invalid_file' | 'report_size' | 'timeout' | 'worker_failed';
 type Command = { [K in Request['kind']]: Omit<Extract<Request, {kind: K}>, 'id'> }[Request['kind']];
@@ -12,7 +13,8 @@ type Ask = (command: Command) => Promise<Reply>;
 
 /** 区分列映射与原表异常；原列名仅供本机定位，不放入异常消息。 */
 export class SheetCheckError extends Error {
-  constructor(readonly code: Failure, readonly side?: 'A' | 'B', readonly column?: string) {
+  constructor(readonly code: Failure, readonly side?: 'A' | 'B', readonly column?: string,
+    readonly invalidFile?: Extract<Reply, { kind:'invalidFile' }>) {
     super(code);
   }
 }
@@ -48,7 +50,14 @@ function mapRules(value: unknown, headers: Headers): Rules {
       return [column(pair[0], 0), column(pair[1], 1)];
     });
   }
-  return { keys: pairs(value.keys, 3), values: pairs(value.values, limits.columns - 1),
+  // 用户要求核对其余同名列时，每次按实际表头重新求交集，两侧已占用的键都必须排除。
+  const keys = pairs(value.keys, 3);
+  const values = value.values === 'common' ? headers[0].flatMap((name, i) => {
+    const j = headers[1].indexOf(name);
+    return j < 0 || used[0].has(i) || used[1].has(j) ? [] : [[i, j] as Pair];
+  }) : pairs(value.values, limits.columns - 1);
+  if (!values.length) throw new SheetCheckError('missing_column');
+  return { keys, values,
     ...(tolerance !== undefined ? { tolerance } : {}),
     trimKeys: value.trimKeys, literal: value.literal };
 }
@@ -86,7 +95,7 @@ async function readPair<T>(files: File[], signal: AbortSignal,
       worker.onmessage = ({ data }: MessageEvent<Reply>) => {
         if (data.id !== id) return;
         if (data.kind === 'invalidFile') {
-          finish(new SheetCheckError(data.issue === 'tooLarge' ? 'too_large' : 'invalid_file', data.side));
+          finish(new SheetCheckError(data.issue === 'tooLarge' ? 'too_large' : 'invalid_file', data.side, undefined, data));
         } else if (data.kind === 'failed') {
           const code = { mapping: 'invalid_rules', size: 'too_large', empty: 'empty',
             reportSize: 'report_size', unexpected: 'worker_failed' } as const;
@@ -146,11 +155,14 @@ function describe(row: PreviewRow, rules: Rules, headers: Headers, names: string
 }
 
 /** 在本机按确认的字段和可选金额阈值核对；中间表可携带原件来源，完整导出后才返回摘要。 */
-export async function checkSheets(files: File[], rules: unknown, signal: AbortSignal, origins: Lineage = []) {
+export async function checkSheets(files: File[], rules: unknown, signal: AbortSignal, origins: Lineage = [],
+  inspect?: (value: SheetInspection) => void, english = false) {
   return readPair(files, signal, async (headers, ask) => {
     const mapped = mapRules(rules, headers);
     const result = await ask({ kind: 'compare', rules: mapped });
     if (result.kind !== 'compared') throw new SheetCheckError('worker_failed');
+    // 只在本机对话中留存此次实际输入和列位；导出超限时仍可逐页查看，不传给跨窗调用方。
+    inspect?.({ files: [files[0], files[1]], rules: mapped, origins });
     const { same, changed, onlyA, onlyB, review } = result.counts;
     const names = files.map((file, i) => files[0].name === files[1].name ? '第 ' + (i + 1) + ' 份文件' : '《' + file.name + '》');
     const field = ([a, b]: Pair) => headers[0][a] === headers[1][b] ? headers[0][a]
@@ -162,7 +174,11 @@ export async function checkSheets(files: File[], rules: unknown, signal: AbortSi
       onlyA + onlyB && (onlyA + onlyB) + ' 组只在一份文件中出现',
       review && review + ' 组待复核'
     ].filter(Boolean);
-    const summary = (mapped.tolerance !== undefined
+    const summary = english ? [
+      mapped.tolerance !== undefined ? same + ' within tolerance (' + mapped.tolerance + '), ' + changed + ' above' :
+        same + ' matched, ' + changed + ' different',
+      onlyA + ' only in A', onlyB + ' only in B', review + ' to review'
+    ].join(', ') + '.' : (mapped.tolerance !== undefined
       ? [changed ? changed + ' 组的' + compared + '相差超过 ' + mapped.tolerance : '没有' + compared + '差额超过 ' + mapped.tolerance + ' 的记录',
         same && same + ' 组在允许范围内', onlyA && onlyA + ' 组仅在' + names[0] + '中出现',
         onlyB && onlyB + ' 组仅在' + names[1] + '中出现', review && review + ' 组待复核'].filter(Boolean).join('，') + '。'
@@ -171,7 +187,7 @@ export async function checkSheets(files: File[], rules: unknown, signal: AbortSi
       (result.unresolved.some(Boolean) ? '有记录无法确定对应关系，详见待复核原行。' : '');
     const details: string[] = [];
     for (const filter of ['changed', 'onlyA', 'onlyB', 'review'] as const) {
-      if (!result.counts[filter]) continue;
+      if (english || !result.counts[filter]) continue;
       // 首页可能全部一致，不能因此漏掉后页的差异或待复核项。
       let row = result.page.rows.find(item => item.status === filter);
       if (!row) {
@@ -181,10 +197,10 @@ export async function checkSheets(files: File[], rules: unknown, signal: AbortSi
       }
       details.push(describe(row, mapped, headers, names, origins));
     }
-    const output = await ask({ kind: 'export', zh: true, ...(origins.some(Boolean) ? { origins } : {}) });
+    const output = await ask({ kind: 'export', zh: !english, ...(origins.some(Boolean) ? { origins } : {}) });
     if (output.kind !== 'export' || !output.buffer.byteLength) throw new SheetCheckError('worker_failed');
     const label = fields[0].replace(/[<>:"/\\|?*\x00-\x1f]/g, '-').slice(0, 32);
-    const file = new File([output.buffer], label + (fields.length > 1 ? '等' : '') + '核对明细.xlsx', {
+    const file = new File([output.buffer], english ? 'reconciliation-report.xlsx' : label + (fields.length > 1 ? '等' : '') + '核对明细.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     });
     return { file, summary, details };

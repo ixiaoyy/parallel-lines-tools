@@ -1,7 +1,8 @@
-import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
+import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
 import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
 import { pdfInputs } from './toPdf'
+import type { SheetInspection } from './checkSheets'
 
 export type Result = {
   text: string
@@ -20,6 +21,7 @@ export type FileTask = {
   previous?: Plan
   decision?: unknown
   english?: boolean
+  inspect?: (value: SheetInspection) => void
 }
 
 const sheet = (format: string) => format === 'csv' || format === 'xlsx'
@@ -33,7 +35,7 @@ function isCheck(value: unknown): value is Check {
       pair.every(name => typeof name === 'string' && name.trim()))
   return object(value) && Object.keys(value).length === ('tolerance' in value ? 5 : 4) &&
     typeof value.trimKeys === 'boolean' && typeof value.literal === 'boolean' &&
-    pairs(value.keys, 3) && pairs(value.values, 99) && (!('tolerance' in value) ||
+    pairs(value.keys, 3) && (value.values === 'common' || pairs(value.values, 99)) && (!('tolerance' in value) ||
       (typeof value.tolerance === 'string' && /^\d{1,13}(?:\.\d{1,2})?$/.test(value.tolerance)))
 }
 
@@ -72,6 +74,8 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
       return { op: 'extract', from, pages: step.pages }
     }
     if (step.op === 'check' && count === 3 && from.length === 2 && inputs.every(sheet) && isCheck(step.rules)) {
+      // 同名列全选只来自本地明确要求或其重跑，模型不能用通配符扩大核对范围。
+      if (messages && step.rules.values === 'common') throw invalid()
       // checkSheets 在已解析的真实表头上校验完整规则、列映射和金额精度。
       return { op: 'check', from, rules: step.rules }
     }
@@ -104,7 +108,8 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal): Promise
         const input = step.from.map(ref => files.get(ref)!)
         if (step.op === 'check') {
           const { checkSheets } = await import('./checkSheets')
-          const { summary, details, file } = await checkSheets(input, step.rules, signal, step.from.map(ref => origins.get(ref)))
+          const { summary, details, file } = await checkSheets(input, step.rules, signal, step.from.map(ref => origins.get(ref)),
+            index === plan.steps.length - 1 ? task.inspect : undefined, task.english)
           result = { file, details, text: summary }
         } else if (step.op === 'pdf') {
           const { assemblePdf } = await import('./assemblePdf')
@@ -165,13 +170,20 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
       return { text: english ? 'What should I do with these files?' : '你想怎么处理这些文件？' }
     }
   }
-  const proposal = decision ?? (again ? previous : localPlan(text, formats, pdf, previous))
+  // 只把本次明确的列名回答接到上一个未完成的键要求；复合指令仍以原话进入规划。
+  const key = tables && !decision && !again ? pendingKey(task.messages.at(-2) ?? '') : undefined
+  // 先接上本次匹配键，再由完整解析器分离可执行的匹配选项，不能把忽略首尾空白误判成额外步骤。
+  const clarification = key && !/^(?:按|以|根据|用|请|把|帮我|不要|取消)/.test(text)
+    ? '按' + key + '核对' + text.replace(/^(?:核对|比对|对比|比较)/, '') : text
+  const proposal = decision ?? (again ? previous : localPlan(clarification, formats, pdf, previous))
   if (decision && object(decision) && Object.keys(decision).length === 1 &&
     typeof decision.question === 'string' && decision.question.trim() && decision.question.length <= 360) {
     return { text: decision.question }
   }
   if (!proposal) {
-    if (tables && /查|核对|对比|一致|差异|比对/.test(text) && !/按|以|根据|规则|用|对应/.test(text) &&
+    const matching = tables && pendingKey(text)
+    if (matching) return askForColumns(files, signal, english, matching)
+    if (tables && /查|核对|对比|一致|差异|比对|对账|比较|compare (?:the )?two (?:tables|spreadsheets)/i.test(text) && !/按|以|根据|规则|用|对应/.test(text) &&
         !extraSheetConditions(text) && !previous) {
       return askForColumns(files, signal, english)
     }
@@ -179,7 +191,7 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     return { text: '', review: { messages: task.messages.slice(-6), formats, last: pdf } }
   }
   try {
-    const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf, task.messages)
+    const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf, decision ? task.messages : undefined)
     // 补件计划必须同时使用上一版和全部新附件。缺失引用时不能交付看似成功的残件。
     if (continuesPdf(text)) {
       const refs = new Set(plan.steps.flatMap(step => step.from))
@@ -195,12 +207,17 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
 }
 
 /** 列名只给本人核实，不拼进后续模型输入。 */
-async function askForColumns(files: File[], signal: AbortSignal, en?: boolean) {
+async function askForColumns(files: File[], signal: AbortSignal, en?: boolean, key?: string) {
   const { sheetHeaders } = await import('./checkSheets')
   const columns = await sheetHeaders(files, signal)
   return {
-    text: en ? 'What identifies a matching record, and which values should I compare?' :
+    text: key ? (en ? 'Which fields should I compare?' : '按' + key + '匹配后，你想核对哪些字段？') :
+      en ? 'What identifies a matching record, and which values should I compare?' :
       '两份文件里，什么算同一条记录？你希望核对哪些内容？',
-    details: columns.map((cols, i) => files[i].name + '：' + cols.join('、')),
+    details: [
+      ...columns.map((cols, i) => (i ? 'B · ' : 'A · ') + files[i].name + '：' + cols.join('、')),
+      en ? 'Compare fields by key. Use → for different names or ask for all common columns.' :
+        '列名不同时用「对应」连接两边。也可以说核对其余同名列。'
+    ],
   }
 }

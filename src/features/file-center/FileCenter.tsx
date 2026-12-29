@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { usePdfTask } from '../../pages/tools/pdf/usePdfTask';
 import { deskPages } from '../../pages/tools/pdf/split-pdf/selection';
@@ -12,7 +12,14 @@ import questionMark from '../../assets/workbench/question.svg';
 import { PaperStack } from './PaperStack';
 import './file-center.css';
 
+import type { SheetCheckError, SheetInspection } from './checkSheets';
+import { issueLabel } from '../../pages/tools/office/sheet-reconcile/wording';
+
+const SheetDetails = lazy(() => import('./SheetDetails'));
+
 type Turn = {
+  alert?: boolean;
+  inspection?: SheetInspection;
   text: string;
   mine?: boolean;
   files?: File[];
@@ -62,6 +69,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const { i18n, t } = useTranslation(['translation', 'pdf']);
   const english = i18n.resolvedLanguage !== 'zh';
   const say = (zh: string, en: string) => english ? en : zh;
+  const [inspection, inspect] = useState<SheetInspection>();
   const [turns, setTurns] = useState<Turn[]>([]);
   const pdf = usePdfTask();
   const [others, setOthers] = useState<File[]>([]);
@@ -70,11 +78,13 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const { state: entry, hash, search } = useLocation();
   const [preset] = useState(() => {
     if (new URLSearchParams(search).get('view') !== 'files') return '';
+    if (entry?.compare === true || hash === '#desk-check-v1') return 'compare';
     if (entry?.merge || hash === '#desk-merge-v1') return 'merge';
     return entry?.pages !== undefined ? entry.pages : deskPages(hash);
   });
   const [badPreset, setBadPreset] = useState(preset === null);
   const [draft, setDraft] = useState<string>(() => {
+    if (preset === 'compare') return say('核对这两份表格', 'Compare two tables');
     if (preset === 'merge') return say('合并这些 PDF', 'Merge PDFs');
     if (typeof preset === 'string' && /^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(preset))
       return say('只保留第' + preset + '页', 'Extract pages ' + preset);
@@ -107,7 +117,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     cleanup();
     session.current = newSession();
     onActivity(false);
-    pdf.change([]); setBadPreset(false);
+    inspect(undefined); pdf.change([]); setBadPreset(false);
     setTurns([]); setOthers([]); setDraft(''); setReview(undefined); setBusy(false);
     field.current?.focus();
   }
@@ -139,12 +149,13 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     const { signal } = operation;
     setBusy(true); setReview(undefined);
     let timer: number | undefined;
+    let snapshot: SheetInspection | undefined;
     try {
       const decision = context ? await requestFileReview(context, signal) : undefined;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       timer = window.setTimeout(() => operation.abort(), 120000);
       const result = await saveDraft(pdf, { ...task, decision }, signal)
-        ?? await executeTask({ ...task, decision }, signal);
+        ?? await executeTask({ ...task, decision, inspect: value => { snapshot = value; } }, signal);
       if (controller.current !== operation) return;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       // 正常返回的成品、追问或授权均由会话接管原件。导出失败或取消时保留附件供修正。
@@ -159,13 +170,26 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         session.current.previous = result.plan;
         const url = URL.createObjectURL(file);
         urls.current.push(url);
-        append({ text:result.text, details:result.details, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
+        append({ text:result.text, details:result.details, inspection:snapshot, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
       } else {
         if (context) session.current.messages.push('助手：' + result.text);
         append({ text:result.text, details:result.details });
       }
     } catch (err) {
       if (controller.current === operation) {
+        // 沿用旧页的原件错误位置和容量提示，不让用户对着笼统错误重试。
+        if (!signal.aborted && err instanceof Error && 'code' in err && 'invalidFile' in err) {
+          const { invalidFile, code } = err as SheetCheckError;
+          const side = english ? 1 : 0;
+          const text = invalidFile ? invalidFile.side + ' · ' + t(`excelMerge.errors.${invalidFile.issue}`, invalidFile.detail)
+            : code === 'empty' ? issueLabel.empty[side] : code === 'file_size' || code === 'too_large' ? issueLabel.size[side] : '';
+          if (text) return append({ text, alert:true });
+        }
+        // 导出超过完整工作簿上限不冒充已交付；旧版可用的逐页复核继续保留。
+        if (!signal.aborted && snapshot && err instanceof Error && err.message === 'report_size') {
+          append({ text:issueLabel.reportSize[english ? 1 : 0], inspection:snapshot });
+          return;
+        }
         const unknown = err instanceof Error && err.message === 'file_review_unknown';
         append({ text:signal.aborted && !unknown ? say('已停止', 'Stopped') : feedback(err, english) });
       }
@@ -232,6 +256,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     onDrop={e => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
     <input ref={input} type="file" multiple hidden aria-label={say('添加文件','Add files')}
       onChange={e => {addFiles(e.target.files);e.target.value='';}} />
+    {inspection && <Suspense fallback={null}>
+      <SheetDetails source={inspection} close={() => inspect(undefined)}/>
+    </Suspense>}
     {!active ? <div className="fc-question">
       {dragging ? <PaperStack /> : <img width="43" height="46" alt="" src={questionMark}/>}
       <span>{dragging ? say('松开即可添加','Drop to add') : say('今天想处理什么文件？','What would you like to do with your files?')}</span>
@@ -244,7 +271,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         {turns.map((turn,i) => <div key={i} className={turn.mine ? 'fc-you' : 'fc-response'}>
           {!!turn.files?.length && <div className="fc-sources">{turn.files.map((file,j) =>
             <span key={j} className="fc-reference">{file.name}</span>)}</div>}
-          {turn.text && <p>{turn.text}</p>}
+          {turn.text && <p role={turn.alert ? 'alert' : undefined}>{turn.text}</p>}
           {turn.details?.length ? <details open>
             <summary>{say('查看明细','Details')}</summary>
             {turn.details.map((row,j) => <p key={j}>{row}</p>)}
@@ -252,6 +279,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           {turn.attachment && <a className="fc-download" data-traffic-action="tool_download" href={turn.attachment.url} download={turn.attachment.name}>
             <FileName file={turn.attachment}/><span>{say('下载','Download')} ↓</span>
           </a>}
+          {turn.inspection && <button className="fc-preview" type="button" onClick={() => inspect(turn.inspection)}>
+            {say('查看核对明细','Review differences')}
+          </button>}
           {turn.attachment?.name.toLowerCase().endsWith('.pdf') &&
             <a className="fc-preview" target="_blank" rel="noopener noreferrer" href={turn.attachment.url}>{t('toolFileResult.preview')}</a>}
         </div>)}

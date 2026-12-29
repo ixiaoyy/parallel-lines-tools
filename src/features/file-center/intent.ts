@@ -2,7 +2,7 @@ import type { RecordStep } from './recordStep'
 import { pdfInputs } from './toPdf'
 
 export type Check = {
-  keys: [string, string][]; values: [string, string][]
+  keys: [string, string][]; values: [string, string][] | 'common'
   trimKeys: boolean; literal: boolean; tolerance?: string
 }
 export type Step =
@@ -38,14 +38,41 @@ export function simplePdf(text: string) {
   return pdf.test(query) || /^convert(?:the|these|this)?(?:images?|files?|documents?)?topdf$/i.test(query)
 }
 
-/** 仅在用户明确说出字段和相等关系时直达；列名来自原句，不假定业务领域和列顺序。 */
-function namedPairs(raw: string): [string, string][] | undefined {
+/** 引号内的字面列名不按连接词拆开；异名列必须明确给出左右对应关系。 */
+function namedPairs(raw: string, quoted: string[]): [string, string][] | undefined {
   if (!raw || /[?？;:；：+=<>≠%≤≥]|不含|忽略|剔除|以内|大于|小于|超过|误差|容差|允许|排除|差额|差值|偏差|不得|绝对|筛选|正则|仅限|至少|最多|不超过|只统计/.test(raw)) return
-  // 两侧异名不能把整段口述误当成列名。需要理解映射时留给会话，不生成错误的同列规则。
-  if (/对应|第一[份张]|第二[份张]|分别|映射|另一/.test(raw)) return
-  const names = raw.split(/、|,|和|以及|与/).map(name => name.trim().replace(/^[「『\u201c"']|[」』\u201d"']$/g, ''))
-  if (!names.every(name => !!name && name.length <= 80 && !/[\r\n]/.test(name))) return
-  return names.map(name => [name, name])
+  if (/第一[份张]|第二[份张]|分别|映射|另一/.test(raw)) return
+  const result: [string, string][] = []
+  for (const pair of raw.split(/、|,|和|以及|与/)) {
+    const fields = pair.split(/对应|→/).map((part, side) => {
+      // 只去掉与当前方向一致的侧标，不能把反向对应自动调换。
+      if (/对应|→/.test(pair)) part = part.replace(side ? /^\s*B表?的/i : /^\s*A表?的/i, '')
+      const name = part.trim()
+      const token = /^\uE000(\d+)\uE001$/.exec(name)
+      return token ? quoted[Number(token[1])] : name
+    })
+    if (fields.length > 2 || fields.some(field => !field?.trim() || /[\uE000\uE001\r\n]/.test(field))) return
+    result.push([fields[0], fields[1] ?? fields[0]])
+  }
+  return result
+}
+
+/** 只解析整段、显式的匹配选项；支持用户在拿到结果后单独修改一项。 */
+function comparisonOptions(text: string) {
+  const options: Partial<Pick<Check, 'trimKeys' | 'literal'>> = {}
+  const parts = text.split(',')
+  while (parts.length) {
+    const option = parts.at(-1)!.replace(/\s/g, '')
+    if (/^(?:关联键|匹配列|键)(?:忽略|去掉|保留)首尾(?:空白|空格)$/.test(option)) {
+      if ('trimKeys' in options) break
+      options.trimKeys = !option.includes('保留')
+    } else if (/^(?:核对字段)?(?:允许|不允许)(?:相同字面的)?数字和文本(?:按字面)?匹配$/.test(option)) {
+      if ('literal' in options) break
+      options.literal = !option.includes('不允许')
+    } else break
+    parts.pop()
+  }
+  return { body: parts.join(',').trim(), options }
 }
 
 /** 复合目标交回规划。用户明确用引号标出的列名可以包含动作词。 */
@@ -56,19 +83,40 @@ export function extraSheetConditions(text: string) {
 
 /** 业务词完全由对话提供。换一个字段时保留本轮已经确认的关联条件，不切换匹配口径。 */
 export function explicitComparison(text: string, previous?: Check): Check | undefined {
-  if (extraSheetConditions(text)) return
-  const tolerance = clean(text).match(/(?:,?\s*(?:绝对)?(?:相差|差额|差值|误差)(?:超过|大于)\s*(\d+(?:\.\d{1,2})?)\s*元?(?:才|就)?(?:算|视为|标为|算作|标记为)?(?:不一致|有问题|问题|差异|异常|有差异)?)$/)
-  const query = clean(text).slice(0, tolerance?.index).replace(start, '')
+  if (/[\uE000\uE001]/.test(text)) return
+  const quoted: string[] = []
+  const masked = text.replace(/「([^」]+)」|『([^』]+)』|"([^"]+)"|'([^']+)'|\u201c([^\u201d]+)\u201d/g,
+    (_, ...matches) => '\uE000' + (quoted.push(matches.slice(0, 5).find(Boolean)) - 1) + '\uE001')
+  // 中英文都能只凭明确列名本机执行，英文列名保留大小写。
+  const normalized = clean(masked)
+    .replace(/^compare (.+?) (?:by|using) (.+)$/i, '按$2核对$1')
+    .replace(/^match (.+?)[, ]+compare (.+)$/i, '按$1核对$2')
+    .replace(/, *trim keys$/i, ',关联键忽略首尾空白')
+    .replace(/, *match numbers and text$/i, ',允许数字和文本匹配')
+    .replace(/核对(?:all )?common columns$/i, '核对同名列')
+  const { body, options } = comparisonOptions(normalized)
+  if (!body && previous && Object.keys(options).length) return { ...previous, ...options }
+  if (!body || extraSheetConditions(body)) return
+  const tolerance = body.match(/(?:,?\s*(?:绝对)?(?:相差|差额|差值|误差)(?:超过|大于)\s*(\d+(?:\.\d{1,2})?)\s*元?(?:才|就)?(?:算|视为|标为|算作|标记为)?(?:不一致|有问题|问题|差异|异常|有差异)?)$/)
+  const query = body.slice(0, tolerance?.index).replace(start, '')
     .replace(/^(?:这|那)?(?:两个|两份|两张|2个|2份|2张)(?:文件|表格|表|附件|excel|csv)[,\s]*/i, '')
   const request = query.match(/^(?:(?:以|按照|按|用|根据)\s*(.+?)(?:为准|为键|作为关联键|进行匹配|匹配|关联|对齐)?\s*,?\s*)?(?:再|改为|换成|只|再帮我)?(?:检查|查|核对|比对|比较|对比|看看|看|找出|核实)(?:一下|下)?\s*(.+?)(?:是否一致|是不是一致|一不一致|是否相同|有没有问题|有无差异|是否有差异|有没有差异|是否一样|对不对|的差异|有无问题|是否有问题)?[?？]?$/)
   if (!request) return
-  const keys = request[1] ? namedPairs(request[1]) : previous?.keys
-  const values = namedPairs(request[2])
+  const keys = request[1] ? namedPairs(request[1], quoted) : previous?.keys
+  const target = request[2].replace(/^(?:这|那)?(?:两|2)(?:份|张|个)?\s*(?:excel|csv|xlsx|表格|表|文件)(?:的)?\s*/i, '')
+  const values = /^(?:其他|所有|全部|其余)?同名(?:列|字段)$/.test(target) ? 'common' : namedPairs(target, quoted)
   if (!keys || !values) return
   if (keys.length > 3 || values.length > 99) return
   const limit = tolerance?.[1] ?? (!request[1] && previous?.tolerance)
   return { keys, values, trimKeys: previous?.trimKeys ?? false, literal: previous?.literal ?? false,
-    ...(limit ? { tolerance: limit } : {}) }
+    ...options, ...(limit ? { tolerance: limit } : {}) }
+}
+
+/** 列名问题只缺对照字段时，下一句可以只补这部分，不复用更早批次的条件。 */
+export function pendingKey(value: string) {
+  const text = clean(value).replace(/^用户[:：]/, '').replace(start, '')
+  if (extraSheetConditions(text)) return
+  return /^(?:按照|按|用|以|根据)\s*(.+?)\s*(?:核对|对比|比对|比较)(?:一下)?(?:(?:这|那)?(?:两|2)(?:份|张|个)?\s*(?:excel|csv|xlsx|表格|表|文件))?$/i.exec(text)?.[1]
 }
 
 /** 只保留格式枚举，不向工作台或模型发送文件名、表头、表内数字。 */
@@ -145,16 +193,23 @@ export function localPlan(text: string, formats: string[], last: string | null, 
   // 表格等材料不能直接传给转换器。交由规划判断是否需要先整理记录，不能截掉非 PDF 条件。
   if (steps.length && steps.length === parts.length && steps.length <= 8 &&
       formats.every(f => f === 'pdf' || pdfInputs.includes(f))) return { steps }
-  if (formats.length !== 2 || !formats.every(f => /^(xlsx|csv)$/.test(f))) return
   const prior = previous?.steps.at(-1)
   const check = prior?.op === 'check' ? prior.rules : undefined
-  const rules = explicitComparison(text, check)
-  if (rules) return { steps: [{ op: 'check', from, rules }] }
-  if (!check) return
-  const limit = /^(?:把)?(?:容差|阈值|误差|允许误差|差额)(?:改成|调整为|改为|设为|为|是)?(\d+(?:\.\d{1,2})?)元?$/.exec(command)
-  if (limit) return { steps: [{ op: 'check', from, rules: { ...check, tolerance: limit[1] } }] }
-  if (/^(?:改为|改成)?(?:必须)?(?:完全一致|严格一致|不允许误差)$/.test(command)) {
-    const { tolerance: _, ...exact } = check
-    return { steps: [{ op: 'check', from, rules: exact }] }
+  let rules = explicitComparison(text, check)
+  if (!rules && check) {
+    const limit = /^(?:把)?(?:容差|阈值|误差|允许误差|差额)(?:改成|调整为|改为|设为|为|是)?(\d+(?:\.\d{1,2})?)元?$/.exec(command)
+    if (limit) rules = { ...check, tolerance: limit[1] }
+    if (/^(?:改为|改成)?(?:必须)?(?:完全一致|严格一致|不允许误差)$/.test(command)) {
+      const { tolerance: _, ...exact } = check
+      rules = exact
+    }
   }
+  if (!rules) return
+  // 修改核对口径时沿用实际来源及筛选步骤，不能把中间表悄悄换回未经筛选的原件。
+  if (prior?.op === 'check' && previous) {
+    if (previous.steps.some(step => step.from.includes('last'))) return
+    return { steps: [...previous.steps.slice(0, -1), { ...prior, rules }] }
+  }
+  if (formats.length !== 2 || !formats.every(f => /^(xlsx|csv)$/.test(f))) return
+  return { steps: [{ op: 'check', from, rules }] }
 }

@@ -1,7 +1,7 @@
 {
   "fileCenter": {
     "title": "File center",
-    "description": "Add files and describe the result. Merge PDFs, extract pages and refine the result."
+    "description": "Merge PDFs, extract pages, or reconcile Excel and CSV files with source rows."
   },
   "pdfTask": {
     "previewSource": "Preview original",
