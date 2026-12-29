@@ -1,4 +1,5 @@
-import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
+import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Check, type Context, type Plan, type Step } from './intent'
+import { jsonMessage, jsonQuestion, jsonReply } from './jsonIntent'
 import { reviseAlignment } from './alignment'
 import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
@@ -115,8 +116,16 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       const id = 's' + (index + 1)
       const keep = plan.steps.slice(index + 1).flatMap(next => next.from)
-      if (step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export' || step.op === 'monthly') {
+      if (step.op === 'json' || step.op === 'pick' || step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export' || step.op === 'monthly') {
         const output = await records.run(step, id, files, keep, choiceAt(answers,index))
+        if (step.op === 'json') {
+          if (output.jsonIssue) return {text:jsonMessage(output.jsonIssue,task.english)}
+          if (output.askJson) {
+            const {kind, field} = output.askJson
+            return {...jsonQuestion(output.askJson,step,task.english),
+              pending:{plan,index,choices:{},page:0,json:{kind,field}}}
+          }
+        }
         if (step.op === 'monthly') {
           if (!output.monthly) throw invalid()
           const month = monthlyAnswer(output.monthly, task)
@@ -206,6 +215,12 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     const action = decisionFor(text)
     if (action === 'cancel') return { text:english ? 'Cancelled.' : '已取消。' }
     const plan = validatePlan(task.pending.plan, formats, pdf)
+    const retained = retainRows(text,plan)
+    if (retained) return perform(task, retained, signal)
+    if (task.pending.json) {
+      const revised = jsonReply(plan,task.pending,text)
+      return perform(task,validatePlan(revised,formats,pdf),signal)
+    }
     // 用户修正原件对应关系时必须重算，任何旧的按键取舍都不再适用。
     const revision = reviseAlignment(text, plan, task.pending.alignment)
     if (revision || task.pending.alignment) return perform(task, validatePlan(revision ?? plan, formats, pdf), signal)
@@ -218,6 +233,10 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   // 仅换一批新附件时可沿用对话中已验证的操作，必须覆盖新批次所有原件，绝不跨批引用旧成品。
   const again = !last && previous && repeatRequest(text)
   if (again) {
+    // 空白补件不能授权删行。明确要求沿用时才可重跑包含去重的计划。
+    if (!text.trim() && previous.steps.some(s => s.op === 'unique' || (s.op === 'tidy' && s.key))) {
+      return {text:english ? 'What should I do with these files?' : '你想怎么处理这些文件？'}
+    }
     const refs = new Set(previous.steps.flatMap(step => step.from))
     if (refs.has('last') || !files.every((_, i) => refs.has('f' + (i + 1))) ||
       [...refs].some(ref => ref.startsWith('f') && Number(ref.slice(1)) > files.length)) {

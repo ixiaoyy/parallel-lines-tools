@@ -59,7 +59,7 @@ describe('按键合并与连续取舍', () => {
       expect(evidence).toContain('同键冲突')
       expect(evidence).toContain('相同记录')
       expect(evidence).toContain('缺少键值')
-      const next = await run({text:'',previous:result.plan})
+      const next = await run({text:'这批也一样',previous:result.plan})
       expect(next.pending?.index).toBe(1)
       expect(next.file).toBeUndefined()
     }
@@ -120,7 +120,11 @@ it('分支分别追问，第二处决定不覆盖第一处；换批时没有回�
   const complete = await run({text:'最后一条',pending:second.pending,files})
   const workbook = read(await complete.file!.arrayBuffer())
   expect(utils.sheet_to_json(workbook.Sheets['结果'],{header:1})).toEqual([['编号','数量'],['A','1'],['B','4']])
-  const next = await run({text:'',files,previous:complete.plan})
+  const blank = await run({text:'',files,previous:complete.plan})
+  expect(blank.file).toBeUndefined()
+  expect(blank.pending).toBeUndefined()
+  expect(blank.text).toBe('你想怎么处理这些文件？')
+  const next = await run({text:'同样处理',files,previous:complete.plan})
   expect(next.pending).toMatchObject({index:1,choices:{}})
 })
 
@@ -162,4 +166,18 @@ it('不覆盖同源列，补正后保持原件顺序，保存规则按真实列�
   expect(follow.recipe?.slots[1].to).toEqual(['编号','金额'])
   expect(follow.recipe?.key).toBe('编号')
   expect(tablePlan('第2份的编码对应编号，合并表格，然后发邮件',['csv','csv'])).toBeUndefined()
+})
+
+it('保留重复不是放弃整个任务，遇到冲突可以直接撤销去重，再按原字段和顺序交付',async()=>{
+  const run=harness()
+  const files=[csv('编号,金额\nA,1\nA,1'),csv('编号,金额\nA,2')]
+  const normal=await run({text:'合并这两份表，不要去重',files})
+  const ask=await run({text:'合并这两份表，按编号去重',files})
+  expect(ask.pending).toBeDefined()
+  const revised=await run({text:'不去重',files,pending:ask.pending})
+  for(const item of [normal,revised]) {
+    const book=read(await item.file!.arrayBuffer())
+    expect(utils.sheet_to_json(book.Sheets['结果'],{header:1})).toEqual([['编号','金额'],['A','1'],['A','1'],['A','2']])
+    expect(book.Sheets['已移出']).toBeUndefined()
+  }
 })

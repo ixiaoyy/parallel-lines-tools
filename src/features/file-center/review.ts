@@ -3,7 +3,7 @@ import type { Context as FileContext } from './intent';
 const desk = 'https://pingxingxian.space';
 type Failure = 'unavailable' | 'cancelled' | 'not_sent' | 'unknown';
 let active = false;
-const formats = new Set(['png', 'jpg', 'jpeg', 'webp', 'txt', 'docx', 'pdf', 'csv', 'xlsx', 'other']);
+const formats = new Set(['png', 'jpg', 'jpeg', 'webp', 'txt', 'docx', 'pdf', 'csv', 'xlsx', 'json', 'other']);
 
 /** 两站仅交换对话要求和格式枚举。拒绝额外字段或稀疏数组，重新构造快照，不透传原对象。 */
 function readContext(value: unknown): FileContext | undefined {

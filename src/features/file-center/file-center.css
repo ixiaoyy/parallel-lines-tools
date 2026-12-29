@@ -470,4 +470,3 @@
 .fc-links :is(button,a):hover { color:var(--fc-highlight); }
 .fc-rule-files span { overflow-wrap:anywhere; }
 .fc-rule-files button { flex-shrink:0; }
-.fc-column-question { margin:0 0 10px; color:var(--fc-quiet); font-size:14px; }

@@ -1,7 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useRecipeReplay } from './useRecipeReplay';
-import { manualSheetGoal } from './mergeIntent';
 import { confirmsExport, decisionFor } from './mergeDecision';
 import RuleNotice from './RuleNotice';
 import { readPreset } from '../../pages/tools/office/excel-merge/review';
@@ -97,20 +96,15 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const { state: entry, hash, search } = useLocation();
   const [sheetPreset, setSheetPreset] = useState(() => readPreset(
     !replay.active && new URLSearchParams(search).get('view') === 'files' ? hash : ''));
-  const manualKey = sheetPreset.desk && !sheetPreset.invalid && sheetPreset.key === null;
   const [preset] = useState(() => {
     if (new URLSearchParams(search).get('view') !== 'files') return '';
     if (hash === '#desk-monthly-v1') return 'monthly';
-    if (entry?.sheets === true) return 'sheets';
     if (entry?.compare === true || hash === '#desk-check-v1') return 'compare';
     if (entry?.merge || hash === '#desk-merge-v1') return 'merge';
     return entry?.pages !== undefined ? entry.pages : deskPages(hash);
   });
   const [badPreset, setBadPreset] = useState(preset === null);
-  const [draft, setDraft] = useState<string>(() => {
-    if (sheetPreset.desk && sheetPreset.key !== null) return ['按表头合并',
-      sheetPreset.trim && '去掉文本首尾空格', sheetPreset.key && '按' + sheetPreset.key + '去重'].filter(Boolean).join('，');
-    if (preset === 'sheets') return say('按表头合并', 'Merge spreadsheets');
+  const [typed, setDraft] = useState<string>(() => {
     if (preset === 'monthly') return say('生成月报', 'Monthly report');
     if (preset === 'compare') return say('核对这两份表格', 'Compare two tables');
     if (preset === 'merge') return say('合并这些 PDF', 'Merge PDFs');
@@ -118,6 +112,10 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       return say('只保留第' + preset + '页', 'Extract pages ' + preset);
     return '';
   });
+  // 旧链接只允许在本批确实是表格、本人还没输入时展示可编辑草稿。手填或未知字段不预设任何操作。
+  const draft = !typed && sheetPreset.desk && sheetPreset.key !== null && !replay.active && others.length && sortable
+    ? ['按表头合并', sheetPreset.trim && '去掉文本首尾空格', sheetPreset.key && '按' + sheetPreset.key + '去重'].filter(Boolean).join('，')
+    : typed;
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<{ task: FileTask; context: NonNullable<Result['review']> }>();
@@ -129,7 +127,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const log = useRef<HTMLDivElement>(null);
   const append = (turn: Turn) => setTurns(items => [...items, turn]);
   const active = replay.active || turns.length > 0;
-  const canRepeat = uploads.length > 0 && !!session.current.previous && !draft.trim();
+  const canRepeat = uploads.length > 0 && !!session.current.previous && !draft.trim() &&
+    !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key));
   const invalidRange = pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
     typeof draftSelection(draft, pdf.total) === 'string';
   const canSend = !busy && (!replay.active || !!replay.incoming) && !invalidRange && (!pdf.sources.length || pdf.ready) &&
@@ -160,6 +159,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   function addFiles(list: FileList | null) {
     if (controller.current || !list?.length) return;
     const additions = Array.from(list);
+    if (sheetPreset.desk && !additions.every(file => /\.(xlsx|csv)$/i.test(file.name))) setSheetPreset(readPreset(''));
     if (replay.active) {
       replay.reset();
       session.current.extraGoal = undefined;
@@ -267,8 +267,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   /** 只有明确追加才保留上一版 PDF，换批重跑也不能带上旧成品。 */
   function submit() {
     if (!canSend || controller.current) return;
-    const text = manualKey ? manualSheetGoal(draft.trim(),sheetPreset.trim) :
-      pdf.sources.length === 1 ? pageGoal(draft.trim(), english) : draft.trim();
+    const text = pdf.sources.length === 1 ? pageGoal(draft.trim(), english) : draft.trim();
     const state = session.current;
     if (sheetPreset.desk) setSheetPreset(readPreset(''));
     // 只有本人发送才读取本批材料。规则预览和取舍不拼进下一次模型上下文。
@@ -407,10 +406,6 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     </>}
     <form className="fc-prompt" onSubmit={e => { e.preventDefault(); submit(); }}>
       {replay.active && <RuleNotice replay={replay} busy={busy} leave={leaveRecipe}/>}
-      {sheetPreset.invalid && !draft && <p role="alert" className="fc-preset">{t('excelMerge.invalidPreset')}</p>}
-      {manualKey && <p role="status" className="fc-column-question">
-        {sheetPreset.trim && t('excelMerge.trim') + ' · '}{t('excelMerge.askKey')}
-      </p>}
       {badPreset && <p className="fc-preset" role="alert">{t('pdf:pdfTask.invalidPreset')}</p>}
       {!busy && pdf.sources.length > 0 && <PdfAttachments task={pdf} draft={draft}
         pending={!!session.current.pendingGoal} edit={value => { setBadPreset(false); setDraft(value); }}/>}
@@ -439,12 +434,12 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         {!active && !sheetPreset.desk && !uploads.length && !draft.trim() && <button type="button" className="fc-example" onClick={stageExample}>
           <PlayCircleOutline/>{say('体验示例','Try an example')}
         </button>}
-        <textarea autoFocus={preset === 'sheets' || sheetPreset.desk} rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
+        <textarea autoFocus={entry?.sheets === true || sheetPreset.desk} rows={1} ref={field} value={draft} aria-label={say('消息','Message')} readOnly={busy}
           placeholder={canRepeat ? say('直接发送沿用上次要求，或写下新要求','Send to reuse the last request, or type a new one') :
             active ? say('继续提问或添加文件','Ask a follow-up or attach files') : uploads.length ? say('告诉我你想要的结果','What would you like to do?') :
               say('拖入文件，或者直接告诉我你想要的结果…','Drop files here, or tell me what you need…')}
           onPaste={e => {if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); }}}
-          onChange={e => {setBadPreset(false); setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
+          onChange={e => {if (sheetPreset.desk) setSheetPreset(readPreset('')); setBadPreset(false); setDraft(e.target.value); if (e.target.value) setReview(undefined);}}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault(); if (!e.repeat) submit();

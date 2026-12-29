@@ -1098,8 +1098,6 @@
     },
     "off": "Do not deduplicate",
     "trim": "Trim surrounding spaces in text",
-    "invalidPreset": "Invalid Desk settings. Choose a duplicate policy manually.",
-    "askKey": "Select a key or explicitly turn off deduplication.",
     "numeric": "Number",
     "logical": "Boolean",
     "text": "Text",

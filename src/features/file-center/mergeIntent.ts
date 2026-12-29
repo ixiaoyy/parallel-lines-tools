@@ -51,14 +51,3 @@ export function tablePlan(text: string, formats: string[], previous?: Plan): Pla
   steps.push({ op:'export', from:['s' + steps.length], as:'xlsx' })
   return corrections.length ? reviseAlignment(corrections.join('，'), { steps }) : { steps }
 }
-
-/** 旧工作台指定手填去重键时，用户只须说列名。空格选项仍生效，新的完整要求不拼接预设。 */
-export function manualSheetGoal(text: string, trim: boolean) {
-  const answer = text.trim().replace(/[。!！]$/, '')
-  const skip = /^(?:不去重|全部保留|keep all)$/i.test(answer)
-  const key = /^(?:按照?)?「([^」]+)」(?:去重)?$/.exec(answer)?.[1] ??
-    /^按照?\s*([\p{L}\d_ .-]+?)\s*去重$/u.exec(answer)?.[1] ??
-    (/^[\p{L}\d_ .-]{1,160}$/u.test(answer) && !/合并|去重|保留|不|然后|取消|导出|统计|按|筛选|首尾|转成|月报/.test(answer) ? answer : '')
-  if (!skip && !key) return text
-  return ['按表头合并', trim && '去掉文本首尾空格', !skip && '按「' + key.trim() + '」去重'].filter(Boolean).join('，')
-}

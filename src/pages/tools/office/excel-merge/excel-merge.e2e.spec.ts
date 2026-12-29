@@ -87,7 +87,7 @@ test('从工具首页搜索，合并真实工作簿并下载，全程无文件�
   expect(anomalies).toEqual([]);
 });
 
-test('旧地址只预填中心对话并聚焦，固定仅新开确认入口', async ({
+test('旧地址聚焦空白对话，不要求去重，固定仅新开确认入口', async ({
   page,
   context
 }) => {
@@ -116,7 +116,7 @@ test('旧地址只预填中心对话并聚焦，固定仅新开确认入口', as
   const pin = page.getByRole('link', { name: '固定到工作台' });
   const field = page.getByRole('textbox',{name:'消息'});
   await expect(field).toBeFocused();
-  await expect(field).toHaveValue('按表头合并');
+  await expect(field).toHaveValue('');
   await expect(page.locator('.fc-download')).toHaveCount(0);
   await expect(pin).toHaveAttribute('href', pinUrl);
   await expect(pin).toHaveAttribute('rel', 'noopener noreferrer');
@@ -133,5 +133,5 @@ test('旧地址只预填中心对话并聚焦，固定仅新开确认入口', as
   ).toBeVisible();
   expect(deskRequests).toEqual([{ method: 'GET', url: pinUrl, body: null }]);
   await expect(page).toHaveURL(/\/\?view=files$/);
-  await expect(field).toHaveValue('按表头合并');
+  await expect(field).toHaveValue('');
 });

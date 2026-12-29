@@ -15,6 +15,8 @@ export type Command = { id: string; step: RecordStep; inputs: Input[]; keep: str
 export type Output = {
   file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[]
   alignment?: { ref:string; before:string; columns:string[] }
+  askJson?: import('./jsonRows').Clarification
+  jsonIssue?: import('./jsonRows').Problem
   monthly?: import('./monthlyRows').MonthResult
   sourceColumns?: [string, string[]][]
 }
@@ -154,7 +156,15 @@ export function recordExecutor() {
   return async ({ id, step, inputs, keep, choice, mergeCells, english }: Command): Promise<Output> => {
     let data: Records
     const sourceColumns: [string, string[]][] = []
-    if (step.op === 'collect') {
+    if (step.op === 'json') {
+      const { file, ref } = inputs[0]
+      if (!file) throw invalid()
+      const { jsonRows } = await import('./jsonRows')
+      const output = await jsonRows(file, ref, step)
+      if ('issue' in output) return {count:0,jsonIssue:output.issue}
+      if ('ask' in output) return {count:0,askJson:output.ask}
+      data = output.data
+    } else if (step.op === 'collect') {
       const bytes = inputs.reduce((sum, source) => sum + (source.file?.size ?? 0), 0)
       if (bytes > limits.bytes) throw invalid()
       const parts: Records[] = []
@@ -186,7 +196,16 @@ export function recordExecutor() {
         const { monthlyRows } = await import('./monthlyRows')
         return {count:source.entries.length, monthly:await monthlyRows(source,step,!!english)}
       }
-      if (step.op === 'tidy') {
+      if (step.op === 'pick') {
+        // 只把交付列写入结果和移出行，不能把单独用于筛选的字段复制到明细表。
+        const indexes = step.fields.map(field => source.headers.indexOf(field))
+        if (indexes.includes(-1)) throw new Error('missing_column')
+        const project = (cells: Row) => indexes.map(i => cells[i])
+        data = {headers:step.fields, entries:source.entries.map(row => ({
+          ...row, cells:project(row.cells), removed:row.removed?.map(old => ({...old,cells:project(old.cells)})),
+          audit:row.audit?.map(note => ({...note,key:step.fields.includes(note.field) ? note.key : '',values:''}))
+        }))}
+      } else if (step.op === 'tidy') {
         // 缺列不产生未去重的假成品。只把可核实的列名交还当前用户，不写进模型请求。
         if (step.key && !source.headers.includes(step.key)) return { count:source.entries.length, headers:source.headers }
         const prepared = tidy(source, step.key, step.trim, choice ?? {})
