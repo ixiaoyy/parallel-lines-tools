@@ -1,5 +1,5 @@
 import type { JsonStep, Clarification, Problem } from './jsonRows'
-import { projectColumns } from './recordRevision'
+import { projectColumns, projectMapped } from './recordRevision'
 import type { Plan } from './intent'
 import type { PendingMerge } from './mergeDecision'
 
@@ -42,20 +42,10 @@ export function jsonPlan(text:string, formats:string[], previous?:Plan):Plan|und
     const steps=previous.steps.slice()
     const first=steps[0]
     if (each && (!single || first?.op!=='json')) return
-    if (first?.op==='json' && single) {
-      // 保留业务列名到原始路径的映射。新增列先加入读取，筛选和投影继续沿用原来的顺序。
-      const mapped=first.columns.slice()
-      if (mapped.length && !steps.some(step=>step.op==='rename' || step.op==='collect' || step.op==='tidy' || step.op==='unique')) {
-        for (const name of names) {
-          if (!mapped.some(pair=>pair[1]===name)) {
-            if (mapped.some(pair=>pair[0]===name) || mapped.length===100) return
-            mapped.push([name,name])
-          }
-        }
-      }
-      steps[0]={...first,each:each || first.each,columns:mapped}
-    }
-    return projectColumns({steps},names,goal ? 'xlsx' : undefined)
+    // 多来源没有唯一可补列的 JSON，仍只改最终交付列。
+    if (!single) return projectColumns(previous,names,goal ? 'xlsx' : undefined)
+    if (each && first?.op==='json') steps[0]={...first,each}
+    return projectMapped({steps},names,goal ? 'xlsx' : undefined)
   }
   return {steps:[{op:'json',from:['f1'],each,columns},{op:'export',from:['s1'],as:'xlsx'}]}
 }

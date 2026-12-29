@@ -93,7 +93,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const active = replay.active || turns.length > 0;
   const canRepeat = uploads.length > 0 && !draft.trim() && (session.current.joint
     ? !!session.current.joint.upcoming || !!repeatContext(session.current.joint.repeat,uploads,'')
-    : !!session.current.previous && !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key)));
+    : !!session.current.upcoming || !!session.current.previous && !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key)));
   const invalidRange = pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
     typeof draftSelection(draft, pdf.total) === 'string';
   const canSend = !busy && (!replay.active || !!replay.incoming) && !invalidRange && (!pdf.sources.length || pdf.ready) &&

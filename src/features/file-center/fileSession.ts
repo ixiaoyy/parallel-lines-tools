@@ -1,5 +1,5 @@
 import type { FileTask, Result } from './execute'
-import { batchTurn, changesBatch, priorMessage } from './batchRevision'
+import { batchTurn, changesBatch, priorMessage, recordTurn } from './batchRevision'
 import { repeatRequest, type Plan, type Context } from './intent'
 import { listContext, reviseList } from './listQuery'
 import { requestFileReview } from './review'
@@ -8,6 +8,7 @@ import { listFormat, reformat, repeatContext, sameInputs, saveList, type Joint, 
 
 type Session = {
   joint?: Joint;
+  upcoming?: string;
   revision?: {messages:string[];sheet?:Plan};
   pending?: Result['pending'];
   extraGoal?: string;
@@ -75,6 +76,14 @@ type Submission={task:FileTask;context?:Context;action?:FollowUp;review?:boolean
 /** 分清本批追问、完整重做、局部改写和独立新任务。只有整句重做才能不经模型确认直接使用原步骤。 */
 export function nextListTask(state:Session,files:File[],text:string,english:boolean):Submission|string|undefined {
   const {joint,revision}=state
+  // 普通文件成品也可以先说下一批。旧文件只用于核实角色，不作为新任务的输入。
+  if (!joint && !revision && !state.pending && !state.pendingGoal && state.previous && state.last) {
+    const next=recordTurn(state,state.previous,state.files,files,text,state.messages)
+    if (next && 'wait' in next) return english?'Please attach the files.':'把要处理的文件发来吧。'
+    if (next && 'cancel' in next) return english?'Cancelled.':'已取消。'
+    if (next && 'ask' in next) return english?'What should I do with these files?':'你想怎么处理这些文件？'
+    if (next) return {task:{files,text:next.goal,messages:next.messages,previous:next.reuse?state.previous:undefined,english}}
+  }
   if (joint?.repeat && !joint.trail) {
     const turn=batchTurn(joint,text,!!files.length)
     if ('cancel' in turn) return english?'Cancelled.':'已取消。'
