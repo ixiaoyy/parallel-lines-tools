@@ -1,11 +1,5 @@
-html:not([data-pingx-clip]) .fc-installed, html[data-pingx-clip] .fc-manual {display:none}
-.fc-web-paste {box-sizing:border-box;margin:auto;width:min(440px,92vw);border:1px solid var(--fc-edge);border-radius:18px;background:var(--fc-sheet);color:var(--fc-quiet);font-size:14px;padding:20px}
-.fc-web-paste::backdrop {background:#13294366}
-.fc-web-paste h3 {margin:0 0 12px;font-size:16px}
-.file-center .fc-web-paste textarea {width:100%;background:var(--px-bg);box-sizing:border-box;color:inherit;border:1px solid var(--fc-edge);border-radius:10px;padding:12px;resize:vertical;font:inherit}
-.fc-web-paste footer {display:flex;gap:10px;justify-content:flex-end;margin-top:12px}
-.file-center .fc-web-receive footer button:last-child {background:#245fd2;color:white}
-.file-center > .fc-web-receive {display:flex;align-items:center;justify-content:flex-end;gap:10px;width:min(820px,90%);margin:4px auto 8px;font-size:13px;color:var(--fc-quiet);text-align:left}
+html:not([data-pingx-clip]) .fc-web-receive .fc-installed, html[data-pingx-clip] .fc-manual {display:none}
+.file-center > .fc-web-receive {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;width:min(820px,90%);margin:4px auto 8px;font-size:13px;color:var(--fc-quiet);text-align:left}
 .file-center .fc-web-receive button {display:flex;align-items:center;gap:5px;cursor:pointer;flex:none;border:1px solid var(--fc-edge);border-radius:9px;padding:6px 11px;font:inherit;color:var(--fc-highlight);background:var(--fc-sheet)}
 .fc-web-receive button:disabled {opacity:.55;cursor:default}
 .fc-web-receive>button {white-space:nowrap}
