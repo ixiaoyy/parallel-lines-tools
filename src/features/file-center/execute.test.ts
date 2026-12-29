@@ -1,3 +1,5 @@
+import { omitImage } from './repairPlan'
+import { imageRepair } from './imageRepair'
 import { jpegReply } from './jpegConsent'
 import { imageSpec } from './imageSpec'
 import { describe, expect, it } from 'vitest';
@@ -220,5 +222,37 @@ describe('图片转码只接收本人目标和当批次独立确认',()=>{
     for(const request of ['质量 1000%','质量 8%','质量-30%','图片转成JPEG并删除','图片压到 .3.2 MB，质量80%']){
       expect(imageSpec(request)).toBeUndefined()
     }
+  })
+})
+
+describe('图片失败后的原位接续',()=>{
+  const original=(label:string)=>new File(['x'],label)
+  const files=[original('前.pdf'), original('同名.png'),original('同名.png')]
+  const pending={imageFailure:{slot:2,count:3,canSkip:true,format:'png'}}
+  it('区分第几份和第几张，只改出错的一份，不按名字猜，不静默丢掉其他要求',()=>{
+    const fresh=original('替换件.jpg')
+    const wrong=imageRepair(pending,files,[fresh],'替换第二份')
+    expect(wrong?.files).toEqual(files)
+    expect(wrong?.prompt).toBeTruthy()
+    const next=imageRepair(pending,files,[fresh],'用这张替换第二张')
+    expect(next?.files[1]).toBe(files[1])
+    expect(next?.files[2]).toBe(fresh)
+    expect(files[2]).not.toBe(fresh)
+    expect(imageRepair(pending,files,[fresh],'图片长边600像素')).toBeUndefined()
+    expect(imageRepair(pending,files,[],'不要跳过')).toBeUndefined()
+    expect(imageRepair(pending,files,[],'跳过这张再改变大小')).toBeUndefined()
+    expect(imageRepair(pending,files,[],'跳过第3份')?.files).toHaveLength(2)
+    const wait=imageRepair({...pending,imageFailure:{...pending.imageFailure,canSkip:false}},files,[],'跳过')
+    expect(wait?.pending.imageFailure.action).toBe('wait')
+    expect(imageRepair(wait?.pending,files,[fresh],'')?.files[2]).toBe(fresh)
+  })
+  it('保留独立 PDF 选页引用；合订后按页码选取时不能跳过图片改变页义',()=>{
+    const resize={op:'resize' as const,from:['f2','f1'],request:'图片宽度300像素'}
+    const page={op:'extract' as const,from:['f3'],pages:'2'}
+    const pdf={op:'pdf' as const,from:['s1','s2']}
+    const next=omitImage({steps:[resize,page,pdf]},0)
+    expect(next?.steps.map(s=>s.from)).toEqual([['f1'],['f2'],['s1','s2']])
+    expect(omitImage({steps:[resize,page,pdf,{...page,from:['s3']}]},0)).toBeUndefined()
+    expect(omitImage({steps:[{...resize,from:['f1']}]},0)).toBeUndefined()
   })
 })

@@ -27,7 +27,7 @@ type ErrorCode =
 
 /** 用稳定错误码交给界面翻译，不把原始文件名或编码器对象写入日志。 */
 export class ImageCompressionError extends Error {
-  constructor(public readonly code: ErrorCode) {
+  constructor(public readonly code: ErrorCode, public readonly index?:number) {
     super(code);
     this.name = 'ImageCompressionError';
   }
@@ -37,16 +37,10 @@ export class ImageCompressionError extends Error {
 export function validateImageBatch(files: File[]): void {
   if (files.length > IMAGE_LIMITS.count)
     throw new ImageCompressionError('count');
-  if (
-    files.some(
-      (file) => !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)
-    )
-  )
-    throw new ImageCompressionError('fileType');
-  if (
-    files.some((file) => file.size === 0 || file.size > IMAGE_LIMITS.fileBytes)
-  )
-    throw new ImageCompressionError('fileSize');
+  const wrongType=files.findIndex(file=>!['image/jpeg','image/png','image/webp'].includes(file.type))
+  if (wrongType!==-1) throw new ImageCompressionError('fileType',wrongType)
+  const wrongSize=files.findIndex(file=>file.size===0 || file.size>IMAGE_LIMITS.fileBytes)
+  if (wrongSize!==-1) throw new ImageCompressionError('fileSize',wrongSize)
   if (
     files.reduce((total, file) => total + file.size, 0) >
     IMAGE_LIMITS.totalBytes
@@ -203,12 +197,15 @@ export const compressImages = async (
     controller.abort();
   }, IMAGE_LIMITS.durationMs);
   const usedNames = new Set<string>();
+  // 只在单件编码时记录失败位置。打包、取消和总超时不归咎于最后一张。
+  let working:number|undefined;
   try {
     const results: File[] = [];
     // 串行且显式限制批次，避免大图同时解码放大峰值内存；Worker 只从本站构建资源加载。
     for (let index = 0; index < files.length; index++) {
       if (controller.signal.aborted)
         throw new ImageCompressionError('cancelled');
+      working=index;
       const file = files[index];
       const mime = format === 'keep' ? file.type : format;
       // 仅当尺寸、格式和体积同时满足这次要求时才可保留原字节；仍检查文件头及动画。
@@ -251,6 +248,7 @@ export const compressImages = async (
         })
       );
     }
+    working=undefined;
     let zipFile: File | null = null;
     if (results.length > 1 && execution.archive !== false) {
       const zip = new JSZip();
@@ -269,9 +267,10 @@ export const compressImages = async (
     execution.onProgress?.(100);
     return { results, zipFile };
   } catch (error) {
-    if (execution.keepIfFits && error instanceof ImageCompressionError && !controller.signal.aborted) throw error
+    if (error instanceof ImageCompressionError && !controller.signal.aborted) throw new ImageCompressionError(error.code,working)
     throw new ImageCompressionError(
-      timedOut ? 'timeout' : controller.signal.aborted ? 'cancelled' : 'failed'
+      timedOut ? 'timeout' : controller.signal.aborted ? 'cancelled' : 'failed',
+      controller.signal.aborted ? undefined : working
     );
   } finally {
     clearTimeout(timer);

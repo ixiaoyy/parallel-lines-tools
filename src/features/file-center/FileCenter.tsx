@@ -1,3 +1,5 @@
+import FileName from './FileName';
+import { imageRepair } from './imageRepair';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { fileVersions, type VersionLink } from './fileVersions';
@@ -67,23 +69,6 @@ function feedback(reason: unknown, en: boolean) {
     (en ? 'Could not complete the operation. Check the files and try again.' : '无法完成处理，请重新选择文件或重试。');
 }
 
-function bytes(n: number, name:string) {
-  // 图片压缩容量按十进制 KB/MB 显示，与用户给出的字节上限一致。
-  if (/\.(?:jpe?g|png|webp|zip)$/i.test(name) && n>=1000) return (n/1000).toLocaleString('en-US',{maximumFractionDigits:3})+' KB';
-  return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
-}
-
-function FileName({file}: {file: Pick<File,'name'|'size'> & {pages?:number;version?:number}}) {
-  const { i18n } = useTranslation();
-  const ext = file.name.split('.').pop()?.toUpperCase() || '';
-  const color = ext === 'PDF' ? 'red' : ['CSV','XLSX'].includes(ext) ? 'green' : 'blue';
-  return <>
-    <span className={'fc-paper ' + color} aria-hidden="true"><b>{ext.slice(0, 5)}</b></span>
-    <span className="fc-name"><strong>{file.name}</strong><small>{file.version && (i18n.resolvedLanguage === 'zh' ? '第 ' + file.version + ' 版 · ' : 'v' + file.version + ' · ')}{file.pages ? file.pages +
-      (i18n.resolvedLanguage === 'zh' ? ' 页 · ' : ' pp · ') : ''}{bytes(file.size,file.name)}</small></span>
-  </>;
-}
-
 /** 一次任务里的原件、上一份成品和下载地址都只保留在本页；切换导航不重建任务。 */
 export default function FileCenter({ onActivity }: { onActivity: (active: boolean) => void }) {
   const { i18n, t } = useTranslation(['translation', 'pdf']);
@@ -137,7 +122,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const invalidRange = pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
     typeof draftSelection(draft, pdf.total) === 'string';
   const canSend = !busy && (!replay.active || !!replay.incoming) && !invalidRange && (!pdf.sources.length || pdf.ready) &&
-    (!!draft.trim() || canRepeat || (replay.active && uploads.length > 0) || (uploads.length > 0 && !!session.current.pendingGoal));
+    (!!draft.trim() || canRepeat || (replay.active && uploads.length > 0) || (uploads.length > 0 && (!!session.current.pendingGoal || session.current.pending?.imageFailure?.action==='wait')));
 
   function cleanup() {
     controller.current?.abort();
@@ -299,6 +284,17 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       return;
     }
     const state = session.current;
+    // 只替换出错原件的槽位，其余文件与原计划一起保留。不继承上次对外请求的决定。
+    const repair=imageRepair(state.pending,state.files,uploads,text,english);
+    if (repair) {
+      append({mine:true,text,files:uploads}); setDraft(''); setReview(undefined); setOthers([]); pdf.change([]);
+      state.pending=repair.pending;
+      if (repair.prompt) return append({text:repair.prompt});
+      state.files=repair.files;
+      state.last=state.previous=state.recipe=undefined;
+      void execute({files:state.files,text,messages:state.messages.slice(-6),pending:state.pending,english});
+      return;
+    }
     const photo = !uploads.length && versions.takePhoto(text,state.last,english);
     if (photo) {
       setDraft(''); setReview(undefined); state.pending = undefined;

@@ -1,6 +1,7 @@
+import { failedImage, omitImage } from './repairPlan'
 import { jpegStep, jpegReply } from './jpegConsent'
 import type { PhotoOutput } from './fileVersions'
-import { imageInputs, imageStep, parseCompressionSpec } from './imageSpec'
+import { imageInputs, imageStep, parseCompressionSpec, reviseEncoding } from './imageSpec'
 import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Check, type Context, type Plan, type Step } from './intent'
 import { jsonMessage, jsonQuestion, jsonReply } from './jsonIntent'
 import { bindReply, bindingQuestion, checkBinding, proposedName } from './fieldBinding'
@@ -191,9 +192,9 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
           const terminal=index===plan.steps.length-1
           const resized=step.from.some(ref=>ref.startsWith('s') && plan.steps[Number(ref.slice(1))-1]?.op==='resize')
           const batch=await imageBatch(step,input,terminal,resized,signal,task.english)
-          if ('issue' in batch) return {text:batch.issue}
           // 对照关系随真实引用传递，不能拿最后输出的下标猜原图顺序。
           const sources=step.from.flatMap(ref=>batches.get(ref)?.map(item=>item.source) ?? [ref])
+          if ('issue' in batch) return failedImage(task,plan,index,batch.failed===undefined ? undefined : sources[batch.failed],batch.issue)
           const photos=batch.photos.map((item,i)=>({...item,source:sources[i]}))
           if (!terminal) {
             batches.set(id,photos)
@@ -287,6 +288,31 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   if (task.pending && !decision) {
     const action = decisionFor(text)
     if (action === 'cancel') return { text:english ? 'Cancelled.' : '已取消。' }
+    if (task.pending.imageFailure) {
+      const {slot,count,action,format}=task.pending.imageFailure
+      const dropping=action==='skip'
+      if (!Number.isInteger(slot) || slot<0 || slot>=count || count!==files.length+(dropping?1:0)) throw invalid()
+      // 删去附件后先按原槽位校验待恢复计划，再按当前实际文件校验重新编号的引用。
+      const before=formats.slice()
+      if (dropping) before.splice(slot,0,format)
+      const prior=validatePlan(task.pending.plan,before,pdf)
+      if (action==='retry' || action==='replace' || dropping) {
+        const revised=dropping ? omitImage(prior,slot) : prior
+        if (!revised) throw invalid()
+        return perform(task,validatePlan(revised,formats,pdf),signal)
+      }
+      // 即使压缩后还需要合订，也只修改未达标的那一步，不能丢掉后续交付要求。
+      const failed=prior.steps[task.pending.index]
+      if (failed?.op==='compress') {
+        const request=reviseEncoding(failed.request,text)
+        if (request) {
+          failed.request=request
+          return perform(task,validatePlan(prior,formats,pdf),signal)
+        }
+      }
+      // 允许在失败后直接调整目标，不把旧失败问题当作额外的一步处理。
+      return executeTask({...task,pending:undefined,previous:prior},signal)
+    }
     const plan = validatePlan(task.pending.plan, formats, pdf)
     if (task.pending.jpeg) {
       const index=jpegStep(plan,files,last)
