@@ -1,3 +1,4 @@
+import { projectItems, type ResultItem } from './resultSource'
 import { limits as documentLimits, readDocument } from '../documents/source'
 import { exportWorkbook, limits, previewValue, readSourceTable } from '../../pages/tools/office/excel-merge/service'
 import type { ReadTable, Row, CellIssue } from '../../pages/tools/office/excel-merge/table'
@@ -13,6 +14,7 @@ export type Records = { headers: string[]; entries: Entry[] }
 type Input = { ref: string; file?: File }
 export type Command = { id: string; step: RecordStep | {op:'checked';from:string[];rows:Records} | {op:'structure';from:string[]} | {op:'comparison';from:string[]}; inputs: Input[]; keep: string[]; choice?: Choice; complete?:boolean; mergeCells?: boolean; english?: boolean }
 export type Output = {
+  items?:ResultItem[]
   table?: ReadTable
   file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[]
   alignment?: { ref:string; before:string; columns:string[] }
@@ -217,6 +219,12 @@ export function recordExecutor() {
     } else {
       const source = cache.get(step.from[0])
       if (!source) throw invalid()
+      if (step.op==='items') {
+        // 直接交给本机工作台，不写工作簿，不让用户重新打开中间文件。
+        const {headers,entries}=source
+        const items=projectItems({headers,rows:entries.map(row=>row.cells)},entries.map(row=>row.origins),step)
+        return {count:items.length,items}
+      }
       if (step.op === 'monthly') {
         const { monthlyRows } = await import('./monthlyRows')
         return {count:source.entries.length, monthly:await monthlyRows(source,step,!!english)}

@@ -33,6 +33,9 @@ function needs(plan:Plan, index:number, file:string) {
         for (const pair of pairs) trace(ref,{name:pair[side],filter:true,multiple:false})
       }
     }
+    // 汇合前确认标题和网址在各自原件里都有来源，避免只拿到恰好同名的一侧。
+    if (step.op==='items') for (const name of [...step.columns,step.link].filter(Boolean))
+      trace(step.from[0],{name,filter:true,multiple:false})
     if (step.op==='filter' && step.field) trace(step.from[0],{name:step.field,filter:true,multiple:false})
     if (step.op==='pick') for (const name of step.fields) trace(step.from[0],{name,filter:false,multiple:false})
   }

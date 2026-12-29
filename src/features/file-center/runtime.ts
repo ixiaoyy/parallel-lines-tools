@@ -9,7 +9,7 @@ async function run(data: unknown, signal: AbortSignal) {
     throw new Error('invalid');
   const files: File[] = data.files;
   // 同一对话的原件、最近一次成品只在内存传递；旧版工作台的单步协议仍可独立使用。
-  if (data.op === 'conversation' && 'text' in data && typeof data.text === 'string' &&
+  if ((data.op === 'conversation' || data.op==='workspace') && 'text' in data && typeof data.text === 'string' &&
       'messages' in data && Array.isArray(data.messages) && data.messages.length <= 6 &&
       data.messages.every(message => typeof message === 'string') &&
       (!('last' in data) || data.last === undefined || data.last instanceof File)) {
@@ -33,7 +33,7 @@ async function run(data: unknown, signal: AbortSignal) {
     // 工作台仅在本人已经批准的决定中附上原预览，不跨次缓存。
     const approvedLayout = 'approvedLayout' in data && data.approvedLayout !== undefined
       ? readLayout(data.approvedLayout,files.map(formatOf)) : undefined;
-    return executeTask({ files, last, approvedLayout, text: data.text, messages: data.messages, previous, pending,
+    return executeTask({ files, workspace:data.op==='workspace', last, approvedLayout, text: data.text, messages: data.messages, previous, pending,
       decision: 'decision' in data ? data.decision : undefined }, signal);
   }
   // 仅本次成品副本，绝不按地址读取或回传整份工作簿。列名与行位置再由同一个预览线程核对。
