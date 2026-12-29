@@ -1,0 +1,19 @@
+html:not([data-pingx-clip]) .fc-installed, html[data-pingx-clip] .fc-manual {display:none}
+.fc-web-paste {box-sizing:border-box;margin:auto;width:min(440px,92vw);border:1px solid var(--fc-edge);border-radius:18px;background:var(--fc-sheet);color:var(--fc-quiet);font-size:14px;padding:20px}
+.fc-web-paste::backdrop {background:#13294366}
+.fc-web-paste h3 {margin:0 0 12px;font-size:16px}
+.file-center .fc-web-paste textarea {width:100%;background:var(--px-bg);box-sizing:border-box;color:inherit;border:1px solid var(--fc-edge);border-radius:10px;padding:12px;resize:vertical;font:inherit}
+.fc-web-paste footer {display:flex;gap:10px;justify-content:flex-end;margin-top:12px}
+.file-center .fc-web-receive footer button:last-child {background:#245fd2;color:white}
+.file-center > .fc-web-receive {display:flex;align-items:center;justify-content:flex-end;gap:10px;width:min(820px,90%);margin:4px auto 8px;font-size:13px;color:var(--fc-quiet);text-align:left}
+.file-center .fc-web-receive button {display:flex;align-items:center;gap:5px;cursor:pointer;flex:none;border:1px solid var(--fc-edge);border-radius:9px;padding:6px 11px;font:inherit;color:var(--fc-highlight);background:var(--fc-sheet)}
+.fc-web-receive button:disabled {opacity:.55;cursor:default}
+.fc-web-receive>button {white-space:nowrap}
+.fc-web-receive button:focus-visible,.fc-web-clip summary:focus-visible {outline:2px solid var(--fc-highlight);outline-offset:3px}
+.fc-web-receive button:enabled:hover {background:var(--fc-hover)}
+.fc-web-receive svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.fc-web-clip {flex:1;min-width:0;max-width:100%;font-size:13px;text-align:left}
+.fc-web-clip summary {cursor:pointer;overflow-wrap:anywhere;color:var(--fc-highlight)}
+.fc-web-clip small {display:block;color:var(--fc-quiet);font-size:12px}
+.fc-web-clip pre {max-height:136px;margin-top:6px;overflow:auto;font:13px/1.55 system-ui;white-space:pre-wrap;overflow-wrap:anywhere}
+.fc-sources .fc-web-clip {flex-basis:100%;border:1px solid var(--fc-edge);border-radius:10px;padding:8px 12px}

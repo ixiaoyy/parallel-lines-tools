@@ -8,6 +8,9 @@ import { useFileDraft } from './useFileDraft';
 import FileCenterShare from './FileCenterShare';
 import FileName from './FileName';
 import FolderButton from './FolderButton';
+import {WebClip,WebReceiver} from './WebReceiver'
+import {webLabel} from './webCapture'
+import {useHomeView} from '../../pages/home/views'
 import {sourceName, verifySources,batchLimit,folderText} from './folderSource';
 import { imageRepair } from './imageRepair';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
@@ -63,6 +66,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const [folderNotice,setFolderNotice]=useState('')
   const [checking,setChecking]=useState(false)
   const generation=useRef(0)
+  const {view}=useHomeView()
+  const [webEpoch,setWebEpoch]=useState(0)
   const sortable = replay.active || others.some(file=>sourceName(file)!==file.name) || others.every(file => /\.(?:xlsx|csv)$/i.test(file.name));
   const uploads = pdf.sources.length ? pdf.sources.map(source => source.file) : others;
   const {draft,setDraft,checkType,inCenter,badPreset,setBadPreset,invalidImage,suggested,focus} =
@@ -255,6 +260,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   selection.current={uploads,draft}
   async function submit() {
     if (!canSend || controller.current || checking) return;
+    // 一次接收只属于当前草稿，发送后不能继续接收旧页面的迟到材料。
+    setWebEpoch(n=>n+1)
     // 目录附件从预览到提交期间可能变化；普通附件不增加异步等待。
     const verification=verifySources(uploads)
     if (verification) {
@@ -430,6 +437,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       <div className="fc-thread" ref={log} role="log" aria-live="polite">
         {turns.map((turn,i) => <div key={i} className={turn.mine ? 'fc-you' : 'fc-response'}>
           {!!turn.files?.length && <div className="fc-sources">{turn.files.map((file,j) =>
+            webLabel(file)?<WebClip key={file.name+j} file={file} english={english}/>:
             <span key={j} className="fc-reference" title={sourceName(file)}>{sourceName(file)}</span>)}</div>}
           {turn.text && <p role={turn.alert ? 'alert' : undefined}>{turn.text}</p>}
           {turn.delivery && <ReviewList delivery={turn.delivery} english={english}/>}
@@ -464,6 +472,13 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       </div>
     </>}
     {folderNotice && <p role="alert" className="fc-preset">{folderNotice}</p>}
+    {(view==='home'||view==='files') && <WebReceiver key={generation.current+':'+webEpoch} english={english}
+      disabled={busy||checking||replay.active||uploads.length>=20}
+      append={file=>{
+        if (controller.current||busy||checking||replay.active||uploads.length>=20) return false
+        addFiles([file])
+        return true
+      }}/>}
     <form className="fc-prompt" onSubmit={e => { e.preventDefault(); submit(); }}>
       {replay.active && <RuleNotice replay={replay} busy={busy} leave={leaveRecipe}/>}
       {invalidImage && <p className="fc-preset" role="alert">{say('未能读取工作台的压缩设置。请手动核对大小、格式和长边。','Could not read Desk settings. Check the size, format and longest edge.')}</p>}
@@ -471,7 +486,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       {!busy && pdf.sources.length > 0 && <PdfAttachments task={pdf} draft={draft}
         pending={!!session.current.pendingGoal} edit={value => { setBadPreset(false); setDraft(value); }}/>}
       {sortable && others.length > 0 && <ol className="fc-rule-files">
-        {others.map((file,i) => <li key={i}><span title={sourceName(file)}>{i+1}. {sourceName(file)}</span>
+        {others.map((file,i) => <li key={webLabel(file)||i}>
+          {webLabel(file)?<WebClip file={file} english={english}/>:<span title={sourceName(file)}>{i+1}. {sourceName(file)}</span>}
           <button type="button" disabled={!i} aria-label={say('上移 ','Move up ')+file.name} onClick={() => moveFile(i,-1)}>↑</button>
           <button type="button" disabled={i === others.length-1} aria-label={say('下移 ','Move down ')+file.name} onClick={() => moveFile(i,1)}>↓</button>
           <button type="button" aria-label={say('移除 ','Remove ')+file.name} onClick={() => setOthers(others.filter((_,j) => i !== j))}>×</button>
