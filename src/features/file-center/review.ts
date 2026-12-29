@@ -52,7 +52,7 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
     let port: MessagePort | undefined;
     let approved = false;
     const query=lists && listInput(lists,snapshot)
-    let supportsLists=false,supportsWork=false,supportsRepeat=false,settled=false
+    let supportsChanges=false,supportsLists=false,supportsWork=false,supportsRepeat=false,settled=false
     const local=new AbortController()
     const work=workspaceReview(task,snapshot,local.signal,repeat)
     let finished = false;
@@ -81,6 +81,7 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
       if (finished || port || event.origin !== desk || event.source !== popup) return;
       // 新工作台先声明支持联合处理；旧窗口继续使用原三字段协议。
       if (event.data==='file-review-lists-v1') { supportsLists=true;return }
+      if (event.data==='file-review-repeat-v2') { supportsChanges=true;return }
       if (event.data==='file-review-repeat-v1') { supportsRepeat=true;return }
       if (event.data==='file-review-workspace-v1') { supportsWork=true;return }
       if (event.data !== 'file-review-ready-v1' || event.ports.length !== 1) return;
@@ -129,7 +130,11 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
       // 旧工作台不能安全重做，不能降级到一次新的模型请求。
       if (repeat) {
         if (!supportsWork || !supportsRepeat) return finish('unavailable')
-        port.postMessage({type:'workspace-repeat-v1',context:snapshot,plan:repeat.actions})
+        // 不兼容时停止，绝不能只跑原要求，或重新发起付费规划。
+        if (repeat.changes?.length) {
+          if (!supportsChanges) return finish('unavailable')
+          port.postMessage({type:'workspace-repeat-v2',context:snapshot,plan:repeat.actions,changes:repeat.changes})
+        } else port.postMessage({type:'workspace-repeat-v1',context:snapshot,plan:repeat.actions})
         return
       }
       port.postMessage(supportsWork ? {type:'workspace-v1',context:snapshot,sheet:work.sheet} : snapshot);

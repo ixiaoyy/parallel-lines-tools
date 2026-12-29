@@ -72,7 +72,10 @@ export function workspaceReview(task:FileTask,context:Context,signal:AbortSignal
     }
     if (data.type==='delivery' && (phase==='sent' || phase==='saving')) {
       const delivery=readDelivery(data,items)
-      rerun=completed(data,read,sheet,context,task.files)
+      // 只收完整重做的回执。字段补答以本批实际生效的读取计划为准。
+      const changes=repeat?.changes
+      if (changes?.length) valid(data.applied===changes.length && changes.at(-1)?.plan.title===delivery.text)
+      rerun=completed(data,read,sheet,context,task.files,changes)
       phase='done'
       return delivery
     }

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { completed, listFormat, repeatContext } from './workspaceRepeat'
+import { appendChange, completed, listFormat, reformat, repeatContext } from './workspaceRepeat'
 import { readDelivery, workspaceReview } from './workspaceReview'
 import { executeTask } from './execute'
 import { readSnapshot } from './readSnapshot'
@@ -80,4 +80,37 @@ it('纯另存才使用上次的清单，不能吞掉新条件、否定和选页�
   expect(listFormat('再另存为 Word',joint)).toBe('word')
   for(const text of ['不要转 PDF','排除已读后另存 PDF','只保留第 1 页','怎么转 PDF？'])
     expect(listFormat(text,joint)).toBeUndefined()
+})
+
+it('追加调整仅保留执行计划，另存只影响最后一轮，任意一步去重都不允许静默换批',()=>{
+  const base=completed({...delivered,plan:action},read,false,context,task.files)
+  const plan={...base!.actions,steps:[['previous',1],['sort',1,'title','desc']],sections:[['降序',2]]}
+  const revised=appendChange(base,['用户：按标题降序','助手：私人内容'],plan)!
+  const next=appendChange(revised,['用户：按标题去重'],{...plan,steps:[['previous',1],['unique',1,'title']]})!
+  const last=reformat(next,'pdf')!
+  expect(last.changes?.map(step=>step.plan.format)).toEqual(['list','pdf'])
+  expect(last.actions.format).toBe('list')
+  expect(next.changes?.at(-1)?.plan.format).toBe('list')
+  expect(JSON.stringify(last)).not.toMatch(/私人内容|私密文件名/)
+  expect(repeatContext(revised,task.files,'')).toEqual(context)
+  expect(repeatContext(last,task.files,'')).toBeUndefined()
+  expect(repeatContext(last,task.files,'同样处理')).toEqual(context)
+  for(const op of ['earlier','bookmarks','result','extract']) {
+    expect(appendChange(base,['用户：调整'],{...plan,steps:[['previous',1],[op,1]]})).toBeUndefined()
+  }
+})
+
+it('变更后再次重做只收齐全的回执；前一版的返回协议不会被当成新成品',async()=>{
+  const base=completed({...delivered,plan:action},read,false,context,task.files)!
+  const repeat=appendChange(base,['用户：只取第一项'],{...base.actions,title:'精选',steps:[['previous',1,1]]})!
+  for(const applied of [undefined,0,1]) {
+    const bridge=workspaceReview({...task,text:''},context,new AbortController().signal,repeat)
+    vi.mocked(executeTask).mockResolvedValueOnce({text:'',items,plan:read})
+    await bridge.handle({type:'read',columns:['名称'],link:''},vi.fn())
+    const result=bridge.handle({...delivered,title:'精选',plan:action,applied},vi.fn())
+    if (applied===1) {
+      await expect(result).resolves.toMatchObject({text:'精选'})
+      expect(bridge.rerun).toEqual(repeat)
+    } else await expect(result).rejects.toThrow()
+  }
 })

@@ -1,8 +1,8 @@
 import type { Context } from './intent'
 import { readDelivery, type Delivery } from './workspaceReview'
-import { saveList, type Joint } from './workspaceRepeat'
+import { appendChange, isActions, saveList, type Actions, type Joint } from './workspaceRepeat'
 
-export type ListAnswer={question:string} | {delivery:Delivery;format:'list'|'pdf'|'word';both:boolean}
+export type ListAnswer={question:string} | {delivery:Delivery;format:'list'|'pdf'|'word';both:boolean;plan?:Actions}
 
 /** 仅定位当前对话中的材料。条件、操作、顺序和交付形式由规划器决定，原件、写入与选页另走原路径。 */
 export function listIntent(text:string) {
@@ -45,7 +45,9 @@ export function listInput(joint:Joint,context:Context) {
       if (!Array.isArray(groups) || !groups.every(g=>Array.isArray(g?.rows) && g.rows.every(Number.isInteger)) ||
           !(format==='pdf' || format==='word' || format==='list')) throw new Error('invalid_file_action')
       const delivery=readDelivery({title,groups},items)
-      return {delivery,format,both}
+      // 旧版工作台只回行号，仍可交付，但不能把修改前的计划当成最新要求重做。
+      const plan=!both && isActions(data.plan) && data.plan.title===title && data.plan.format===format ? data.plan : undefined
+      return {delivery,format,both,plan}
     },
   }
 }
@@ -57,7 +59,8 @@ export async function reviseList(source:Joint,context:Context,answer:ListAnswer,
     return {joint:{...source,trail},delivery:{text:answer.question,groups:[]}}
   }
   const {delivery,format,both}=answer
-  const joint:Joint={delivery,earlier:both?undefined:source.earlier}
+  const repeat=both ? undefined : appendChange(source.repeat,context.messages,answer.plan)
+  const joint:Joint={delivery,repeat,earlier:both?undefined:source.earlier}
   if (format!=='list' && delivery.groups.some(group=>group.rows.length)) delivery.file=await saveList(joint,format,signal)
   return {joint,delivery}
 }

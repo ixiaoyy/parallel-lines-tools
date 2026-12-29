@@ -2,18 +2,27 @@ import { formatOf, repeatRequest, type Context, type Plan } from './intent'
 import type { Delivery } from './workspaceReview'
 import { publishPdf } from './toPdf'
 
-type Actions={steps:unknown[][];format:'list'|'word'|'pdf';title:string;sections:unknown[];todo:unknown[]|null;end:true}
-export type Repeat={read:Plan;actions:Actions;sheet:boolean;messages:string[];formats:string[]}
+export type Actions={steps:unknown[][];format:'list'|'word'|'pdf';title:string;sections:unknown[];todo:unknown[]|null;end:true}
+type ListChange={request:string;plan:Actions}
+export type Repeat={changes?:ListChange[];read:Plan;actions:Actions;sheet:boolean;messages:string[];formats:string[]}
 export type Joint={delivery:Delivery;repeat?:Repeat;earlier?:Delivery;trail?:string[]}
 
+/** 只接收工作台确认过的结构。复用时工作台仍按实际来源重新校验每步参数。 */
+export function isActions(value:unknown):value is Actions {
+  const plan=value as Actions
+  return !!plan && typeof plan==='object' && Object.keys(plan).length===6 && plan.end===true &&
+    ['list','word','pdf'].includes(plan.format) && typeof plan.title==='string' && !!plan.title.trim() &&
+    Array.isArray(plan.sections) && !!plan.sections.length && plan.sections.length<=8 &&
+    (plan.todo===null || Array.isArray(plan.todo)) && Array.isArray(plan.steps) && !!plan.steps.length && plan.steps.length<=16 &&
+    plan.steps.every(step=>Array.isArray(step) && typeof step[0]==='string')
+}
+
 /** 只保留成功交付的操作；不保存授权、原件、上批条目、字段预览或工作台身份。旧版回执仍可下载。 */
-export function completed(data:Record<string,unknown>,read:Plan|undefined,sheet:boolean,context:Context,files:File[]):Repeat|undefined {
-  const plan=data.plan as Actions|undefined
+export function completed(data:Record<string,unknown>,read:Plan|undefined,sheet:boolean,context:Context,files:File[],changes?:ListChange[]):Repeat|undefined {
+  const plan=data.plan
   const end=read?.steps.at(-1)
-  if (!read || !plan || typeof plan!=='object' || Object.keys(plan).length!==6 || plan.end!==true ||
-      !['list','word','pdf'].includes(plan.format) || plan.title!==data.title || !Array.isArray(plan.sections) ||
-      !(plan.todo===null || Array.isArray(plan.todo)) || !Array.isArray(plan.steps) || plan.steps.length>16 ||
-      !plan.steps.every(step=>Array.isArray(step) && typeof step[0]==='string' && step[0]!=='previous')) return
+  if (!read || !isActions(plan) || (changes?.at(-1)?.plan ?? plan).title!==data.title ||
+      plan.steps.some(([op])=>op==='previous' || op==='earlier')) return
   const sources=plan.steps.filter(step=>step[0]==='result')
   if (sources.length!==1 || sources[0].length!==3) return
   const [,columns,link]=sources[0]
@@ -23,7 +32,7 @@ export function completed(data:Record<string,unknown>,read:Plan|undefined,sheet:
   const refs=new Set(read.steps.flatMap(step=>step.from))
   if (refs.has('last') || !files.every((_,i)=>refs.has('f'+(i+1)))) return
   const messages=sheet ? context.messages.slice(-1) : context.messages.slice()
-  return {read,sheet,actions:plan,messages,formats:files.map(formatOf)}
+  return {read,sheet,actions:plan,messages,formats:files.map(formatOf),changes}
 }
 
 /** 原件必须逐个匹配角色。仅补传附件不允许重复执行删行、按键合并或取并集。 */
@@ -33,7 +42,8 @@ export function repeatContext(repeat:Repeat|undefined,files:File[],text:string):
   const family=(type:string)=>type.replace(/^(csv|xlsx)$/,'sheet').replace(/^(txt|docx|pdf)$/,'document')
   if (formats.some((type,i)=>family(type)!==family(repeat.formats[i]))) return
   if (!text.trim() && (repeat.read.steps.some(step=>step.op==='unique' || step.op==='tidy' && step.key) ||
-      repeat.actions.steps.some(([op,,,,mode])=>op==='unique' || op==='combine' && mode==='union'))) return
+      [repeat.actions,...(repeat.changes??[]).map(item=>item.plan)].some(plan=>
+        plan.steps.some(([op,,,,mode])=>op==='unique' || op==='combine' && mode==='union')))) return
   return {messages:repeat.messages,formats,last:null}
 }
 
@@ -69,4 +79,23 @@ export async function saveList(joint:Joint,format:'pdf'|'word',signal:AbortSigna
   ])
   const markdown=blocks.map(block=>(block.style==='heading'?'# ':block.style==='section'?'## ':'')+literal(block.text)).join('\n\n')
   return new File([await convertInWorker(markdown,'sans',signal)],name+'.docx',{type:DOCX_MIME})
+}
+
+/** 单批追问只能从上一轮分节取数。只追加用户要求和执行计划，不保留表格、链接或待办回执。 */
+export function appendChange(repeat:Repeat|undefined,messages:string[],plan:Actions|undefined):Repeat|undefined {
+  if (!repeat || !plan || plan.todo!==null || !plan.steps.some(([op])=>op==='previous') ||
+      !plan.steps.every(([op])=>['previous','filter','sort','take','unique','combine'].includes(String(op)))) return
+  const request=messages.filter(line=>line.startsWith('用户：')).join('\n')
+  if (!request) return
+  return {...repeat,changes:[...(repeat.changes??[]),{request,plan}]}
+}
+
+/** 另存改变最终交付格式，不改中间步骤及先前下载件。 */
+export function reformat(repeat:Repeat|undefined,format:'word'|'pdf'):Repeat|undefined {
+  if (!repeat) return
+  const last=repeat.changes?.at(-1)
+  if (!last) return {...repeat,actions:{...repeat.actions,format}}
+  const changes=repeat.changes!.slice()
+  changes[changes.length-1]={...last,plan:{...last.plan,format}}
+  return {...repeat,changes}
 }

@@ -3,7 +3,7 @@ import type { Plan, Context } from './intent'
 import { reviseList } from './listQuery'
 import { requestFileReview } from './review'
 import type { Delivery } from './workspaceReview'
-import { saveList, type Joint, type Repeat } from './workspaceRepeat'
+import { reformat, saveList, type Joint, type Repeat } from './workspaceRepeat'
 
 type Session = {
   joint?: Joint;
@@ -26,7 +26,7 @@ export async function receiveList(state:Session,task:FileTask,signal:AbortSignal
     const {source,format}=action
     const file=await saveList(source,format,signal)
     delivery={...source.delivery,file}
-    const repeat=source.repeat && {...source.repeat,actions:{...source.repeat.actions,format}}
+    const repeat=reformat(source.repeat,format)
     joint={...source,delivery,repeat,trail:undefined}
   } else {
     if (!context) throw new Error('invalid_file_action')
