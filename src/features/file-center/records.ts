@@ -14,6 +14,7 @@ type Input = { ref: string; file?: File }
 export type Command = { id: string; step: RecordStep; inputs: Input[]; keep: string[]; choice?: Choice; mergeCells?: boolean; english?: boolean }
 export type Output = {
   file?: File; count: number; origins?: string[][]; conflict?: Conflict; auditCount?: number; headers?: string[]
+  alignment?: { ref:string; before:string; columns:string[] }
   monthly?: import('./monthlyRows').MonthResult
   sourceColumns?: [string, string[]][]
 }
@@ -137,9 +138,13 @@ function deliver({ headers, entries }: Records, format: 'xlsx' | 'txt', notes: A
       audit.push([null, ...values.map(value => ({value}))])
     }
   }
+  // 保留移出时的整行和对应的成品行。先过滤再导出时只展开命中组，不能混入其他材料。
+  const removed: Row[] = entries.flatMap((row,i) => (row.removed ?? []).map(({cells, location, reason}) => [
+    {value:i+2}, {value:location.file}, {value:location.line}, {value:reason === 'same' ? '相同记录' : '同键冲突'}, ...cells
+  ]))
   const bytes = exportWorkbook({ headers, rows, formulasWithoutValue: 0 }, '结果', {
     name: '来源', headers: fields, rows: audit
-  })
+  }, { name:'已移出', headers:['结果行号','来源文件','原行','原因',...headers], rows:removed })
   return new File([bytes], title + '.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 }
 
@@ -163,7 +168,15 @@ export function recordExecutor() {
         rows += part.entries.length
         cells += part.entries.length * part.headers.length
         if (rows > limits.rows || cells > limits.cells) throw invalid()
-        parts.push(part)
+        // 先按原件引用改列，再按统一列名拼接。缺列或覆盖已有列时只返回问题，不生成半份结果。
+        const fields = step.align?.filter(([id]) => id === ref)
+        if (fields?.length) {
+          const mapping = new Map(fields.map(([,name,target]) => [name,target]))
+          const next = part.headers.map(name => mapping.get(name) ?? name)
+          const bad = fields.find(([,name,target]) => !part.headers.includes(name) || next.indexOf(target) !== next.lastIndexOf(target))
+          if (bad) return {count:0, alignment:{ref, before:bad[1], columns:part.headers}}
+          parts.push({...part, headers:next})
+        } else parts.push(part)
       }
       data = combine(parts)
     } else {

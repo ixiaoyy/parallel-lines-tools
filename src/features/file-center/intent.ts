@@ -1,5 +1,6 @@
 import type { RecordStep } from './recordStep'
 import { pdfInputs } from './toPdf'
+import { reviseAlignment } from './alignment'
 import { tablePlan } from './mergeIntent'
 import { monthlyPlan } from './monthlyIntent'
 
@@ -168,9 +169,13 @@ function placement(part: string) {
 
 /** 将明确要求编译为依赖前一步成品的操作，首个与后续文件共用同一格式校验。 */
 export function localPlan(text: string, formats: string[], last: string | null, previous?: Plan): Plan | undefined {
+  if (formats.every(f => f === 'csv' || f === 'xlsx')) {
+    const corrected = reviseAlignment(text, previous)
+    if (corrected) return corrected
+  }
   const report = monthlyPlan(text, formats, previous)
   if (report) return report
-  const stack = tablePlan(text, formats)
+  const stack = tablePlan(text, formats, previous)
   if (stack) return stack
   if (ambiguousPages(text)) return
   const from = formats.map((_, i) => 'f' + (i + 1))

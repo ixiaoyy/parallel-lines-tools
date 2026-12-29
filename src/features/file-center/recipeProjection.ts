@@ -30,7 +30,13 @@ export function projectRecipe(plan: Plan, formats: string[], headers: Map<string
       if (i !== plan.steps.length - 2) return
       key = step.key
       trim = step.trim
-    } else if (step.op !== 'collect') return
+    } else if (step.op === 'collect') {
+      // 写入与执行时相同的逐份对应关系；槽位原列名依旧用于换件核对。
+      if (step.align) next = next.map(({ref,columns}) => {
+        const map = new Map(step.align!.filter(([id]) => id === ref).map(([,name,target]) => [name,target]))
+        return {ref,columns:{from:columns.from,to:columns.to.map(name => map.get(name) ?? name)}}
+      })
+    } else return
     slots.set('s' + (i + 1), next)
   }
   const output = slots.get(last.from[0])

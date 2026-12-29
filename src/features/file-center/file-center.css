@@ -446,7 +446,9 @@
 .fc-rule-files span { flex:1; min-width:0; }
 .fc-rule-files button { width:36px; font-size:18px; }
 .fc-rule-files button:disabled { opacity:.35; }
-.fc-rule-save { margin-top:6px; }
+.fc-rule-save { display:flex; flex-wrap:wrap; align-items:flex-start; gap:6px; margin-top:6px; }
+.fc-rule-save .fc-preview { margin:0; }
+.fc-rule-save > div { min-width:0; }
 .fc-rule-save button { font-size:14px; line-height:1.5; }
 @media (max-width: 520px) {
   .fc-rule { display:flex; flex-direction:column; align-items:flex-start; }

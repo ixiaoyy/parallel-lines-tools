@@ -1,4 +1,5 @@
 import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
+import { reviseAlignment } from './alignment'
 import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
 import { pdfInputs } from './toPdf'
@@ -127,6 +128,17 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
           return { ...month, plan }
         }
         // 后续步骤不得看到未决记录。关闭本次线程，回答后只在本机按原材料恢复计划。
+        if (output.alignment) {
+          const {ref, before, columns} = output.alignment
+          const slot = ref.slice(1)
+          return {
+            text: task.english ? 'Which column should replace ' + before + ' in file ' + slot + '?' :
+              '第' + slot + '份的「' + before + '」应该怎么对应？',
+            details:[(task.english ? 'Columns: ' : '实际列名：') + columns.join('、'),
+              task.english ? 'Use: File ' + slot + ': source → target' : '可以这样补充：第' + slot + '份的原列名对应目标列名。'],
+            pending:{plan,index,choices:{},page:0,alignment:[ref,before]}
+          }
+        }
         if (output.headers) return {
           text: task.english ? 'Which column identifies a duplicate?' : '按哪一列判断重复？',
           details:[output.headers.join('、')],
@@ -194,6 +206,9 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     const action = decisionFor(text)
     if (action === 'cancel') return { text:english ? 'Cancelled.' : '已取消。' }
     const plan = validatePlan(task.pending.plan, formats, pdf)
+    // 用户修正原件对应关系时必须重算，任何旧的按键取舍都不再适用。
+    const revision = reviseAlignment(text, plan, task.pending.alignment)
+    if (revision || task.pending.alignment) return perform(task, validatePlan(revision ?? plan, formats, pdf), signal)
     return perform(task, plan, signal, answerFor(task.pending, plan, text))
   }
   // 歧义先由本人澄清，不能交给模型猜页码，也不能清空上版成品。

@@ -123,3 +123,43 @@ it('分支分别追问，第二处决定不覆盖第一处；换批时没有回�
   const next = await run({text:'',files,previous:complete.plan})
   expect(next.pending).toMatchObject({index:1,choices:{}})
 })
+
+it('逐份对齐允许多份原件复用同一列名，改列与追问不丢筛选，不沿用冲突决定', async () => {
+  const run = harness()
+  const files = [csv('编号,状态,金额\n001,正常,1\n003,撤回,40'),csv('编码,状态,金额\n001,正常,2'),csv('编码,状态,金额\n002,正常,3')]
+  const text = '把第二份的编码对应编号，第三份的编码对应编号，按编号去重，状态排除撤回'
+  const decision = {steps:[
+    {op:'collect',from:['f1','f2','f3'],align:[['f2','编码','编号'],['f3','编码','编号']]},
+    {op:'tidy',from:['s1'],trim:false,key:'编号'},
+    {op:'filter',from:['s2'],field:'状态',test:'excludes',value:'撤回'},
+    {op:'export',from:['s3'],as:'xlsx'}
+  ]}
+  const pending = (await run({text,decision,files})).pending
+  const complete = await run({files,pending,text:'保留最后一条'})
+  const first = read(await complete.file!.arrayBuffer())
+  expect(utils.sheet_to_json(first.Sheets['已移出'],{header:1})[1]).toEqual([2,'第 1 份 · 清单.csv',2,'同键冲突','001','正常','1'])
+  expect(complete.recipe).toBeUndefined()
+  const again = await run({files,previous:complete.plan,last:complete.file,text:'第三份的编码改为外部编号'})
+  expect(again.file).toBeUndefined()
+  expect(again.pending?.choices).toEqual({})
+  const second = await run({files,pending:again.pending,text:'保留第一条'})
+  const result = read(await second.file!.arrayBuffer())
+  expect(utils.sheet_to_json(result.Sheets['结果'],{header:1,defval:null})).toEqual([
+    ['编号','状态','金额','外部编号'],['001','正常','1',null],[null,'正常','3','002']
+  ])
+  expect(JSON.stringify(utils.sheet_to_json(result.Sheets['来源']))).not.toContain('撤回')
+})
+
+it('不覆盖同源列，补正后保持原件顺序，保存规则按真实列名和每份映射投影',async()=>{
+  const run=harness()
+  const files=[csv('编号,金额\nA,1'),csv('编码,金额\nB,2')]
+  const first=await run({files,text:'合并两份表，第2份的编码对应金额'})
+  expect(first.pending?.alignment).toEqual(['f2','编码'])
+  expect(first.file).toBeUndefined()
+  const second=await run({files,text:'第二份的编码对应编号',pending:first.pending})
+  expect(second.recipe?.slots[1]).toEqual({from:['编码','金额'],to:['编号','金额']})
+  const follow=await run({files,previous:second.plan,last:second.file,text:'按编号去重'})
+  expect(follow.recipe?.slots[1].to).toEqual(['编号','金额'])
+  expect(follow.recipe?.key).toBe('编号')
+  expect(tablePlan('第2份的编码对应编号，合并表格，然后发邮件',['csv','csv'])).toBeUndefined()
+})

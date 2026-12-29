@@ -21,10 +21,12 @@ import { issueLabel } from '../../pages/tools/office/sheet-reconcile/wording';
 
 import RecipeSave from '../../pages/tools/office/excel-merge/RecipeSave';
 import MonthlyDetails from './MonthlyDetails';
+const WorkbookDetails = lazy(() => import('./WorkbookDetails'));
 const SheetDetails = lazy(() => import('./SheetDetails'));
 
 type Turn = {
   monthly?: Parameters<NonNullable<FileTask['monthly']>>[0];
+  workbook?: File;
   recipe?: Result['recipe'];
   alert?: boolean;
   inspection?: SheetInspection;
@@ -80,6 +82,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const english = i18n.resolvedLanguage !== 'zh';
   const say = (zh: string, en: string) => english ? en : zh;
   const [inspection, inspect] = useState<SheetInspection>();
+  const [workbook, showWorkbook] = useState<File>();
   const [turns, setTurns] = useState<Turn[]>([]);
   const pdf = usePdfTask();
   const replay = useRecipeReplay();
@@ -136,7 +139,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     setSheetPreset(readPreset(''));
     session.current = newSession();
     onActivity(false);
-    inspect(undefined); pdf.change([]); setBadPreset(false);
+    showWorkbook(undefined); inspect(undefined); pdf.change([]); setBadPreset(false);
     setTurns([]); setOthers([]); setDraft(''); setReview(undefined); setBusy(false);
     field.current?.focus();
   }
@@ -216,7 +219,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         session.current.previous = result.plan;
         const url = URL.createObjectURL(file);
         urls.current.push(url);
-        append({ text:result.text, details:result.details, monthly, inspection:snapshot, recipe:result.recipe, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
+        // 只预览本地生成的普通表格；月报与核对结果沿用各自的原行查看方式。
+        const workbook = /\.xlsx$/i.test(file.name) && !monthly && !snapshot ? file : undefined;
+        append({ text:result.text, details:result.details, monthly, workbook, inspection:snapshot, recipe:result.recipe, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
       } else {
         if (context && !result.pending) session.current.messages.push('助手：' + result.text);
         append({ text:result.text, details:result.details, monthly });
@@ -341,6 +346,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     onDrop={e => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
     <input ref={input} type="file" multiple hidden aria-label={say('添加文件','Add files')}
       onChange={e => {addFiles(e.target.files);e.target.value='';}} />
+    {workbook && <Suspense fallback={null}>
+      <WorkbookDetails file={workbook} close={() => showWorkbook(undefined)}/>
+    </Suspense>}
     {inspection && <Suspense fallback={null}>
       <SheetDetails source={inspection} close={() => inspect(undefined)}/>
     </Suspense>}
@@ -364,8 +372,11 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           {turn.attachment && <a className="fc-download" data-traffic-action="tool_download" href={turn.attachment.url} download={turn.attachment.name}>
             <FileName file={turn.attachment}/><span>{say('下载','Download')} ↓</span>
           </a>}
-          {turn.recipe && <div className="fc-rule-save">
-            <RecipeSave recipe={turn.recipe} zh={!english}/>
+          {turn.workbook && <div className="fc-rule-save">
+            <button className="fc-preview" type="button" onClick={() => showWorkbook(turn.workbook)}>
+              {say('查看结果和原行','Review rows and sources')}
+            </button>
+            {turn.recipe && <RecipeSave recipe={turn.recipe} zh={!english}/>}
           </div>}
           {turn.monthly && <MonthlyDetails data={turn.monthly} zh={!english}/>}
           {turn.inspection && <button className="fc-preview" type="button" onClick={() => inspect(turn.inspection)}>

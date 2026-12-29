@@ -34,8 +34,8 @@ export default function Preview({ sheet, title, notes }: { sheet: SheetData; tit
         sx={{ overflowX: 'auto', maxWidth: '100%', maxHeight: 460 }}>
         <Table stickyHeader size="small" sx={{
           '& td, & th': { minWidth: 105, maxWidth: 310, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' },
-          // 月报在窄屏逐条标出字段含义，原行与排除原因不再分处滚动区域两端。
-          '.monthly-report &': {
+          // 在窄屏逐条标出字段含义，原行与排除原因不再分处滚动区域两端。
+          '.row-report &': {
             '@media (max-width: 700px)': {
               display: 'block',
               '& thead': { position:'absolute', clipPath:'inset(50%)', width:1, height:1, overflow:'hidden' },

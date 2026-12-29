@@ -257,11 +257,13 @@ function toSheet({ headers, rows }: SheetData) {
 
 /** 仅有复核行时追加明细；原来的普通合并仍输出单工作表。 */
 export function exportWorkbook(
-  result: MergedWorkbook, sheetName: string, audit?: SheetData & { name: string }
+  result: MergedWorkbook, sheetName: string, ...details: ((SheetData & { name: string }) | undefined)[]
 ): ArrayBuffer {
   const workbook = utils.book_new();
   utils.book_append_sheet(workbook, toSheet(result), sheetName);
-  if (audit?.rows.length) utils.book_append_sheet(workbook, toSheet(audit), audit.name);
+  for (const sheet of details) {
+    if (sheet?.rows.length) utils.book_append_sheet(workbook, toSheet(sheet), sheet.name);
+  }
   return write(workbook, {
     type: 'array',
     bookType: 'xlsx',
