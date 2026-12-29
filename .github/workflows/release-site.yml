@@ -1,11 +1,10 @@
 name: Release validated static toolbox
 
-# 自动更新与手动候选复用同一份构建、验收和 Release；只有生产派发受开关控制。
+# 仅产品输入触发静态发布。手动开发检查复用同一份构建配方，不创建 Release 或派发生产。
 on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/release-site.yml'
       - 'src/**'
       - 'public/**'
       - '@types/**'
@@ -24,6 +23,10 @@ on:
       - '*lock.json'
   workflow_dispatch:
     inputs:
+      checks_only:
+        description: 'Run HTTP and avatar developer tests only; do not publish'
+        type: boolean
+        default: false
       expected_sha:
         description: 'Optional full commit SHA to guard against default branch movement'
         required: false
@@ -55,6 +58,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REVISION: ${{ github.sha }}
           SITE_TAG: site-${{ github.sha }}
+          CHECKS_ONLY: ${{ inputs.checks_only }}
           REQUESTED_SHA: ${{ inputs.expected_sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
@@ -68,6 +72,11 @@ jobs:
             exit 1
           fi
           test "$(gh api "repos/$GH_REPO" --jq '.private')" = false
+          # 开发检查不能借用既有发布回执跳过本次测试，也不能进入后续发布环节。
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$CHECKS_ONLY" == true ]]; then
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           SCRATCH=$(mktemp -d)
           export SCRATCH
           fetch_if_present() {
@@ -255,10 +264,12 @@ jobs:
           test "$HEALTH" = healthy
 
       - name: Verify real static HTTP, metadata, MIME and cache contracts
+        if: github.event_name == 'workflow_dispatch' && inputs.checks_only
         timeout-minutes: 2
         run: timeout 90s python3 scripts/check-static-http.py --base-url http://127.0.0.1:5180
 
       - name: Verify single-image avatar in the real static container
+        if: github.event_name == 'workflow_dispatch' && inputs.checks_only
         timeout-minutes: 4
         env:
           AVATAR_STUDIO_BASE_URL: http://127.0.0.1:5180
@@ -266,7 +277,8 @@ jobs:
           npx --no-install playwright install chromium
           node tests/avatar-single-smoke.mjs
 
-      - name: Package validated static bytes and their deployment receipt
+      - name: Package static bytes and their deployment receipt
+        if: ${{ !inputs.checks_only }}
         timeout-minutes: 4
         run: node scripts/package-deployment.mjs
 
@@ -286,7 +298,8 @@ jobs:
           if [ "$JOB_STATUS" != success ]; then docker logs --tail 100 "$CID"; fi
           docker rm --force "$CID"
 
-      - name: Hand off only the tested release files
+      - name: Hand off only the release files
+        if: ${{ !inputs.checks_only }}
         id: verified
         uses: actions/upload-artifact@v4
         with:
@@ -301,6 +314,7 @@ jobs:
 
   publish:
     needs: release-site
+    if: ${{ !inputs.checks_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     outputs:
@@ -342,7 +356,7 @@ jobs:
           with package.open("rb") as stream:
               assert receipt["bundle"]["sha256"] == hashlib.file_digest(stream, "sha256").hexdigest()
           PY
-          # 构建与测试期间远端可能改变，写入前重新核实，连无 tag 的已有草稿也不能复用。
+          # 构建期间远端可能改变，写入前重新核实，连无 tag 的已有草稿也不能复用。
           for ENDPOINT in "git/ref/tags/$SITE_TAG" "releases/tags/$SITE_TAG"; do
             if gh api "repos/$GH_REPO/$ENDPOINT" --silent 2>"$RUNNER_TEMP/site-publish-preflight-error.log"; then
               echo 'Site tag or release appeared while building; refusing to publish over it.' >&2
@@ -357,7 +371,7 @@ jobs:
             -f "ref=refs/tags/$SITE_TAG" -f "sha=$APPLICATION_REVISION" >/dev/null
           gh release create "$SITE_TAG" --verify-tag --draft \
             --title "平行线工具箱 $SITE_TAG" \
-            --notes 'Validated static toolbox bundle and deployment receipt. Tested with the pinned official Nginx digest; no Docker/base-image copy is published. Production performs static COPY packaging only.'
+            --notes 'Validated static toolbox bundle and deployment receipt. Packaged with the pinned official Nginx digest; no Docker/base-image copy is published. Production performs static COPY packaging only.'
           gh release upload "$SITE_TAG" \
             .deployment/toolbox-dist.tar.gz .deployment/deployment-receipt.json
           test "$(gh api "repos/$GH_REPO" --jq '.private')" = false

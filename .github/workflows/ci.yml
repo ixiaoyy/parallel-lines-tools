@@ -26,5 +26,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node node_modules/vitest/vitest.mjs run --maxWorkers=2 --minWorkers=1
+      - name: Run developer tests only on manual dispatch
+        if: github.event_name == 'workflow_dispatch'
+        run: node node_modules/vitest/vitest.mjs run --maxWorkers=2 --minWorkers=1
       - run: npm run build

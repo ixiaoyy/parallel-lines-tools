@@ -23,7 +23,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check out pinned Reactive Resume v6.1.2
+      # 只有手动开发验收传 manual；分支推送沿用正式构建器固定的上游检出与打包路径。
+      - name: Check out pinned Reactive Resume v6.1.2 for developer checks
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/checkout@v4
         with:
           repository: reactive-resume/reactive-resume
@@ -39,7 +41,11 @@ jobs:
         timeout-minutes: 48
         run: |
           set -euo pipefail
-          REV="$GITHUB_SHA" bash .github/scripts/build-component.sh manual
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            REV="$GITHUB_SHA" bash .github/scripts/build-component.sh manual
+          else
+            REV="$GITHUB_SHA" bash .github/scripts/build-component.sh
+          fi
           mkdir candidate
           docker image inspect --format '{{.Id}} {{index .RepoTags 0}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE" > candidate/identity.txt
           docker save "$IMAGE" | gzip -1 > candidate/resume-amd64.tar.gz
