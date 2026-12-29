@@ -46,8 +46,10 @@ export function jsonPlan(text:string, formats:string[], previous?:Plan):Plan|und
 }
 
 /** 问题只带可用路径，不把样本值带进会话或授权请求。 */
-export function jsonQuestion(ask:Clarification,step:JsonStep,en?:boolean) {
+export function jsonQuestion(ask:Clarification,step:JsonStep,en?:boolean,suggestion?:string) {
   const field=step.columns[ask.field ?? -1]?.[0]
+  if (suggestion) return {text:en ? 'Does '+suggestion+' mean '+(field || step.each)+'?' :
+    '你说的「'+(field || step.each)+'」是文件里的「'+suggestion+'」吗？', details:ask.names}
   if (ask.names.length > 1 && ask.names.length <= 5 && ask.names.join('').length <= 120) {
     const names = ask.names.map(name=>'「'+name+'」')
     const choices = names.slice(0,-1).join('、') + '还是' + names.at(-1)
@@ -63,7 +65,7 @@ export function jsonQuestion(ask:Clarification,step:JsonStep,en?:boolean) {
 export function jsonReply(plan:Plan,pending:PendingMerge,text:string):Plan {
   const step=plan.steps[pending.index], question=pending.json
   if (!question || step?.op!=='json') throw new Error('invalid_file_action')
-  const reply=text.trim().replace(/[。!！]$/,'').replace(/^(?:我想要|我说的是|用|选择|每行是|每行代表)/,'').replace(/^「(.+)」$/,'$1')
+  const reply=question.suggestion && /^(?:对|是|是的|确认|没错|可以|yes)[。!！]?$/i.test(text.trim()) ? question.suggestion : text.trim().replace(/[。!！]$/,'').replace(/^(?:我想要|我说的是|用|选择|每行是|每行代表)/,'').replace(/^「(.+)」$/,'$1')
   const value=(question.kind==='each' ? per.exec(reply)?.[1] : undefined) ?? reply
   if (!value || value.length>160 || /[\r\n]/.test(value)) return plan
   if (question.kind==='each') step.each=value

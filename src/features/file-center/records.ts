@@ -164,6 +164,8 @@ export function recordExecutor() {
       if ('issue' in output) return {count:0,jsonIssue:output.issue}
       if ('ask' in output) return {count:0,askJson:output.ask}
       data = output.data
+      // JSON 的真实输出列只回到本机审核后续步骤，不作为可持久化的表格规则。
+      sourceColumns.push([ref,data.headers])
     } else if (step.op === 'collect') {
       const bytes = inputs.reduce((sum, source) => sum + (source.file?.size ?? 0), 0)
       if (bytes > limits.bytes) throw invalid()

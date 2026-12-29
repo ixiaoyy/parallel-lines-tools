@@ -1,5 +1,6 @@
 import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Check, type Context, type Plan, type Step } from './intent'
 import { jsonMessage, jsonQuestion, jsonReply } from './jsonIntent'
+import { bindReply, bindingQuestion, checkBinding, proposedName } from './fieldBinding'
 import { reviseAlignment } from './alignment'
 import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
@@ -98,7 +99,7 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
 }
 
 /** 顺序处理依赖，任一步出错不把中间文件当成最终交付。只在浏览器内缓存仍有后续引用的副本。 */
-async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers: Answers = { choices:{} }): Promise<Result> {
+async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers: Answers = { choices:{} }): Promise<Result> {
   const files = new Map(task.files.map((file, i) => ['f' + (i + 1), file]))
   if (task.last) files.set('last', task.last)
   let result: Result = { text: '' }
@@ -122,8 +123,10 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
           if (output.jsonIssue) return {text:jsonMessage(output.jsonIssue,task.english)}
           if (output.askJson) {
             const {kind, field} = output.askJson
-            return {...jsonQuestion(output.askJson,step,task.english),
-              pending:{plan,index,choices:{},page:0,json:{kind,field}}}
+            const term = field === undefined ? step.each : step.columns[field]?.[0]
+            const suggestion = term ? proposedName(output.askJson.names,term) : undefined
+            return {...jsonQuestion(output.askJson,step,task.english,suggestion),
+              pending:{plan,index,choices:{},page:0,json:{kind,field,suggestion}}}
           }
         }
         if (step.op === 'monthly') {
@@ -155,7 +158,12 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
         }
         if (output.conflict) return askConflict(output.conflict, plan, index, answers, task.english)
         if (output.origins) origins.set(id, output.origins)
-        for (const [ref, columns] of output.sourceColumns ?? []) sourceColumns.set(ref, columns)
+        for (const [ref, columns] of output.sourceColumns ?? []) {
+          // 每份原件单独核对，下游筛选不能漏掉列名不同的整批记录。
+          const binding = checkBinding(plan,index,ref,columns,task.pending?.blank)
+          if (binding) return {...bindingQuestion(binding,task.english),pending:{plan,index,choices:{},page:0,binding}}
+          sourceColumns.set(ref, columns)
+        }
         if (step.op !== 'export') continue
         const audit = output.auditCount && step.as === 'xlsx'
           ? (task.english ? ' See the source sheet for details.' : '处理记录和原行见来源表。') : ''
@@ -203,6 +211,13 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal, answers:
   return { ...result, plan, ...(recipe ? { recipe } : {}) }
 }
 
+/** 补齐缺列只影响当前批次；连续追问携带本批留空决定，不写入成品的可重跑计划。 */
+async function perform(task:FileTask,plan:Plan,signal:AbortSignal,answers?:Answers):Promise<Result> {
+  const result = await runPlan(task,plan,signal,answers)
+  if (result.pending && task.pending?.blank?.length) result.pending.blank = task.pending.blank
+  return result
+}
+
 /** 两个站点共用的文件处理边界。判明请求才执行，无法判断时返回最小上下文，绝不自行向外提交材料。 */
 export async function executeTask(task: FileTask, signal: AbortSignal): Promise<Result> {
   if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -217,6 +232,10 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     const plan = validatePlan(task.pending.plan, formats, pdf)
     const retained = retainRows(text,plan)
     if (retained) return perform(task, retained, signal)
+    if (task.pending.binding) {
+      const blank = bindReply(plan,task.pending,text)
+      return perform({...task,pending:{...task.pending,blank}},validatePlan(plan,formats,pdf),signal)
+    }
     if (task.pending.json) {
       const revised = jsonReply(plan,task.pending,text)
       return perform(task,validatePlan(revised,formats,pdf),signal)

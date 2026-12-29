@@ -181,3 +181,41 @@ it('保留重复不是放弃整个任务，遇到冲突可以直接撤销去重�
     expect(book.Sheets['已移出']).toBeUndefined()
   }
 })
+
+it('按实际字段筛选跨文件记录，不能把拼写不同的那份静默当作零条命中',async()=>{
+  const run=harness()
+  const files=[new File(['{"rows":[{"station_id":"A","qty":11},{"station_id":"B","qty":19}]}'],'采样.json'),
+    csv('stationId,qty\nA,17\nB,23')]
+  const text='合并两份数据，只保留 stationId 为 A 的行'
+  const decision={steps:[{op:'json',from:['f1'],each:'',columns:[]},{op:'collect',from:['s1','f2']},
+    {op:'filter',from:['s2'],field:'stationId',test:'equals',value:'A'},{op:'export',from:['s3'],as:'xlsx'}]}
+  const check=await run({text,files,decision})
+  expect(check.file).toBeUndefined()
+  expect(check.pending?.binding).toMatchObject({ref:'f1',target:'stationId',suggestion:'station_id'})
+  const done=await run({text:'确认',files,pending:check.pending})
+  const book=read(await done.file!.arrayBuffer())
+  expect(utils.sheet_to_json(book.Sheets['结果'],{header:1})).toEqual([['stationId','qty'],['A',11],['A','17']])
+  expect(book.Sheets['来源'].B2.v).toContain('$.rows[0]')
+  expect(book.Sheets['来源'].B3.v).toContain('第 2 份')
+  const decline=await run({text:'留空',files,pending:check.pending})
+  expect(utils.sheet_to_json(read(await decline.file!.arrayBuffer()).Sheets['结果'])).toHaveLength(1)
+  const again=await run({text:'同样处理',files,previous:decline.plan})
+  expect(again.pending?.binding?.ref).toBe('f1')
+})
+
+it('混合来源按分支和已改过的名字追问，只依据真实列名修正；取消不产出文件',async()=>{
+  const run=harness()
+  const files=[new File(['[{"code":"01","score":90},{"code":"01","score":90}]'],'原始.json'),csv('标识,score\n01,70')]
+  const text='把 code 改为编号，选编号为 01 的，只导出 score'
+  const decision={steps:[{op:'json',from:['f1'],each:'',columns:[]},{op:'rename',from:['s1'],columns:[['code','编号']]},
+    {op:'collect',from:['s2','f2']},{op:'filter',from:['s3'],field:'编号',test:'equals',value:'01'},
+    {op:'pick',from:['s4'],fields:['score']},{op:'export',from:['s5'],as:'xlsx'}]}
+  const check=await run({text,files,decision})
+  expect(check.pending?.binding?.ref).toBe('f2')
+  expect((await run({text:'取消',files,pending:check.pending})).file).toBeUndefined()
+  const wrong=await run({text:'无法确定',files,pending:check.pending})
+  expect(wrong.pending).toBeDefined()
+  const done=await run({text:'用标识',files,pending:wrong.pending})
+  const book=read(await done.file!.arrayBuffer())
+  expect(utils.sheet_to_json(book.Sheets['结果'],{header:1})).toEqual([['score'],[90],[90],['70']])
+})

@@ -1,8 +1,13 @@
+import type { Binding } from './fieldBinding'
 import { monthlyReply, type MonthlyStep } from './monthlyIntent'
 import type { Plan } from './intent'
 import type { Choice, Conflict, Resolution } from './tidyRows'
 
-export type PendingMerge = { plan: Plan; index: number; page: number; choices: Record<number, Resolution>; json?: {kind:'each'|'field';field?:number}; alignment?: [string,string]; missingKey?: boolean; monthly?: MonthlyStep }
+export type PendingMerge = {
+  plan: Plan; index: number; page: number; choices: Record<number, Resolution>
+  json?: {kind:'each'|'field';field?:number;suggestion?:string}
+  binding?: Binding; blank?:string[]; alignment?: [string,string]; missingKey?: boolean; monthly?: MonthlyStep
+}
 export type Answers = { choices: PendingMerge['choices']; focus?: number; page?: number }
 
 /** 只把整句确认当作对当前预览的导出授权，不截掉额外要求。 */
