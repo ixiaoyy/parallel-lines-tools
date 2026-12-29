@@ -137,6 +137,12 @@
   margin: 12px 0;
   font-size: 14px;
 }
+.fc-delivery { margin-top: 9px; overflow-wrap: anywhere; }
+.fc-delivery ol { padding-left: 1.6em; margin: 6px 0; list-style: decimal; }
+.fc-delivery li { margin: 5px 0; }
+.fc-delivery a { color: var(--fc-highlight); }
+.fc-delivery details:not([open]) { display: inline-block; margin: 0 0 0 .7em; }
+.fc-delivery details[open] { margin: .4em 0; }
 .fc-response summary {
   cursor: pointer;
   color: var(--fc-highlight);

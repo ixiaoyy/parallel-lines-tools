@@ -1,3 +1,5 @@
+import type { Delivery } from './workspaceReview';
+import ReviewList from './ReviewList';
 import { importDeskTask, useDeskTask } from './deskTask';
 import { useFileDraft } from './useFileDraft';
 import FileCenterShare from './FileCenterShare';
@@ -30,6 +32,7 @@ const WorkbookDetails = lazy(() => import('./WorkbookDetails'));
 const SheetDetails = lazy(() => import('./SheetDetails'));
 
 type Turn = {
+  delivery?: Delivery;
   monthly?: Parameters<NonNullable<FileTask['monthly']>>[0];
   workbook?: File;
   recipe?: Result['recipe'];
@@ -58,6 +61,7 @@ function feedback(reason: unknown, en: boolean) {
     syntax: ['页码格式不完整，请用正整数和范围，例如 1,5-8。', 'Enter page numbers or ranges, for example 1,5-8.'],
     encrypted: ['文件受密码保护，请使用已获授权的未加密副本。', 'This file is password protected. Use an authorized unencrypted copy.'],
     restricted: ['文件含表单、签名或权限限制。为避免丢失内容，请改用普通 PDF 副本。', 'Use a plain PDF without forms, signatures or restrictions.'],
+    file_review_save_unknown: ['保存结果暂无法确认，请检查目标卡片，不会自动重试。', 'Could not confirm the save. Check the destination card. No automatic retry.'],
     file_review_unknown: ['请求可能已提交，未自动重试。请先核对钱包记录。', 'The request may have been submitted. Check your wallet before retrying.'],
     file_review_cancelled: ['已取消。', 'Cancelled.'],
     file_review_not_sent: ['未能准备本次请求，尚未发送。', 'The request was not sent.'],
@@ -173,7 +177,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     });
   }
 
-  /** 只有本人点击核对费用才打开主站；传到对话窗口的材料仅限对话要求和格式枚举。 */
+  /** 只有本人点击核对费用才打开工作台，先预览，确认后再执行。 */
   async function execute(task: FileTask, context?: NonNullable<Result['review']>, replayFiles?: File[]) {
     if (controller.current) return;
     const operation = new AbortController();
@@ -184,9 +188,19 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     let snapshot: SheetInspection | undefined;
     let monthly: Turn['monthly'];
     try {
-      const decision = context ? await requestFileReview(context, signal) : undefined;
+      const response = context ? await requestFileReview(context, signal, task) : undefined;
+      const decision = response?.decision;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       timer = window.setTimeout(() => operation.abort(), 120000);
+      // 联合规划已经在本机完整执行过，不再用原件做第二遍或把私有结果写进模型历史。
+      if (response?.delivery) {
+        const {file,text}=response.delivery;
+        pdf.change([]); session.current.pending=undefined;
+        if (file) session.current={...newSession(),files:[file],last:file};
+        const attachment=file && versions.record({files:[file],last:file,messages:[]});
+        append({text,delivery:response.delivery,attachment});
+        return;
+      }
       const result = replayFiles ? await replay.run(replayFiles, task.text, signal, data => { monthly = data; })
         : await saveDraft(pdf, { ...task, decision }, signal)
         ?? await executeTask({ ...task, decision, approvedLayout:context?.layout, inspect: value => { snapshot = value; }, monthly: data => { monthly = data; } }, signal);
@@ -237,7 +251,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           append({ text:issueLabel.reportSize[english ? 1 : 0], inspection:snapshot });
           return;
         }
-        const unknown = err instanceof Error && err.message === 'file_review_unknown';
+        const unknown = err instanceof Error && ['file_review_unknown','file_review_save_unknown'].includes(err.message);
         append({ text:signal.aborted && !unknown ? say('已停止', 'Stopped') : feedback(err, english) });
       }
     } finally {
@@ -397,6 +411,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           {!!turn.files?.length && <div className="fc-sources">{turn.files.map((file,j) =>
             <span key={j} className="fc-reference">{file.name}</span>)}</div>}
           {turn.text && <p role={turn.alert ? 'alert' : undefined}>{turn.text}</p>}
+          {turn.delivery && <ReviewList delivery={turn.delivery} english={english}/>}
           {turn.attachment?.photos && <PhotoProof photos={turn.attachment.photos} en={english}/>}
           {turn.details?.length ? <details open={!turn.attachment?.photos}>
             <summary>{say('查看明细','Details')}</summary>

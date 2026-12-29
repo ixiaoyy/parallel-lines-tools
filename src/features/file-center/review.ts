@@ -1,8 +1,10 @@
+import { workspaceReview,type Delivery } from './workspaceReview'
+import type { FileTask } from './execute'
 import { readLayout } from './jsonLayout';
 import type { Context as FileContext } from './intent';
 
 const desk = 'https://pingxingxian.space';
-type Failure = 'unavailable' | 'cancelled' | 'not_sent' | 'unknown';
+type Failure = 'save_unknown' | 'failed' | 'unavailable' | 'cancelled' | 'not_sent' | 'unknown';
 let active = false;
 const formats = new Set(['png', 'jpg', 'jpeg', 'webp', 'txt', 'docx', 'pdf', 'csv', 'xlsx', 'json', 'other']);
 
@@ -28,7 +30,7 @@ function readContext(value: unknown): FileContext | undefined {
 }
 
 /** 只能由用户手势同步开启主站确认窗口。一次授权只接收一份已校验的判断，本页继续用原件处理。 */
-export function requestFileReview(context: FileContext, signal: AbortSignal): Promise<unknown> {
+export function requestFileReview(context:FileContext,signal:AbortSignal,task:FileTask): Promise<{decision?:unknown;delivery?:Delivery}> {
   return new Promise((resolve, reject) => {
     const fail = (reason: Failure) => reject(new Error('file_review_' + reason));
     if (signal.aborted) return fail('cancelled');
@@ -44,11 +46,15 @@ export function requestFileReview(context: FileContext, signal: AbortSignal): Pr
     const started = Date.now();
     let port: MessagePort | undefined;
     let approved = false;
+    let supportsWork=false,settled=false
+    const local=new AbortController()
+    const work=workspaceReview(task,snapshot,local.signal)
     let finished = false;
 
-    function finish(reason?: Failure, result?: unknown) {
+    function finish(reason?: Failure, result?: {decision?:unknown;delivery?:Delivery}) {
       if (finished) return;
       finished = true;
+      local.abort();
       active = false;
       window.clearInterval(timer);
       window.removeEventListener('message', connect);
@@ -56,17 +62,20 @@ export function requestFileReview(context: FileContext, signal: AbortSignal): Pr
       signal.removeEventListener('abort', cancel);
       port?.postMessage(reason ? 'close' : 'received');
       port?.close();
-      if (reason) fail(reason);
-      else resolve(result);
+      // 已通知待办卡写入却没收到回执时，不把关闭窗口解释成未写入。
+      if (reason) fail(work.saving ? 'save_unknown' : reason);
+      else resolve(result ?? {});
     }
 
     function cancel() {
-      finish(approved ? 'unknown' : 'cancelled');
+      finish(approved && !settled ? 'unknown' : 'cancelled');
     }
 
     function connect(event: MessageEvent) {
-      if (finished || port || event.origin !== desk || event.source !== popup ||
-          event.data !== 'file-review-ready-v1' || event.ports.length !== 1) return;
+      if (finished || port || event.origin !== desk || event.source !== popup) return;
+      // 新工作台先声明支持联合处理；旧窗口继续使用原三字段协议。
+      if (event.data==='file-review-workspace-v1') { supportsWork=true;return }
+      if (event.data !== 'file-review-ready-v1' || event.ports.length !== 1) return;
       if (Date.now() - started > 20000) return finish('unavailable');
       window.removeEventListener('message', connect);
       port = event.ports[0];
@@ -82,13 +91,22 @@ export function requestFileReview(context: FileContext, signal: AbortSignal): Pr
           port.postMessage('continue');
           return;
         }
+        if (approved && supportsWork && data?.type==='failed') return finish('failed')
+        if (approved && supportsWork && (settled || data?.type==='read')) {
+          // 模型已成功返回，此后的取消或读取失败不属于钱包状态未知。
+          settled=true
+          void work.handle(data,message=>{
+            if (!finished && !signal.aborted && !popup?.closed) port?.postMessage(message)
+          }).then(delivery=>{if (delivery) finish(undefined,{delivery})},()=>finish('failed'))
+          return
+        }
         if (approved && data?.type === 'accepted' && data.result && typeof data.result === 'object') {
-          finish(undefined, data.result);
+          finish(undefined, {decision:data.result});
           return;
         }
         finish(approved ? 'unknown' : 'unavailable');
       };
-      port.postMessage(snapshot);
+      port.postMessage(supportsWork ? {type:'workspace-v1',context:snapshot,sheet:work.sheet} : snapshot);
     }
 
     const timer = window.setInterval(() => {
