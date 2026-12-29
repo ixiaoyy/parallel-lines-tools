@@ -37,10 +37,11 @@ export function readDeskTask(value:unknown):Task {
       typeof summary==='string' && Array.isArray(item.messages) && item.messages.length<=6)
     const messages:string[]=[...item.messages]
     requireValid(messages.every(line=>typeof line==='string' && /^(用户|助手)：/.test(line)))
-    // 工作台本机生成的 Word 自身就是起点。只认同一 File 引用的独立首版，不带源数据、规则或历史指令。
+    // 工作台本机生成的 Word 或 PDF 自身就是起点。只认同一 File 引用的独立首版，不带源数据、规则或历史指令。
     if (item.plan===undefined) {
-      requireValid(!prior && files.length===1 && files[0]===last && formatOf(last)==='docx' &&
-        last.type==='application/vnd.openxmlformats-officedocument.wordprocessingml.document' &&
+      requireValid(!prior && files.length===1 && files[0]===last &&
+        (formatOf(last)==='docx' && last.type==='application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+          formatOf(last)==='pdf' && last.type==='application/pdf') &&
         !messages.length && item.recipe===undefined && pages===undefined && item.photos===undefined)
       chain.push({last,version,summary,messages})
       continue

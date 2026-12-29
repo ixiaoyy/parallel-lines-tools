@@ -2,7 +2,7 @@ import { readWord } from '../documents/word';
 import JSZip from 'jszip';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { convertSources, wrapBody } from './pdfPages';
-import { pdfInputs, toPdf } from './toPdf';
+import { pdfInputs, publishPdf, toPdf } from './toPdf';
 
 const source = (name: string, value = '示例正文') => new File([value], name);
 
@@ -79,4 +79,20 @@ it('只读 Word 明确的标题样式，不吞掉正常正文或带隐藏标记�
     '</w:body></w:document>')
   const doc=await readWord(new File([await zip.generateAsync({type:'arraybuffer'})],'分节.docx'))
   expect(doc.blocks).toEqual([{line:1,text:'可见',heading:1},{line:2,text:'可见',heading:2},{line:3,text:'可见'}])
+})
+
+it('直接出 PDF 只向排版线程交付可见段落，拒绝隐藏原件或额外指令',async()=>{
+  const {sent,terminated}=intercept()
+  const title={style:'heading',text:'汇总'}
+  const line={style:'body',text:'第 1 行'}
+  const signal=new AbortController()
+  for (const data of [[],[line],[title,{...line,script:'bad'}],[title,{...line,text:'x'.repeat(500001)}]]) {
+    expect(()=>publishPdf(data,signal.signal)).toThrow()
+  }
+  expect(sent).not.toHaveBeenCalled()
+  const task=publishPdf([title,line],signal.signal)
+  expect(sent).toHaveBeenCalledWith({blocks:[{heading:1,line:1,text:'汇总'},{line:2,heading:undefined,text:'第 1 行'}]})
+  signal.abort()
+  await expect(task).rejects.toMatchObject({name:'AbortError'})
+  expect(terminated).toHaveBeenCalledOnce()
 })

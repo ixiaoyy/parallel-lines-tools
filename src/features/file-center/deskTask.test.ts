@@ -45,3 +45,10 @@ it('工作台自产 Word 只能作为唯一原件和首版，文档就是后续�
   expect(()=>readDeskTask({files:[doc,file],chain:[source]})).toThrow()
   expect(()=>readDeskTask({files:[doc],chain:[source,{...source,version:3}]})).toThrow()
 })
+
+it('工作台直接交付的 PDF 可以单独接续，不能夹带用过的原始附件或历史授权',()=>{
+  const item={...first,last:pdf,summary:'清单',messages:[],plan:undefined,pages:undefined}
+  expect(readDeskTask({files:[pdf],chain:[item]}).chain[0].last).toBe(pdf)
+  expect(()=>readDeskTask({files:[file,pdf],chain:[item]})).toThrow()
+  expect(()=>readDeskTask({files:[pdf],chain:[{...item,approval:true}]})).toThrow()
+})

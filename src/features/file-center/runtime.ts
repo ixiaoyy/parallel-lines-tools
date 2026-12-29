@@ -4,6 +4,12 @@ let active = false;
 
 /** 只处理工作台交给本页的 File 副本。不解析 URL 参数，不读取登录信息或访问业务接口。 */
 async function run(data: unknown, signal: AbortSignal) {
+  // 直接交付只接受本机工作台完成筛选后的段落，不能夹带原文件或任意页面参数。
+  if (data && typeof data==='object' && 'op' in data && data.op==='publish-pdf' &&
+      Object.keys(data).length===3 && 'files' in data && Array.isArray(data.files) && !data.files.length && 'paragraphs' in data) {
+    const {publishPdf}=await import('./toPdf')
+    return {file:await publishPdf(data.paragraphs,signal)}
+  }
   if (!data || typeof data !== 'object' || !('op' in data) || !('files' in data) ||
       !Array.isArray(data.files) || !data.files.length || !data.files.every(file => file instanceof File))
     throw new Error('invalid');
