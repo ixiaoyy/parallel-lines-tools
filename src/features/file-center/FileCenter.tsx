@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { fileVersions, type VersionLink } from './fileVersions';
 import { useRecipeReplay } from './useRecipeReplay';
 import { confirmsExport, decisionFor } from './mergeDecision';
 import RuleNotice from './RuleNotice';
@@ -37,7 +38,7 @@ type Turn = {
   mine?: boolean;
   files?: File[];
   details?: string[];
-  attachment?: { name: string; url: string; size: number; pages?: number };
+  attachment?: VersionLink;
 };
 type Session = {
   pending?: Result['pending'];
@@ -69,13 +70,13 @@ function bytes(n: number) {
   return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 }
 
-function FileName({file}: {file: Pick<File,'name'|'size'> & {pages?:number}}) {
+function FileName({file}: {file: Pick<File,'name'|'size'> & {pages?:number;version?:number}}) {
   const { i18n } = useTranslation();
   const ext = file.name.split('.').pop()?.toUpperCase() || '';
   const color = ext === 'PDF' ? 'red' : ['CSV','XLSX'].includes(ext) ? 'green' : 'blue';
   return <>
     <span className={'fc-paper ' + color} aria-hidden="true"><b>{ext.slice(0, 5)}</b></span>
-    <span className="fc-name"><strong>{file.name}</strong><small>{file.pages ? file.pages +
+    <span className="fc-name"><strong>{file.name}</strong><small>{file.version && (i18n.resolvedLanguage === 'zh' ? '第 ' + file.version + ' 版 · ' : 'v' + file.version + ' · ')}{file.pages ? file.pages +
       (i18n.resolvedLanguage === 'zh' ? ' 页 · ' : ' pp · ') : ''}{bytes(file.size)}</small></span>
   </>;
 }
@@ -122,7 +123,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const [review, setReview] = useState<{ task: FileTask; context: NonNullable<Result['review']> }>();
   const session = useRef(newSession());
   const controller = useRef<AbortController | undefined>(undefined);
-  const urls = useRef<string[]>([]);
+  const [versions] = useState(() => fileVersions<Plan, NonNullable<Result['recipe']>>());
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -138,8 +139,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   function cleanup() {
     controller.current?.abort();
     controller.current = undefined;
-    urls.current.forEach(url => URL.revokeObjectURL(url));
-    urls.current = [];
+    versions.clear();
   }
   function clear() {
     cleanup();
@@ -229,11 +229,13 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         session.current.last = file;
         session.current.previous = result.plan;
         if (!result.reissued) session.current.recipe = result.recipe;
-        const url = URL.createObjectURL(file);
-        urls.current.push(url);
+        const attachment = versions.record({
+          files:result.plan ? task.files : [file], last:file, plan:result.plan,
+          recipe:session.current.recipe, messages:session.current.messages
+        }, result.pages, result.reissued);
         // 只预览本地生成的普通表格；月报与核对结果沿用各自的原行查看方式。
         const workbook = /\.xlsx$/i.test(file.name) && !monthly && !snapshot ? file : undefined;
-        append({ text:result.text, details:result.details, monthly, workbook, inspection:snapshot, recipe:session.current.recipe, attachment:{ url, name:file.name, size:file.size, pages:result.pages } });
+        append({ text:result.text, details:result.details, monthly, workbook, inspection:snapshot, recipe:session.current.recipe, attachment });
       } else {
         if (context && !result.pending) session.current.messages.push('助手：' + result.text);
         append({ text:result.text, details:result.details, monthly });
@@ -274,7 +276,23 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   /** 只有明确追加才保留上一版 PDF，换批重跑也不能带上旧成品。 */
   function submit() {
     if (!canSend || controller.current) return;
-    const text = pdf.sources.length === 1 ? pageGoal(draft.trim(), english) : draft.trim();
+    let text = pdf.sources.length === 1 ? pageGoal(draft.trim(), english) : draft.trim();
+    // 仅在没有新附件时切换。丢弃旧追问及费用确认，不重新执行历史指令。
+    const restored = !uploads.length && versions.restore(text, english);
+    if (restored) {
+      append({mine:true,text});
+      setDraft(''); setReview(undefined);
+      if (!restored.item) return append({text:restored.text});
+      const {files,last,plan,recipe,messages,attachment} = restored.item;
+      if (replay.active) replay.abandon();
+      session.current = {...newSession(),files,last,previous:plan,recipe,messages};
+      append({text:restored.text,attachment});
+      if (!restored.tail) return;
+      text = restored.tail;
+      session.current.messages.push('用户：' + text);
+      void execute({text,files,last,previous:plan,messages:session.current.messages.slice(-6),english});
+      return;
+    }
     const state = session.current;
     if (sheetPreset.desk) setSheetPreset(readPreset(''));
     // 只有本人发送才读取本批材料。规则预览和取舍不拼进下一次模型上下文。
