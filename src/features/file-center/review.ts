@@ -1,5 +1,6 @@
 import { workspaceReview,type Delivery } from './workspaceReview'
-import type { Repeat } from './workspaceRepeat'
+import { listInput, type ListAnswer } from './listQuery'
+import type { Joint, Repeat } from './workspaceRepeat'
 import type { FileTask } from './execute'
 import { readLayout } from './jsonLayout';
 import type { Context as FileContext } from './intent';
@@ -30,13 +31,16 @@ function readContext(value: unknown): FileContext | undefined {
   return { messages: turns, formats: types, last };
 }
 
+type Response={decision?:unknown;delivery?:Delivery;rerun?:Repeat;answer?:ListAnswer}
+
 /** 只能由用户手势同步开启主站确认窗口。一次授权只接收一份已校验的判断，本页继续用原件处理。 */
-export function requestFileReview(context:FileContext,signal:AbortSignal,task:FileTask,repeat?:Repeat): Promise<{decision?:unknown;delivery?:Delivery;rerun?:Repeat}> {
+export function requestFileReview(context:FileContext,signal:AbortSignal,task:FileTask,repeat?:Repeat,lists?:Joint): Promise<Response> {
   return new Promise((resolve, reject) => {
     const fail = (reason: Failure) => reject(new Error('file_review_' + reason));
     if (signal.aborted) return fail('cancelled');
     const snapshot = readContext(context);
-    if (!snapshot || repeat && (snapshot.layout || snapshot.last) || active || window.top !== window || location.origin !== 'https://tools.pingxingxian.space') {
+    if (!snapshot || (repeat || lists) && (snapshot.layout || snapshot.last) || lists && (repeat || snapshot.formats.length) ||
+        active || window.top !== window || location.origin !== 'https://tools.pingxingxian.space') {
       return fail('unavailable');
     }
     let popup: Window | null;
@@ -47,12 +51,13 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
     const started = Date.now();
     let port: MessagePort | undefined;
     let approved = false;
-    let supportsWork=false,supportsRepeat=false,settled=false
+    const query=lists && listInput(lists,snapshot)
+    let supportsLists=false,supportsWork=false,supportsRepeat=false,settled=false
     const local=new AbortController()
     const work=workspaceReview(task,snapshot,local.signal,repeat)
     let finished = false;
 
-    function finish(reason?: Failure, result?: {decision?:unknown;delivery?:Delivery;rerun?:Repeat}) {
+    function finish(reason?: Failure, result?: Response) {
       if (finished) return;
       finished = true;
       local.abort();
@@ -75,6 +80,7 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
     function connect(event: MessageEvent) {
       if (finished || port || event.origin !== desk || event.source !== popup) return;
       // 新工作台先声明支持联合处理；旧窗口继续使用原三字段协议。
+      if (event.data==='file-review-lists-v1') { supportsLists=true;return }
       if (event.data==='file-review-repeat-v1') { supportsRepeat=true;return }
       if (event.data==='file-review-workspace-v1') { supportsWork=true;return }
       if (event.data !== 'file-review-ready-v1' || event.ports.length !== 1) return;
@@ -90,8 +96,15 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
         // 用户在主站确认时再核对工具箱仍在等本次请求，旧窗口不能单方发起生成。
         if (data === 'confirm' && !approved && !signal.aborted && !popup?.closed) {
           approved = true;
-          port.postMessage('continue');
+          port.postMessage(query?.payload ?? 'continue');
           return;
+        }
+        if (query) {
+          if (!approved || data?.type!=='list-result') return cancel()
+          settled=true
+          try { finish(undefined,{answer:query.result(data)}) }
+          catch { finish('failed') }
+          return
         }
         if (approved && supportsWork && data?.type==='failed') return finish('failed')
         if (approved && supportsWork && (settled || data?.type==='read')) {
@@ -108,6 +121,11 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
         }
         finish(approved && !repeat ? 'unknown' : 'unavailable');
       };
+      if (query) {
+        if (!supportsLists) return finish('unavailable')
+        port.postMessage({type:'workspace-lists-v1',context:snapshot})
+        return
+      }
       // 旧工作台不能安全重做，不能降级到一次新的模型请求。
       if (repeat) {
         if (!supportsWork || !supportsRepeat) return finish('unavailable')

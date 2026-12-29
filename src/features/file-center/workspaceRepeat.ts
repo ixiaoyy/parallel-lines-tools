@@ -4,7 +4,7 @@ import { publishPdf } from './toPdf'
 
 type Actions={steps:unknown[][];format:'list'|'word'|'pdf';title:string;sections:unknown[];todo:unknown[]|null;end:true}
 export type Repeat={read:Plan;actions:Actions;sheet:boolean;messages:string[];formats:string[]}
-export type Joint={delivery:Delivery;repeat?:Repeat}
+export type Joint={delivery:Delivery;repeat?:Repeat;earlier?:Delivery;trail?:string[]}
 
 /** 只保留成功交付的操作；不保存授权、原件、上批条目、字段预览或工作台身份。旧版回执仍可下载。 */
 export function completed(data:Record<string,unknown>,read:Plan|undefined,sheet:boolean,context:Context,files:File[]):Repeat|undefined {

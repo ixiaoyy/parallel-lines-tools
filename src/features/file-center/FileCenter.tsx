@@ -1,4 +1,5 @@
 import { newSession, receiveList, type FollowUp } from './fileSession';
+import { listContext } from './listQuery';
 import { listFormat, repeatContext } from './workspaceRepeat';
 import { feedback } from './feedback';
 import type { Delivery } from './workspaceReview';
@@ -63,7 +64,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     useFileDraft(uploads,replay.active,english);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [review, setReview] = useState<{ task: FileTask; context: NonNullable<Result['review']> }>();
+  const [review, setReview] = useState<{ task: FileTask; context: NonNullable<Result['review']>; action?:FollowUp }>();
   const session = useRef(newSession());
   const controller = useRef<AbortController | undefined>(undefined);
   const [versions] = useState(() => fileVersions<Plan, NonNullable<Result['recipe']>>());
@@ -322,13 +323,19 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       append({mine:true,text}); setDraft('');
       return void execute({files:[],messages:[],text,english},undefined,undefined,{source:state.joint,format});
     }
+    const query=!uploads.length && state.joint && listContext(text,state.joint);
+    if (query && state.joint) {
+      append({mine:true,text}); setDraft('');
+      setReview({task:{text,english,files:[],messages:query.messages},context:query,action:{lists:state.joint}});
+      return;
+    }
     if (uploads.length && state.joint && repeatRequest(text)) {
       const repeat=state.joint.repeat;
       const context=repeatContext(repeat,uploads,text);
       session.current={...newSession(),files:uploads};
       append({mine:true,text,files:uploads}); setDraft(''); setOthers([]); pdf.change([]); setReview(undefined);
       if (!context || !repeat) return append({text:say('你想怎么处理这些文件？','What should I do with these files?')});
-      return void execute({files:uploads,messages:[],text,english},context,undefined,{repeat});
+      return void execute({files:uploads,messages:[],text,english},context,undefined,{repeat,earlier:state.joint.delivery});
     }
     state.joint=undefined;
     // 先说追加、下一条再发附件时，不能把已处理过的原件重复拼入上一版。
@@ -426,8 +433,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
             <a className="fc-preview" target="_blank" rel="noopener noreferrer" href={turn.attachment.url}>{t('toolFileResult.preview')}</a>}
         </div>)}
         {review && <div className="fc-response">
-          <p>{review.context.layout ? say('可以先核对要发给 AI 的 JSON 字段和层级。确认后才使用额度，不发送文件名、原件或记录值。','Review JSON fields and levels before using your quota. No file names, files or values are sent.') : say('理解这次要求需要使用本人额度。只发送对话和文件类型，不发送文件内容。','This request needs your model quota. Only your messages and file types will be sent.')}</p>
-          <button type="button" className="fc-review" onClick={() => void execute(review.task, review.context)}>
+          <p>{review.action ? say('只发送这次的追问和清单分节数，不发送条目或原件。确认后才使用额度。','Only the follow-up and section counts are sent after confirmation. No entries or files.') : review.context.layout ? say('可以先核对要发给 AI 的 JSON 字段和层级。确认后才使用额度，不发送文件名、原件或记录值。','Review JSON fields and levels before using your quota. No file names, files or values are sent.') : say('理解这次要求需要使用本人额度。只发送对话和文件类型，不发送文件内容。','This request needs your model quota. Only your messages and file types will be sent.')}</p>
+          <button type="button" className="fc-review" onClick={() => void execute(review.task, review.context,undefined,review.action)}>
             {say('核对发送内容和费用','Review request and charges')}
           </button>
         </div>}
