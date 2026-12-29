@@ -181,7 +181,7 @@ export async function describeJson(file:File):Promise<{paths:string[]}|{issue:Pr
 }
 
 /** 只输出选定记录的标量，缺字段和 null 均留空，在来源列中分开标注。 */
-export async function jsonRows(file:File, ref:string, step:JsonStep): Promise<Result> {
+export async function jsonRows(file:File, ref:string, step:JsonStep, complete=false): Promise<Result> {
   const groups=await readGroups(file)
   if (!Array.isArray(groups)) return groups
   const group = select(groups,step)
@@ -202,6 +202,17 @@ export async function jsonRows(file:File, ref:string, step:JsonStep): Promise<Re
   }
   const headers = columns.map(([,title])=>title)
   if (new Set(headers).size !== headers.length) headers.splice(0,headers.length,...paths)
+  // 明确要原行时，先按原来的列映射选定列表，再补齐同一记录及祖先的标量。绝不展开兄弟列表。
+  if (complete && step.columns.length) {
+    if (fields.size>limits.columns || fields.size*group.items.length>limits.cells) throw new MergeError('tooLarge')
+    for (const [path,key] of fields) {
+      if (paths.includes(path)) continue
+      let title=key && resolve(fields,key)===path && !headers.includes(key) ? key : path
+      while (headers.includes(title)) title='_'+title
+      paths.push(path)
+      headers.push(title)
+    }
+  }
   let size = 0
   const entries = group.items.map((row,i)=>{
     const absent:string[]=[], empty:string[]=[]

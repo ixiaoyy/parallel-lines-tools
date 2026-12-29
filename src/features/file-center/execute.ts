@@ -1,3 +1,5 @@
+import { caseDelivery } from './caseRowsDelivery'
+import { readSelection } from './caseSelection'
 import { failedImage, omitImage } from './repairPlan'
 import { jpegStep, jpegReply } from './jpegConsent'
 import type { PhotoOutput } from './fileVersions'
@@ -99,7 +101,7 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
       typeof step.pages === 'string' && step.pages && step.pages.length <= 512) {
       return { op: 'extract', from, pages: step.pages }
     }
-    if (step.op === 'check' && count === 3 && from.length === 2 && inputs.every(input=>sheet(input) || input==='rows') && isCheck(step.rules)) {
+    if (step.op === 'check' && count === ('take' in step ? 4 : 3) && from.length === 2 && inputs.every(input=>sheet(input) || input==='rows') && isCheck(step.rules)) {
       // 同名列全选只来自本地明确要求或其重跑，模型不能用通配符扩大核对范围。
       if (messages && step.rules.values === 'common') throw invalid()
       // 记录集的核对只使用对话明确提到的业务列名，不能拿授权结构里的其他路径扩大范围。
@@ -108,6 +110,11 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
         if (names.some(name=>!messages.some(line=>!line.startsWith('助手：') && line.replace(/^用户：/,'').includes(name)))) throw invalid()
       }
       // checkSheets 在已解析的真实表头上校验完整规则、列映射和金额精度。
+      if ('take' in step) {
+        if (typeof step.take!=='string' || !readSelection(step.take,messages) || i===rawSteps.length-1) throw invalid()
+        sources.set('s'+(i+1),'rows')
+        return {op:'check',from,rules:step.rules,take:step.take}
+      }
       return { op: 'check', from, rules: step.rules }
     }
     throw invalid()
@@ -116,11 +123,26 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
   return { steps }
 }
 
+/** 只为明确要求原行的单路 JSON 读取补列。整行筛选、去重、分支和投影都可能因补列改变结果。 */
+function needsOriginalRow(steps:Step[],index:number) {
+  let ref='s'+(index+1)
+  for (let i=index+1;i<steps.length;i++) {
+    const step=steps[i]
+    if (!step.from.includes(ref)) continue
+    if (steps.slice(i+1).some(next=>next.from.includes(ref))) return false
+    if (step.op==='check') return !!readSelection(step.take)?.full && step.rules.values!=='common'
+    if (step.op!=='filter' || !step.field) return false
+    ref='s'+(i+1)
+  }
+  return false
+}
+
 /** 顺序处理依赖，任一步出错不把中间文件当成最终交付。只在浏览器内缓存仍有后续引用的副本。 */
 async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers: Answers = { choices:{} }): Promise<Result> {
   const files = new Map(task.files.map((file, i) => ['f' + (i + 1), file]))
   if (task.last) files.set('last', task.last)
   let result: Result = { text: '' }
+  let selectedDelivery:ReturnType<typeof caseDelivery>|undefined
   let bodyCopy = false
   let wordSource = false
   // 只在结果直接交付为合并工作簿或月报时允许沿用已存公式值。中间表再用于核对时仍严格拒绝公式。
@@ -137,7 +159,8 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       const id = 's' + (index + 1)
       const keep = plan.steps.slice(index + 1).flatMap(next => next.from)
       if (step.op === 'json' || step.op === 'pick' || step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export' || step.op === 'monthly') {
-        const output = await records.run(step, id, files, keep, choiceAt(answers,index))
+        const output = await records.run(step, id, files, keep, choiceAt(answers,index),
+          step.op==='json' && needsOriginalRow(plan.steps,index))
         if (step.op === 'json') {
           if (output.jsonIssue) return {text:jsonMessage(output.jsonIssue,task.english)}
           if (output.askJson) {
@@ -188,11 +211,22 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
         if (step.op !== 'export') continue
         const audit = output.auditCount && step.as === 'xlsx'
           ? (task.english ? ' See the source sheet for details.' : '处理记录和原行见来源表。') : ''
-        result = { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
+        result = selectedDelivery && output.file ? selectedDelivery(output.file) :
+          { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
       } else if (step.op === 'check') {
-        const { checkSheets } = await import('./checkSheets')
+        const { checkSheets, checkedRecords } = await import('./checkSheets')
         const input = await records.forCheck(step.from,files,origins)
-        const { summary, details, file } = await checkSheets(input, step.rules, signal, step.from.map(ref => origins.get(ref)),
+        const links=step.from.map(ref => origins.get(ref))
+        if (step.take) {
+          const selection=readSelection(step.take)
+          if (!selection) throw invalid()
+          const rows=await checkedRecords(input,step.rules,signal,links,selection,task.english)
+          if (last?.op==='export' && last.as==='xlsx' && last.from[0]===id && index===plan.steps.length-2)
+            selectedDelivery=caseDelivery(selection,rows,task.english)
+          await records.run({op:'checked',from:step.from,rows},id,files,keep)
+          continue
+        }
+        const { summary, details, file } = await checkSheets(input, step.rules, signal, links,
           index === plan.steps.length - 1 ? task.inspect : undefined, task.english)
         result = { file, details, text: summary }
       } else {

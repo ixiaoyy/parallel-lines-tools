@@ -11,7 +11,7 @@ export function recordSession(signal: AbortSignal, mergeCells = false, english =
   const close = () => worker?.terminate()
 
   /** 原件和已导出的文件按实际引用传递，其他中间记录始终留在线程里。 */
-  function run(step: Command['step'], id: string, files: Map<string, File>, keep: string[], choice?: Command['choice']) {
+  function run(step: Command['step'], id: string, files: Map<string, File>, keep: string[], choice?: Command['choice'],complete=false) {
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
     const channel = worker ??= new Worker(new URL('./records.worker.ts', import.meta.url), { type: 'module' })
     const inputs = step.from.map(ref => ({ ref, file: files.get(ref) }))
@@ -38,7 +38,7 @@ export function recordSession(signal: AbortSignal, mergeCells = false, english =
       signal.addEventListener('abort', abort, { once: true })
       channel.onmessage = ({ data }) => finish(data)
       channel.onerror = channel.onmessageerror = abort
-      try { channel.postMessage({ id, inputs, step, keep, choice, mergeCells, english } satisfies Command) }
+      try { channel.postMessage({ id, inputs, step, keep, choice, complete, mergeCells, english } satisfies Command) }
       catch { finish() }
     })
   }

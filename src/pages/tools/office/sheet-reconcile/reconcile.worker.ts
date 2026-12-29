@@ -1,3 +1,6 @@
+import { caseRows } from './caseRows'
+import type { CaseSelection } from '../../../../features/file-center/caseSelection'
+import type { Records } from '../../../../features/file-center/records'
 import { limits, MergeError, readSourceTable } from '../excel-merge/service';
 import { pageSize, reconcile, ReconcileError, valueType, type Case, type Issue, type Reconciliation, type Rules, type Status, type Tables } from './reconcile';
 import { displayValue, exportReport, type Lineage } from './report';
@@ -8,6 +11,7 @@ export type Meta = { filename: string; headers: string[]; rows: number };
 export type CheckSource = File | { name:string; size:number; table:Tables[number] };
 export type Request = { id: number } & (
   { kind: 'read'; files: [CheckSource, CheckSource] } | { kind: 'compare'; rules: Rules } |
+  { kind: 'records'; rules:Rules; origins:Lineage; selection:CaseSelection; english:boolean } |
   { kind: 'page'; filter: Filter; index: number } | { kind: 'export'; zh: boolean; origins?: Lineage }
 );
 const clip = (value: string) => value.length > 360 ? value.slice(0, 360) + '…' : value;
@@ -46,6 +50,7 @@ export type Reply = { id: number } & (
   { kind: 'loaded'; tables: [Meta, Meta] } |
   { kind: 'compared'; counts: Reconciliation['counts']; unresolved: [number, number]; page: Page } |
   { kind: 'page'; page: Page } |
+  { kind: 'records'; records:Records } |
   { kind: 'export'; buffer: ArrayBuffer } |
   { kind: 'failed'; issue: Issue } |
   { kind: 'invalidFile'; issue: MergeError['issue']; detail: MergeError['detail']; side: 'A' | 'B' }
@@ -84,6 +89,13 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
         tables = [a, b];
         const meta = ({ filename, headers, rows }: Tables[number]) => ({ filename, headers, rows: rows.length });
         send({ id, kind: 'loaded', tables: [meta(a), meta(b)] });
+        break;
+      }
+      case 'records': {
+        if (!tables) throw new ReconcileError('unexpected');
+        // 仅传回选中状态的记录，不先构造完整工作簿，也不截到首屏。
+        const groups = reconcile(tables,data.rules);
+        send({id,kind:'records',records:caseRows(tables,data.rules,groups,data.origins,data.selection,data.english)});
         break;
       }
       case 'compare': {

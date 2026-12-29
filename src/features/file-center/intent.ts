@@ -1,3 +1,4 @@
+import { caseRequest } from './caseSelection'
 import { imageInputs, imageSpec, reviseEncoding, type ImageStep } from './imageSpec'
 import type { JsonLayout } from './jsonLayout'
 import type { RecordStep } from './recordStep'
@@ -17,7 +18,7 @@ export type Step =
   | { op: 'pdf'; from: string[] }
   | { op: 'merge'; from: string[] }
   | { op: 'extract'; from: string[]; pages: string }
-  | { op: 'check'; from: string[]; rules: Check }
+  | { op: 'check'; from: string[]; rules: Check; take?:string }
 export type Plan = { steps: Step[] }
 export type Context = { messages: string[]; formats: string[]; last: string | null; layout?:JsonLayout }
 
@@ -234,6 +235,15 @@ export function localPlan(text: string, formats: string[], last: string | null, 
   }
   const images=imagePlan(text,formats,previous)
   if (images) return images
+  // 优先区分「只保留有差异的记录」与选列，不能将整句当作 JSON 字段。
+  const lastStep=previous?.steps.at(-1)
+  const penultimate=previous?.steps.at(-2)
+  const continuing=lastStep?.op==='export' && penultimate?.op==='check' && penultimate.take
+  if (lastStep?.op==='check' || continuing) {
+    const before=continuing ? {steps:previous!.steps.slice(0,-1)} : previous
+    const follow=comparisonPlan(text,formats,before)
+    if (follow) return follow
+  }
   const selected=jsonPlan(text,formats,previous)
   if (selected) return selected
   if (formats.includes('json')) return comparisonPlan(text,formats,previous)
@@ -277,10 +287,19 @@ export function localPlan(text: string, formats: string[], last: string | null, 
 
 /** 只在字段和匹配关系明确时本机执行。JSON 分别解析，原表直读，保持用户指定的左右顺序。 */
 function comparisonPlan(text:string, formats:string[], previous?:Plan):Plan|undefined {
-  const command = clean(text).replace(/\s/g, '').replace(start, '').replace(/^先/, '')
   const prior = previous?.steps.at(-1)
   const check = prior?.op === 'check' ? prior.rules : undefined
-  let rules = explicitComparison(text, check)
+  // 可在核对的同一句指定输出范围，也可以拿到报告后再说；只吃完整、可识别的末段。
+  const query=clean(text)
+  const tail=query.split(/[,;]/)
+  // 至多回看范围与原行说明两段；不对长输入逐项拼接所有后缀。
+  const split=Math.max(0,tail.length-2)
+  const startAt=caseRequest(tail.slice(split).join(',')) ? split :
+    caseRequest(tail.at(-1)!) ? tail.length-1 : -1
+  const take=startAt<0 ? undefined : tail.slice(startAt).join(',')
+  const base=take ? tail.slice(0,startAt).join(',') : text
+  const command = clean(base).replace(/\s/g,'').replace(start,'').replace(/^先/,'')
+  let rules = !base && take ? check : explicitComparison(base, check)
   if (!rules && check) {
     const limit = /^(?:把)?(?:容差|阈值|误差|允许误差|差额)(?:改成|调整为|改为|设为|为|是)?(\d+(?:\.\d{1,2})?)元?$/.exec(command)
     if (limit) rules = { ...check, tolerance: limit[1] }
@@ -290,6 +309,12 @@ function comparisonPlan(text:string, formats:string[], previous?:Plan):Plan|unde
     }
   }
   if (!rules) return
+  const deliver=(steps:Step[],from:string[],selection?:string):Plan|undefined=>{
+    if (steps.length+(selection?2:1)>8) return
+    steps.push({op:'check',from,rules,...(selection ? {take:selection} : {})})
+    if (selection) steps.push({op:'export',from:['s'+steps.length],as:'xlsx'})
+    return {steps}
+  }
   const fieldsFor = (side:number) => rules.values==='common' ? [] :
     [...new Set([...rules.keys,...rules.values].map(pair=>pair[side]))]
   // 修改核对口径时沿用实际来源及筛选步骤，不能把中间表悄悄换回未经筛选的原件。
@@ -314,7 +339,7 @@ function comparisonPlan(text:string, formats:string[], previous?:Plan):Plan|unde
       }
       steps[index]={...step,columns}
     }
-    return { steps: [...steps, { ...prior, rules }] }
+    return deliver(steps,prior.from,take ?? prior.take)
   }
   if (formats.length!==2 || !formats.every(f=>['xlsx','csv','json'].includes(f))) return
   const steps:Step[]=[]
@@ -326,5 +351,5 @@ function comparisonPlan(text:string, formats:string[], previous?:Plan):Plan|unde
     steps.push({op:'json',from:[ref],each:'',columns:fields.map(name=>[name,name])})
     return 's'+steps.length
   })
-  return {steps:[...steps,{op:'check',from,rules}]}
+  return deliver(steps,from,take)
 }

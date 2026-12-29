@@ -32,7 +32,12 @@ describe('文件中心与工作台共用的处理约定', () => {
 
   it('复合核对保留完整对话，不能把剩余条件拆成列名或退回单步追问', async () => {
     const files = [new File(['a'],'a.csv'),new File(['b'],'b.xlsx')];
-    for (const text of ['按编号核对数量，再只保留差异','两表核对后只保留差异','按编号核对数量并导出结果','按编号核对金额，标出不一致的部分']) {
+    // 明确的范围现在可在本地完整执行，不能再丢掉末段，也不能把它当作数量以外的列。
+    expect(localPlan('按编号核对数量，再只保留差异',['csv','xlsx'],null)?.steps).toEqual([
+      {op:'check',from:['f1','f2'],rules:{keys:[['编号','编号']],values:[['数量','数量']],trimKeys:false,literal:false},take:'再只保留差异'},
+      {op:'export',from:['s1'],as:'xlsx'}
+    ])
+    for (const text of ['按编号核对数量，再只保留差异并按日期排序','两表核对后只保留差异','按编号核对数量并导出结果','按编号核对金额，标出不一致的部分']) {
       const messages = ['用户：' + text];
       const result = await executeTask({files,text,messages},new AbortController().signal);
       expect(result.review).toEqual({messages,formats:['csv','xlsx'],last:null});
