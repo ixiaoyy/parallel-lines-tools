@@ -31,7 +31,7 @@ import './file-center.css';
 import type { SheetCheckError, SheetInspection } from './checkSheets';
 import { issueLabel } from '../../pages/tools/office/sheet-reconcile/wording';
 
-import RecipeSave from '../../pages/tools/office/excel-merge/RecipeSave';
+import RecipeSave, {type RecipeAction} from '../../pages/tools/office/excel-merge/RecipeSave';
 import { MergeError } from '../../pages/tools/office/excel-merge/table';
 import PhotoProof from './PhotoProof';
 import MonthlyDetails from './MonthlyDetails';
@@ -61,6 +61,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const [turns, setTurns] = useState<Turn[]>([]);
   const pdf = usePdfTask();
   const replay = useRecipeReplay();
+  const saveAction=useRef<RecipeAction>(null);
   const [others, setOthers] = useState<File[]>([]);
   const [rule,setRule]=useState('')
   const [folderNotice,setFolderNotice]=useState('')
@@ -98,7 +99,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const active = replay.active || turns.length > 0;
   const canRepeat = uploads.length > 0 && !draft.trim() && (session.current.joint
     ? !!session.current.joint.upcoming || !!repeatContext(session.current.joint.repeat,uploads,'')
-    : !!session.current.previous && !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key)));
+    : !!session.current.upcoming || !!session.current.previous && !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key)));
   const invalidRange = pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
     typeof draftSelection(draft, pdf.total) === 'string';
   const canSend = !busy && (!replay.active || !!replay.incoming) && !invalidRange && (!pdf.sources.length || pdf.ready) &&
@@ -302,6 +303,16 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       return;
     }
     const state = session.current;
+    // 保存只指向最近一次真实成品；无法完整表达的任务不能悄悄只保存其中几步。
+    if (!uploads.length && state.last && state.files.some(file=>/\.json$/i.test(file.name))) {
+      const save=/^(?:请)?(?:保存(?:本次|这次|这套)?规则(?:为)?|保存为我的工具)[:：]?\s*(.*?)\s*$/.exec(text);
+      if (save) {
+        append({mine:true,text}); setDraft(''); setReview(undefined);
+        if (state.recipe?.type==='pingx-json-export-v1' && saveAction.current)
+          return saveAction.current.open(save[1]);
+        return append({text:say('这次处理不能完整保存为规则，已保留成品。','This operation cannot be saved in full. Your result remains available.')});
+      }
+    }
     // 只替换出错原件的槽位，其余文件与原计划一起保留。不继承上次对外请求的决定。
     const repair=imageRepair(state.pending,state.files,uploads,text,english);
     if (repair) {
@@ -330,6 +341,13 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       append({ mine:true, text, files:uploads });
       setDraft(''); setReview(undefined);
       const current = session.current;
+      // 已明确要改条件时，只用这次选的材料开启新要求，不修改已存规则。
+      if (!uploads.length && replay.incoming?.recipe.type==='pingx-json-export-v1' && replay.phase==='changed' &&
+          current.files.length && text && decisionFor(text)!=='cancel' && !confirmsExport(text)) {
+        replay.abandon();
+        current.messages=['用户：'+text];
+        return void execute({files:current.files,text,messages:current.messages,english});
+      }
       const original = /^(?:按原规则|重跑|预览|run|preview)$/i.test(text);
       if (current.extraGoal && /^(?:按新要求|改按新要求|use new request)$/i.test(text)) {
         const goal = current.extraGoal;
@@ -449,11 +467,11 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
           {turn.attachment && <a className="fc-download" data-traffic-action="tool_download" href={turn.attachment.url} download={turn.attachment.name}>
             <FileName file={turn.attachment}/><span>{say('下载','Download')} ↓</span>
           </a>}
-          {turn.workbook && <div className="fc-rule-save">
-            <button className="fc-preview" type="button" onClick={() => showWorkbook(turn.workbook)}>
+          {(turn.workbook || turn.recipe) && <div className="fc-rule-save">
+            {turn.workbook && <button className="fc-preview" type="button" onClick={() => showWorkbook(turn.workbook)}>
               {say('查看结果和原行','Review rows and sources')}
-            </button>
-            {turn.recipe && <RecipeSave recipe={turn.recipe} zh={!english}/>}
+            </button>}
+            {turn.recipe && <RecipeSave ref={turn.recipe===session.current.recipe ? saveAction : undefined} recipe={turn.recipe} zh={!english}/>}
           </div>}
           {turn.monthly && <MonthlyDetails data={turn.monthly} zh={!english}/>}
           {turn.inspection && <button className="fc-preview" type="button" onClick={() => inspect(turn.inspection)}>

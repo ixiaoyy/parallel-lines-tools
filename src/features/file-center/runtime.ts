@@ -28,7 +28,11 @@ async function run(data: unknown, signal: AbortSignal) {
     if (data.op==='workspace' && 'previous' in data && data.previous &&
         (!repeatRequest(data.text) || last || ('pending' in data && data.pending) ||
         ('decision' in data && data.decision) || ('approvedLayout' in data && data.approvedLayout))) throw new Error('invalid');
-    if ((last || repeatRequest(data.text)) && 'previous' in data && data.previous) {
+    // 只有明确改写已交付的普通导出时才允许带入上批步骤，不能夹带成品、旧模型决定或字段许可。
+    const {hasRevision}=await import('./batchRevision')
+    const revising=data.op==='conversation' && !last && !('decision' in data && data.decision) &&
+      !('pending' in data && data.pending) && !('approvedLayout' in data && data.approvedLayout) && hasRevision(data.messages)
+    if ((last || repeatRequest(data.text) || revising) && 'previous' in data && data.previous) {
       try {
         previous = validatePlan(data.previous, files.map(formatOf), last ? formatOf(last) : null,
           undefined,undefined,data.op==='workspace');

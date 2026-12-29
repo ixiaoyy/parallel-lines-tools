@@ -3,13 +3,13 @@ import { importedLabels } from './folderSource'
 import { validatePlan } from './execute'
 import { formatOf, type Plan } from './intent'
 import type { PhotoOutput, VersionLink } from './fileVersions'
-import { readSheetRecipe, type SheetRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
+import { readFileRecipe, type FileRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
 
 const hash='#desk-file-task-v1'
 const desk='https://pingxingxian.space'
 type Revision = {
   last:File; version:number; summary:string; messages:string[]; plan?:Plan
-  recipe?:SheetRecipe; pages?:number; photos?:PhotoOutput[]
+  recipe?:FileRecipe; pages?:number; photos?:PhotoOutput[]
 }
 type Task = {files:File[];chain:Revision[]}
 const photo=(file:File)=>file instanceof File && file.size>0 &&
@@ -49,8 +49,9 @@ export function readDeskTask(value:unknown):Task {
     }
     const plan=validatePlan(item.plan,formats,formatOf(prior?.last ?? last))
     const end=plan.steps.at(-1)!
-    const recipe=item.recipe===undefined ? undefined : readSheetRecipe(item.recipe)
-    requireValid(recipe!==null && (!recipe || end.op==='export' && end.as==='xlsx'))
+    const recipe=item.recipe===undefined ? undefined : readFileRecipe(item.recipe)
+    requireValid(recipe!==null && (!recipe || end.op==='export' && (recipe.type==='pingx-json-export-v1' ?
+      formats.length===1 && formats[0]==='json' && end.as===recipe.as : end.as==='xlsx')))
     let photos:PhotoOutput[]|undefined
     if (end.op==='resize' || end.op==='compress') {
       requireValid(Array.isArray(item.photos) && item.photos.length>0 && item.photos.length<=20)
@@ -97,7 +98,7 @@ export function readTaskWithSources(value:unknown):Task {
 
 /** 按版本重建本地会话；重叠的对话只展示一次，不重放指令或请求模型。 */
 export function importDeskTask(task:Task,record:(item:Revision)=>VersionLink) {
-  const turns:{text:string;files?:File[];mine?:boolean;attachment?:VersionLink;workbook?:File;recipe?:SheetRecipe}[]=[]
+  const turns:{text:string;files?:File[];mine?:boolean;attachment?:VersionLink;workbook?:File;recipe?:FileRecipe}[]=[]
   let before:string[]=[]
   for (const item of task.chain) {
     const {messages,last,summary,recipe}=item

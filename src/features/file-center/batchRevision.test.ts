@@ -1,5 +1,6 @@
 import { expect,it } from 'vitest'
-import { localPlan } from './intent'
+import { reviseColumns } from './recordRevision'
+import { localPlan, type Plan } from './intent'
 import { changesBatch, hasRevision, priorMessage } from './batchRevision'
 import { newSession, nextListTask } from './fileSession'
 import type { Repeat } from './workspaceRepeat'
@@ -88,3 +89,42 @@ it('等待时取消、重新指定独立任务或附件不符，均不得串入�
 function jointCopy() {
   return {delivery:{text:'已交付',groups:[]},repeat}
 }
+
+it('普通导出先等材料，保留按批修改的原话，不携带旧成品、助手提示或未确认的字段结构',()=>{
+  const previous=localPlan('把 JSON 转成 Excel，只保留编号、金额',['json'],null)!
+  const source={...newSession(),previous,last:new File(['表'],'旧.xlsx'),files:[new File(['旧'],'上一批.json')],
+    messages:['用户：把 JSON 转成 Excel，只保留编号、金额','助手：请确认私有路径']}
+  const request='下一批还按刚才的来，不过再加一列渠道。'
+  expect(nextListTask(source,[],request,false)).toBe('把要处理的文件发来吧。')
+  const next=nextListTask(source,files,'',false)
+  if (!next || typeof next==='string') throw new Error()
+  expect(next.task.files).toEqual(files)
+  expect(next.task.last).toBeUndefined()
+  expect(next.task.text).toBe(request)
+  expect(next.task.messages.join('')).not.toMatch(/私有路径|旧.xlsx|上一批.json/)
+  expect(hasRevision(next.task.messages)).toBe(true)
+  expect(nextListTask(source,[],request,false)).toBe('把要处理的文件发来吧。')
+  expect(nextListTask(source,[],'取消',false)).toBe('已取消。')
+  expect(nextListTask(source,files,'',false)).not.toHaveProperty('task.text',request)
+  expect(nextListTask(source,[new File(['x'],'新.pdf')],request,false)).toBe('你想怎么处理这些文件？')
+})
+
+it('换批时新增、去掉或调整列顺序保留过滤依据和映射，复合条件不能被识别成一个列名',()=>{
+  const previous:Plan={steps:[
+    {op:'json',from:['f1'],each:'$.visits[]',columns:[['$.visits[].ref','编号'],['金额','金额'],['是否有效','有效']]},
+    {op:'filter',from:['s1'],field:'有效',test:'equals',value:'是'},
+    {op:'pick',from:['s2'],fields:['编号','金额']},
+    {op:'export',from:['s3'],as:'xlsx'},
+  ]}
+  const next=reviseColumns(previous,'下一批还按刚才的来，不过再加一列渠道。')!
+  expect(next.steps[2]).toMatchObject({fields:['编号','金额','渠道']})
+  expect(next.steps[0]).toMatchObject({columns:[['$.visits[].ref','编号'],['金额','金额'],['是否有效','有效'],['渠道','渠道']]})
+  expect(previous.steps[2]).toMatchObject({fields:['编号','金额']})
+  const removed=reviseColumns(next,'换一批照旧，去掉金额')!
+  expect(removed.steps[0]).toMatchObject({columns:[['$.visits[].ref','编号'],['是否有效','有效'],['渠道','渠道']]})
+  expect(removed.steps[1]).toEqual(previous.steps[1])
+  expect(reviseColumns(removed,'按上次的要求，只保留渠道、编号')?.steps[2]).toMatchObject({fields:['渠道','编号']})
+  for(const phrase of ['下一批再加一列渠道，然后去重','再加一列金额大于100','下一批只留前两项','不要再加一列渠道','去掉未知','去掉金额、编号']) expect(reviseColumns(previous,phrase)).toBeUndefined()
+  const unique:Plan={steps:[previous.steps[0],{op:'unique',from:['s1']},...previous.steps.slice(2)]}
+  expect(reviseColumns(unique,'再加一列渠道')).toBeUndefined()
+})

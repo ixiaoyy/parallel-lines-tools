@@ -9,21 +9,22 @@ import { imageInputs, parseCompressionSpec, reviseEncoding } from './imageSpec'
 import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Context, type Plan, type Step } from './intent'
 import { jsonMessage, jsonQuestion, jsonReply } from './jsonIntent'
 import { bindReply, bindingQuestion, checkBinding, proposedName } from './fieldBinding'
-import { sameWorkbook, continueRecords, withinWorkbook, replayColumns } from './recordRevision'
+import { hasRevision } from './batchRevision'
+import { sameWorkbook, continueRecords, withinWorkbook, replayColumns, reviseColumns } from './recordRevision'
 import { reviseAlignment } from './alignment'
 import { recordSession } from './recordSession'
 import type { SheetInspection } from './checkSheets'
-import { projectRecipe } from './recipeProjection'
+import { projectJsonRecipe, projectRecipe } from './recipeProjection'
 import { monthlyAnswer } from './monthlyAnswer'
 import type { Analysis } from '../../pages/tools/office/excel-merge/analysis/monthly'
-import type { SheetRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
+import type { FileRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
 import { answerFor, askConflict, choiceAt, decisionFor, type Answers, type PendingMerge } from './mergeDecision'
 
 export type Result = {
   items?:import('./resultSource').ResultItem[]
   photos?: PhotoOutput[]
   reissued?: true
-  recipe?: SheetRecipe
+  recipe?: FileRecipe
   pending?: PendingMerge
   text: string
   details?: string[]
@@ -82,6 +83,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
   const batches = new Map<string,PhotoOutput[]>()
   const origins = new Map<string, string[][]>()
   const sourceColumns = new Map<string, string[]>()
+  let jsonSource:import('./jsonRows').JsonSource|undefined
   try {
     for (const [index, step] of plan.steps.entries()) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
@@ -97,6 +99,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
           return {text:'',items:output.items,plan}
         }
         if (step.op === 'json') {
+          if (task.files.length===1 && index===0) jsonSource=output.jsonSource
           if (output.jsonIssue) return {text:jsonMessage(output.jsonIssue,task.english)}
           if (output.askJson) {
             const {kind, field} = output.askJson
@@ -225,7 +228,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       : (task.english ? 'Converted text is not selectable.' : '从文本文件转换的正文不可选中。')
   }
   // 成品成功后才构造规则；未决问题、失败或不完整的投影不提供保存。
-  const recipe = projectRecipe(plan, task.files.map(formatOf), sourceColumns)
+  const recipe = jsonSource ? projectJsonRecipe(plan,jsonSource) : projectRecipe(plan, task.files.map(formatOf), sourceColumns)
   return { ...result, plan, ...(recipe ? { recipe } : {}) }
 }
 
@@ -354,7 +357,8 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   }
   // 仅换一批新附件时可沿用对话中已验证的操作，必须覆盖新批次所有原件，绝不跨批引用旧成品。
   const again = !last && previous && repeatRequest(text)
-  if (again) {
+  const changing=!last && !decision && !!previous && !again && hasRevision(task.messages)
+  if (again || changing) {
     // 空白补件不能授权删行。明确要求沿用时才可重跑包含去重的计划。
     if (!text.trim() && previous.steps.some(s => s.op === 'unique' || (s.op === 'tidy' && s.key))) {
       return {text:english ? 'What should I do with these files?' : '你想怎么处理这些文件？'}
@@ -374,7 +378,10 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   // 先接上本次匹配键，再由完整解析器分离可执行的匹配选项，不能把忽略首尾空白误判成额外步骤。
   const clarification = key && !/^(?:按|以|根据|用|请|把|帮我|不要|取消)/.test(text)
     ? '按' + key + '核对' + text.replace(/^(?:核对|比对|对比|比较)/, '') : text
-  const proposal = decision ?? (again ? previous : localPlan(clarification, formats, pdf, previous))
+  // 有新要求时不能直接重放。只改明确的投影；复合目标先核对本批结构，确认后重新规划。
+  const proposal = decision ?? (changing ? reviseColumns(previous,text) :
+    again ? previous : localPlan(clarification, formats, pdf, previous))
+  if (changing && !proposal) return previewRequest(task,formats,null,signal)
   if (decision && object(decision) && Object.keys(decision).length === 1 &&
     typeof decision.question === 'string' && decision.question.trim() && decision.question.length <= 360) {
     return { text: decision.question }

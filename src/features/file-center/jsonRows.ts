@@ -10,7 +10,8 @@ export type Clarification = {move?:Relocation; kind:'each'|'field'; names:string
 export type Problem = 'invalidJson'|'fileError'|'precision'|'noRecords'|'tooDeep'
 type Item = {path:string; parent?:Item; values:Map<string,Cell|null>}
 type Group = {path:string; key:string; parent?:Group; items:Item[]; fields:Map<string,string>}
-type Result = {data:Records} | {ask:Clarification} | {issue:Problem}
+export type JsonSource={each:string;columns:[string,string][]}
+type Result = {data:Records;source:JsonSource} | {ask:Clarification} | {issue:Problem}
 
 /** 工作簿数值只有 15 位有效数字。超出或会变形的数保留原字面量；文本不执行公式。 */
 function scalar(value:unknown): Cell|null {
@@ -231,5 +232,6 @@ export async function jsonRows(file:File, ref:string, step:JsonStep, complete=fa
     if (size > limits.bytes) throw new MergeError('tooLarge')
     return {cells,origins:[origin],location:{file:source,line:i+1}}
   })
-  return {data:{headers,entries}}
+  // 保留实际命中的层级和路径，不能把用户的简称或第一行的字段猜测作为重做依据。
+  return {data:{headers,entries},source:{each:group.path,columns:paths.map((path,i)=>[path,headers[i]])}}
 }
