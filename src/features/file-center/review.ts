@@ -32,16 +32,17 @@ function readContext(value: unknown): FileContext | undefined {
   return { messages: turns, formats: types, last };
 }
 
-type Response={decision?:unknown;delivery?:Delivery;rerun?:Repeat;answer?:ListAnswer}
+type Response={filter?:unknown;decision?:unknown;delivery?:Delivery;rerun?:Repeat;answer?:ListAnswer}
 
 /** 只能由用户手势同步开启主站确认窗口。一次授权只接收一份已校验的判断，本页继续用原件处理。 */
-export function requestFileReview(context:FileContext,signal:AbortSignal,task:FileTask,repeat?:Repeat,lists?:Joint): Promise<Response> {
+export function requestFileReview(context:FileContext,signal:AbortSignal,task:FileTask,repeat?:Repeat,lists?:Joint,folder=false): Promise<Response> {
   return new Promise((resolve, reject) => {
     const fail = (reason: Failure) => reject(new Error('file_review_' + reason));
     if (signal.aborted) return fail('cancelled');
     const snapshot = readContext(context);
     if (!snapshot || (repeat || lists) && (snapshot.layout || snapshot.last) || lists && (repeat || snapshot.formats.length) ||
-        active || window.top !== window || location.origin !== 'https://tools.pingxingxian.space') {
+        folder && (repeat || lists || snapshot.layout || snapshot.formats.length || snapshot.last || snapshot.messages.length!==1) ||
+        active || window.top !== window && !(folder && location.pathname==='/file-runtime.html' && location.hash==='#folder') || location.origin !== 'https://tools.pingxingxian.space') {
       return fail('unavailable');
     }
     let popup: Window | null;
@@ -53,6 +54,7 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
     let port: MessagePort | undefined;
     let approved = false;
     const query=lists && listInput(lists,snapshot)
+    let supportsFolder=false
     let supportsRevision=false,supportsChanges=false,supportsLists=false,supportsWork=false,supportsRepeat=false,settled=false
     const local=new AbortController()
     const work=workspaceReview(task,snapshot,local.signal,repeat)
@@ -81,6 +83,7 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
     function connect(event: MessageEvent) {
       if (finished || port || event.origin !== desk || event.source !== popup) return;
       // 新工作台先声明支持联合处理；旧窗口继续使用原三字段协议。
+      if (event.data==='file-review-folder-v1') { supportsFolder=true;return }
       if (event.data==='file-review-revise-v1') { supportsRevision=true;return }
       if (event.data==='file-review-lists-v1') { supportsLists=true;return }
       if (event.data==='file-review-repeat-v2') { supportsChanges=true;return }
@@ -101,6 +104,10 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
           approved = true;
           port.postMessage(query?.payload ?? 'continue');
           return;
+        }
+        if (folder) {
+          if (!approved || data?.type!=='folder-result') return cancel()
+          return finish(undefined,{filter:data.filter})
         }
         if (query) {
           if (!approved || data?.type!=='list-result') return cancel()
@@ -124,6 +131,12 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
         }
         finish(approved && !repeat ? 'unknown' : 'unavailable');
       };
+      // 目录规划绝不降级成普通文件规划；旧窗口不支持时不发送。
+      if (folder) {
+        if (!supportsFolder) return finish('unavailable')
+        port.postMessage({type:'folder-filter-v1',context:snapshot})
+        return
+      }
       if (query) {
         if (!supportsLists) return finish('unavailable')
         port.postMessage({type:'workspace-lists-v1',context:snapshot})

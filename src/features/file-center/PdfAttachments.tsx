@@ -1,3 +1,4 @@
+import { sourceName } from './folderSource'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowDownward, ArrowUpward, Close, OpenInNew, ChevronLeft, ChevronRight } from '@mui/icons-material'
@@ -113,7 +114,7 @@ export function PdfAttachments({ task, draft, edit, pending }: {
       const start = offset + 1
       if (valid) offset += info.pages
       return <li key={id}>
-        <div><strong>{multiple && (i + 1) + '. '}{file.name}</strong>
+        <div><strong>{multiple && (i + 1) + '. '}{sourceName(file)}</strong>
           <small>{(file.size / 1024).toFixed(1)} KB
             {valid && ' · ' + t('pdfTask.pages',{count:info.pages})}
             {multiple && task.ready && ' · ' + t('pdfTask.outputPages',{range:start===offset ? String(start) : start+'–'+offset})}
