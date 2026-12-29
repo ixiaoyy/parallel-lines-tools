@@ -1,4 +1,5 @@
 import { workspaceReview,type Delivery } from './workspaceReview'
+import type { Repeat } from './workspaceRepeat'
 import type { FileTask } from './execute'
 import { readLayout } from './jsonLayout';
 import type { Context as FileContext } from './intent';
@@ -30,12 +31,12 @@ function readContext(value: unknown): FileContext | undefined {
 }
 
 /** 只能由用户手势同步开启主站确认窗口。一次授权只接收一份已校验的判断，本页继续用原件处理。 */
-export function requestFileReview(context:FileContext,signal:AbortSignal,task:FileTask): Promise<{decision?:unknown;delivery?:Delivery}> {
+export function requestFileReview(context:FileContext,signal:AbortSignal,task:FileTask,repeat?:Repeat): Promise<{decision?:unknown;delivery?:Delivery;rerun?:Repeat}> {
   return new Promise((resolve, reject) => {
     const fail = (reason: Failure) => reject(new Error('file_review_' + reason));
     if (signal.aborted) return fail('cancelled');
     const snapshot = readContext(context);
-    if (!snapshot || active || window.top !== window || location.origin !== 'https://tools.pingxingxian.space') {
+    if (!snapshot || repeat && (snapshot.layout || snapshot.last) || active || window.top !== window || location.origin !== 'https://tools.pingxingxian.space') {
       return fail('unavailable');
     }
     let popup: Window | null;
@@ -46,12 +47,12 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
     const started = Date.now();
     let port: MessagePort | undefined;
     let approved = false;
-    let supportsWork=false,settled=false
+    let supportsWork=false,supportsRepeat=false,settled=false
     const local=new AbortController()
-    const work=workspaceReview(task,snapshot,local.signal)
+    const work=workspaceReview(task,snapshot,local.signal,repeat)
     let finished = false;
 
-    function finish(reason?: Failure, result?: {decision?:unknown;delivery?:Delivery}) {
+    function finish(reason?: Failure, result?: {decision?:unknown;delivery?:Delivery;rerun?:Repeat}) {
       if (finished) return;
       finished = true;
       local.abort();
@@ -68,12 +69,13 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
     }
 
     function cancel() {
-      finish(approved && !settled ? 'unknown' : 'cancelled');
+      finish(approved && !settled && !repeat ? 'unknown' : 'cancelled');
     }
 
     function connect(event: MessageEvent) {
       if (finished || port || event.origin !== desk || event.source !== popup) return;
       // 新工作台先声明支持联合处理；旧窗口继续使用原三字段协议。
+      if (event.data==='file-review-repeat-v1') { supportsRepeat=true;return }
       if (event.data==='file-review-workspace-v1') { supportsWork=true;return }
       if (event.data !== 'file-review-ready-v1' || event.ports.length !== 1) return;
       if (Date.now() - started > 20000) return finish('unavailable');
@@ -97,15 +99,21 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
           settled=true
           void work.handle(data,message=>{
             if (!finished && !signal.aborted && !popup?.closed) port?.postMessage(message)
-          }).then(delivery=>{if (delivery) finish(undefined,{delivery})},()=>finish('failed'))
+          }).then(delivery=>{if (delivery) finish(undefined,{delivery,rerun:work.rerun})},()=>finish('failed'))
           return
         }
-        if (approved && data?.type === 'accepted' && data.result && typeof data.result === 'object') {
+        if (!repeat && approved && data?.type === 'accepted' && data.result && typeof data.result === 'object') {
           finish(undefined, {decision:data.result});
           return;
         }
-        finish(approved ? 'unknown' : 'unavailable');
+        finish(approved && !repeat ? 'unknown' : 'unavailable');
       };
+      // 旧工作台不能安全重做，不能降级到一次新的模型请求。
+      if (repeat) {
+        if (!supportsWork || !supportsRepeat) return finish('unavailable')
+        port.postMessage({type:'workspace-repeat-v1',context:snapshot,plan:repeat.actions})
+        return
+      }
       port.postMessage(supportsWork ? {type:'workspace-v1',context:snapshot,sheet:work.sheet} : snapshot);
     }
 

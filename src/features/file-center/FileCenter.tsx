@@ -1,3 +1,6 @@
+import { newSession, receiveList, type FollowUp } from './fileSession';
+import { listFormat, repeatContext } from './workspaceRepeat';
+import { feedback } from './feedback';
 import type { Delivery } from './workspaceReview';
 import ReviewList from './ReviewList';
 import { importDeskTask, useDeskTask } from './deskTask';
@@ -13,7 +16,6 @@ import RuleNotice from './RuleNotice';
 import { usePdfTask } from '../../pages/tools/pdf/usePdfTask';
 import { PdfAttachments, draftSelection, pageGoal, saveDraft } from './PdfAttachments';
 import { useTranslation } from 'react-i18next';
-import { requestFileReview } from './review';
 import { executeTask, type FileTask, type Result } from './execute';
 import { continuesPdf, repeatRequest, type Plan } from './intent';
 import PlayCircleOutline from '@mui/icons-material/PlayCircleOutline';
@@ -44,33 +46,6 @@ type Turn = {
   details?: string[];
   attachment?: VersionLink;
 };
-type Session = {
-  pending?: Result['pending'];
-  extraGoal?: string;
-  recipe?: Result['recipe'];
-  files: File[]; messages: string[]; last?: File; previous?: Plan; pendingGoal: string
-};
-
-const newSession = (): Session => ({ files: [], messages: [], pendingGoal: '' });
-
-/** 复用已核对的操作错误含义。展示处理失败不隐式升级到付费解释。 */
-function feedback(reason: unknown, en: boolean) {
-  const code = reason instanceof Error ? reason.message : '';
-  const errors: Record<string, string[]> = {
-    outside: ['页码必须从 1 开始，且不能超过原件页数。', 'Page numbers must start at 1 and cannot exceed the page count.'],
-    syntax: ['页码格式不完整，请用正整数和范围，例如 1,5-8。', 'Enter page numbers or ranges, for example 1,5-8.'],
-    encrypted: ['文件受密码保护，请使用已获授权的未加密副本。', 'This file is password protected. Use an authorized unencrypted copy.'],
-    restricted: ['文件含表单、签名或权限限制。为避免丢失内容，请改用普通 PDF 副本。', 'Use a plain PDF without forms, signatures or restrictions.'],
-    file_review_save_unknown: ['保存结果暂无法确认，请检查目标卡片，不会自动重试。', 'Could not confirm the save. Check the destination card. No automatic retry.'],
-    file_review_unknown: ['请求可能已提交，未自动重试。请先核对钱包记录。', 'The request may have been submitted. Check your wallet before retrying.'],
-    file_review_cancelled: ['已取消。', 'Cancelled.'],
-    file_review_not_sent: ['未能准备本次请求，尚未发送。', 'The request was not sent.'],
-    file_review_unavailable: ['未连接工作台。请检查弹窗权限和两站版本。', 'Desk unavailable. Check pop-up permissions and site versions.']
-  };
-  return (Object.hasOwn(errors, code) && errors[code][en ? 1 : 0]) ||
-    (en ? 'Could not complete the operation. Check the files and try again.' : '无法完成处理，请重新选择文件或重试。');
-}
-
 /** 一次任务里的原件、上一份成品和下载地址都只保留在本页；切换导航不重建任务。 */
 export default function FileCenter({ onActivity }: { onActivity: (active: boolean) => void }) {
   const { i18n, t } = useTranslation(['translation', 'pdf']);
@@ -110,8 +85,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     onActivity(true);
   },clear);
   const active = replay.active || turns.length > 0;
-  const canRepeat = uploads.length > 0 && !!session.current.previous && !draft.trim() &&
-    !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key));
+  const canRepeat = uploads.length > 0 && !draft.trim() && (session.current.joint
+    ? !!repeatContext(session.current.joint.repeat,uploads,'')
+    : !!session.current.previous && !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key)));
   const invalidRange = pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
     typeof draftSelection(draft, pdf.total) === 'string';
   const canSend = !busy && (!replay.active || !!replay.incoming) && !invalidRange && (!pdf.sources.length || pdf.ready) &&
@@ -177,8 +153,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     });
   }
 
-  /** 只有本人点击核对费用才打开工作台，先预览，确认后再执行。 */
-  async function execute(task: FileTask, context?: NonNullable<Result['review']>, replayFiles?: File[]) {
+  /** 新规划先核对费用；换批另行确认本次读取，另存当前清单只使用已交付的内容。 */
+  async function execute(task: FileTask, context?: NonNullable<Result['review']>, replayFiles?: File[],
+    joint?: FollowUp) {
     if (controller.current) return;
     const operation = new AbortController();
     controller.current = operation;
@@ -188,17 +165,17 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     let snapshot: SheetInspection | undefined;
     let monthly: Turn['monthly'];
     try {
-      const response = context ? await requestFileReview(context, signal, task) : undefined;
+      const response = context || joint ? await receiveList(session.current,task,signal,context,joint) : undefined;
       const decision = response?.decision;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       timer = window.setTimeout(() => operation.abort(), 120000);
       // 联合规划已经在本机完整执行过，不再用原件做第二遍或把私有结果写进模型历史。
       if (response?.delivery) {
         const {file,text}=response.delivery;
-        pdf.change([]); session.current.pending=undefined;
-        if (file) session.current={...newSession(),files:[file],last:file};
+        pdf.change([]);
+        session.current=response.session;
         const attachment=file && versions.record({files:[file],last:file,messages:[]});
-        append({text,delivery:response.delivery,attachment});
+        append({text,delivery:joint && 'source' in joint ? undefined : response.delivery,attachment});
         return;
       }
       const result = replayFiles ? await replay.run(replayFiles, task.text, signal, data => { monthly = data; })
@@ -339,6 +316,21 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     }
     // 离开已导出的合并快照时不再让后续问题误用旧批次。
     if (replay.phase === 'done') replay.reset();
+    // 清单另存不重新读取材料；新附件只重做完整任务，不能误走旧工作簿的单独导出。
+    const format=!uploads.length && listFormat(text,state.joint);
+    if (format && state.joint) {
+      append({mine:true,text}); setDraft('');
+      return void execute({files:[],messages:[],text,english},undefined,undefined,{source:state.joint,format});
+    }
+    if (uploads.length && state.joint && repeatRequest(text)) {
+      const repeat=state.joint.repeat;
+      const context=repeatContext(repeat,uploads,text);
+      session.current={...newSession(),files:uploads};
+      append({mine:true,text,files:uploads}); setDraft(''); setOthers([]); pdf.change([]); setReview(undefined);
+      if (!context || !repeat) return append({text:say('你想怎么处理这些文件？','What should I do with these files?')});
+      return void execute({files:uploads,messages:[],text,english},context,undefined,{repeat});
+    }
+    state.joint=undefined;
     // 先说追加、下一条再发附件时，不能把已处理过的原件重复拼入上一版。
     const waitingForAddition = !uploads.length && state.last?.type === 'application/pdf' &&
       !!state.previous && continuesPdf(text);

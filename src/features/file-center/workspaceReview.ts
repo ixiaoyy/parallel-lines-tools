@@ -2,9 +2,10 @@ import { isFieldPath } from './jsonLayout'
 import { executeTask,type FileTask,type Result } from './execute'
 import { formatOf,type Context } from './intent'
 import { readSnapshot } from './readSnapshot'
-import type { ResultItem } from './resultSource'
+import { completed, type Repeat } from './workspaceRepeat'
+import type { ResultItem, Projection } from './resultSource'
 
-type Row={title:string;url:string;origins:string[]}
+type Row={title:string;url:string;origins:string[];reference?:string}
 export type Delivery={text:string;note?:string;file?:File;groups:{name:string;rows:Row[]}[]}
 const valid=(condition:unknown)=>{if (!condition) throw new Error('invalid_file_action')}
 
@@ -53,12 +54,15 @@ function reference(row:ResultItem,files:File[]) {
 }
 
 /** 同一端口最多读取一次材料。补答沿用本地待决计划；原件、来源和未选列不交给另一个窗口。 */
-export function workspaceReview(task:FileTask,context:Context,signal:AbortSignal) {
+export function workspaceReview(task:FileTask,context:Context,signal:AbortSignal,repeat?:Repeat) {
   const end=task.previous?.steps.at(-1)
-  const sheet=!!task.last && context.last==='xlsx' && end?.op==='export' && end.as==='xlsx'
+  const sheet=repeat ? repeat.sheet : !!task.last && context.last==='xlsx' && end?.op==='export' && end.as==='xlsx'
   let phase:'initial'|'reading'|'asking'|'sent'|'saving'|'done'='initial'
   let pending:Result['pending']
-  let items:ResultItem[]=[]
+  let items:Row[]=[]
+  let selection:Projection|undefined
+  let read=sheet && !repeat ? task.previous : undefined
+  let rerun:Repeat|undefined
   async function handle(data:Record<string,unknown>,post:(data:unknown)=>void) {
     if (signal.aborted) throw new Error('file_review_cancelled')
     if (data.type==='save' && phase==='sent') {
@@ -68,37 +72,51 @@ export function workspaceReview(task:FileTask,context:Context,signal:AbortSignal
     }
     if (data.type==='delivery' && (phase==='sent' || phase==='saving')) {
       const delivery=readDelivery(data,items)
+      rerun=completed(data,read,sheet,context,task.files)
       phase='done'
       return delivery
     }
     const first=data.type==='read' && phase==='initial'
     valid(first || data.type==='answer' && phase==='asking' && pending && typeof data.text==='string')
     phase='reading'
-    if (sheet) {
+    if (first && (sheet || repeat)) {
       const {projection}=await import('./resultSource')
       const select=projection(data)
       const said=context.messages.filter(m=>m.startsWith('用户：')).map(m=>m.slice(3))
-      valid(first && !data.decision && [...select.columns,select.link].every(name=>!name || said.some(m=>m.includes(name))))
-      items=await readSnapshot(task.last!,signal,select)
+      valid(!data.decision && [...select.columns,select.link].every(name=>!name || said.some(m=>m.includes(name))))
+      // 工作台不得在重做时临时扩大上次核准的取数列。
+      if (repeat) {
+        const source=repeat.actions.steps.find(step=>step[0]==='result')!
+        valid(select.link===source[2] && JSON.stringify(select.columns)===JSON.stringify(source[1]))
+      }
+      selection=select
+    }
+    if (sheet && !repeat) {
+      items=await readSnapshot(task.last!,signal,selection!)
     } else {
-      valid(!context.last && (!first || data.decision))
-      const result=await executeTask({files:task.files,messages:context.messages,english:task.english,workspace:true,
-        text:first?task.text:String(data.text),pending,decision:first?data.decision:undefined,
-        approvedLayout:first?context.layout:undefined},signal)
-      if (!result.items) {
-        if (!result.pending) {
-          phase='done'
-          return {text:result.text,groups:[]}
-        }
+      valid(!context.last && (!first || repeat || data.decision))
+      const result=await executeTask({files:task.files,messages:repeat?[]:context.messages,english:task.english,workspace:!sheet,
+        text:first?task.text:String(data.text),pending,previous:first?repeat?.read:undefined,
+        decision:first && !repeat?data.decision:undefined,approvedLayout:first?context.layout:undefined},signal)
+      if (result.pending) {
         pending=result.pending
         phase='asking'
         post({type:'question',text:result.text,details:result.details})
         return
       }
-      items=result.items
+      read=result.plan
+      // 从工作簿发起时，先用新材料重建工作簿，再取本次需要的列，不引用上次的文件。
+      if (sheet && result.file && formatOf(result.file)==='xlsx') items=await readSnapshot(result.file,signal,selection!)
+      else if (!sheet && result.items) items=result.items
+      else {
+        valid(result.text)
+        phase='done'
+        return {text:result.text,groups:[]}
+      }
     }
     phase='sent'
-    post({type:'rows',rows:items.map((row,i)=>[row.title,row.url,sheet?'结果第 '+(i+2)+' 行':reference(row,task.files)])})
+    items=items.map((row,i)=>({...row,reference:sheet?'结果第 '+(i+2)+' 行':reference(row,task.files)}))
+    post({type:'rows',rows:items.map(row=>[row.title,row.url,row.reference])})
   }
-  return {sheet,handle,get saving(){return phase==='saving'}}
+  return {sheet,handle,get rerun(){return rerun},get saving(){return phase==='saving'}}
 }

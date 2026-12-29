@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { completed, listFormat, repeatContext } from './workspaceRepeat'
 import { readDelivery, workspaceReview } from './workspaceReview'
 import { executeTask } from './execute'
 import { readSnapshot } from './readSnapshot'
@@ -43,4 +44,40 @@ it('直接从上一份 Excel 读取时不能索取本轮未提到的字段，取
   abort.abort()
   await expect(bridge.handle({type:'read',columns:['名称'],link:''},vi.fn())).rejects.toThrow()
   expect(readSnapshot).not.toHaveBeenCalled()
+})
+
+const read={steps:[{op:'collect' as const,from:['f1']},{op:'items' as const,from:['s1'],columns:['名称'],link:''}]}
+const action={steps:[['result',['名称'],'']],format:'list',title:'核对',sections:[['项目',1]],todo:null,end:true}
+
+it('重做只接受已交付的完整计划，换批后不能扩大读取范围，旧结构和原件不跨窗',async()=>{
+  const review=workspaceReview(task,context,new AbortController().signal)
+  vi.mocked(executeTask).mockResolvedValueOnce({text:'',items,plan:read})
+  await review.handle({type:'read',decision:read},vi.fn())
+  expect(review.rerun).toBeUndefined()
+  await review.handle({...delivered,plan:action},vi.fn())
+  const files=[new File(['新内容'],'新.xlsx')]
+  const next=repeatContext(review.rerun,files,'')!
+  expect(next).toEqual({...context,formats:['xlsx']})
+  expect(repeatContext(review.rerun,[new File(['内容'],'新.json')],'同样处理')).toBeUndefined()
+  expect(repeatContext(review.rerun,files,'这次只要第二页')).toBeUndefined()
+  expect(JSON.stringify(review.rerun)).not.toContain('私密文件名')
+  const replay=workspaceReview({...task,files,text:''},next,new AbortController().signal,review.rerun)
+  await expect(replay.handle({type:'read',columns:['电话'],link:''},vi.fn())).rejects.toThrow()
+  expect(completed({...delivered,plan:{...action,steps:[['result',['电话'],'']]}},read,false,context,task.files)).toBeUndefined()
+})
+
+it('未明确重做不能沿用去重或并集；没有新要求不代表用户同意删行',()=>{
+  for (const step of [['unique',1,'title'],['combine',1,2,'url','union']]) {
+    const spec=completed({...delivered,plan:{...action,steps:[...action.steps,step]}},read,false,context,task.files)
+    expect(repeatContext(spec,task.files,'')).toBeUndefined()
+    expect(repeatContext(spec,task.files,'同样处理')).toEqual(context)
+  }
+})
+
+it('纯另存才使用上次的清单，不能吞掉新条件、否定和选页要求',()=>{
+  const joint={delivery:readDelivery(delivered,items)}
+  expect(listFormat('把刚才的清单导出 PDF',joint)).toBe('pdf')
+  expect(listFormat('再另存为 Word',joint)).toBe('word')
+  for(const text of ['不要转 PDF','排除已读后另存 PDF','只保留第 1 页','怎么转 PDF？'])
+    expect(listFormat(text,joint)).toBeUndefined()
 })
