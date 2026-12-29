@@ -18,9 +18,14 @@ async function run(data: unknown, signal: AbortSignal) {
     const { formatOf, repeatRequest } = await import('./intent');
     const last = 'last' in data && data.last instanceof File ? data.last : undefined;
     let previous;
+    // 换批只能复用已执行的步骤，不得携带旧的收费授权、未决映射或模型判断。
+    if (data.op==='workspace' && 'previous' in data && data.previous &&
+        (!repeatRequest(data.text) || last || ('pending' in data && data.pending) ||
+        ('decision' in data && data.decision) || ('approvedLayout' in data && data.approvedLayout))) throw new Error('invalid');
     if ((last || repeatRequest(data.text)) && 'previous' in data && data.previous) {
       try {
-        previous = validatePlan(data.previous, files.map(formatOf), last ? formatOf(last) : null);
+        previous = validatePlan(data.previous, files.map(formatOf), last ? formatOf(last) : null,
+          undefined,undefined,data.op==='workspace');
       } catch {
         // 换批重跑必须完整适配。接续时 last 已换成新成品，旧计划可能不再适用；
         // 仅丢弃不能复用的旧参数，本轮仍须按实际文件独立验参。

@@ -93,7 +93,8 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
         if (step.op==='items') {
           if (signal.aborted) throw new DOMException('Cancelled','AbortError')
           if (!task.workspace || !output.items) throw invalid()
-          return {text:'',items:output.items}
+          // 仅在用户已补齐列名、列表层级和冲突后返回实际生效的步骤；取舍、授权都不在计划内。
+          return {text:'',items:output.items,plan}
         }
         if (step.op === 'json') {
           if (output.jsonIssue) return {text:jsonMessage(output.jsonIssue,task.english)}
@@ -271,7 +272,14 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   const pdf = last ? formatOf(last) : null
   const tables = files.length === 2 && formats.every(f=>sheet(f) || f==='json')
   // 跨能力任务只预览本次范围，模型给出完整计划后才取数，补答沿用已校验的计划。
-  if (task.workspace && (last || previous || task.pending && (decision || task.pending.jpeg ||
+  if (task.workspace && previous) {
+    if (decision || last || task.pending || task.approvedLayout || !repeatRequest(text)) throw invalid()
+    const replay=validatePlan(previous,formats,null,undefined,undefined,true)
+    if (!text.trim() && replay.steps.some(s=>s.op==='unique' || s.op==='tidy' && s.key))
+      return {text:english ? 'What should I do with these files?' : '你想怎么处理这些文件？'}
+    return perform(task,replay,signal)
+  }
+  if (task.workspace && (last || task.pending && (decision || task.pending.jpeg ||
       task.pending.imageFailure || task.pending.monthly))) throw invalid()
   if (task.workspace && !task.pending) {
     if (!decision) return previewRequest(task,formats,null,signal)

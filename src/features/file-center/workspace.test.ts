@@ -1,3 +1,4 @@
+import { executeTask } from './execute'
 import { expect,it } from 'vitest'
 import { validatePlan } from './validatePlan'
 import { recordExecutor } from './records'
@@ -31,4 +32,15 @@ it('从真实记录读取后不生成中间工作簿，保留重复项、首零�
   expect(result.items?.map(x=>x.title)).toEqual(['001','001'])
   expect(result.items?.[1].origins[0]).toContain('第 3 行')
   expect(JSON.stringify(result.items)).not.toContain('不输出')
+})
+
+it('换批不得携带模型授权或漏掉新附件，空白输入不能沿用删行步骤',async()=>{
+  const files=[new File(['编号,名称,网址'],'新.csv')]
+  const previous={steps:[{op:'collect' as const,from:['f1']},{op:'unique' as const,from:['s1']},{...items,from:['s2']}]}
+  const task={workspace:true,files,previous,messages:[],text:''}
+  const signal=new AbortController().signal
+  expect(await executeTask(task,signal)).toEqual({text:'你想怎么处理这些文件？'})
+  for (const other of [{text:'只输出第一列'}, {approvedLayout:[]}, {decision:previous}, {files:files.concat(files)}]){
+    await expect(executeTask({...task,...other},signal)).rejects.toThrow('invalid_file_action')
+  }
 })
