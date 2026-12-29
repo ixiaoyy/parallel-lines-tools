@@ -5,6 +5,7 @@ export type Policy = 'ask' | 'first' | 'last' | 'all';
 type Reason = NonNullable<Origin['issue']> | 'missing' | 'same' | 'conflict';
 export interface Note {
   line: number;
+  retainedIndex?: number;
   reason: Reason;
   differences?: Set<number>;
   removed: boolean;
@@ -75,7 +76,9 @@ export function review(
         reason: conflict ? 'conflict' : 'same', differences,
         line: book.origins[i].line,
         row: rows[i],
-        removed: removed.has(i)
+        removed: removed.has(i),
+        // 记录被折叠行实际归属的结果行，后续筛选不能带出其他组的明细。
+        ...(removed.has(i) ? { retainedIndex: keep } : {})
       });
     }
   }

@@ -19,7 +19,7 @@ const json = JSON as JSON & {
 };
 
 /** 严格解析一个完整值。支持原始数字的运行时保留长订单号字面量，否则拒绝不安全整数。 */
-function parseValue(text: string) {
+export function parseValue(text: string) {
   return JSON.parse(text, (_key, value: unknown, context?: { source?: string }) => {
     if (typeof value !== 'number') return value;
     if (json.rawJSON && context?.source) return json.rawJSON(context.source);
@@ -31,9 +31,12 @@ function parseValue(text: string) {
 }
 
 /** 实际键名中有点号时用引号标示，防止与真正的层级路径混淆。 */
-function childPath(base: string, key: string) {
+export function childPath(base: string, key: string) {
   return base + (/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(key) ? '.' + key : '[' + JSON.stringify(key) + ']');
 }
+
+/** 与提取器共用原始数字识别，不能把长编号对象误当带子字段的普通记录。 */
+export const rawNumber = (value: unknown) => json.isRawJSON?.(value) === true;
 
 type Emit = (row: ExtractionRow) => void;
 

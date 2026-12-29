@@ -28,7 +28,6 @@ import { documentStudy } from '../pages/tools/office/document-study/meta';
 import { documentTranslate } from '../pages/tools/office/document-translate/meta';
 import { documentFields } from '../pages/tools/office/document-fields/meta';
 import { documentCompare } from '../pages/tools/office/document-compare/meta';
-import { excelMergeTool } from '../pages/tools/office/excel-merge/meta';
 import { externalApps } from './externalApps';
 import { avatarStudioTool } from '../features/avatarStudio/meta';
 
@@ -70,7 +69,6 @@ export const tools: DefinedTool[] = [
   ...audioTools,
   ...xmlTools,
   ...convertersTools,
-  excelMergeTool,
   documentCompare,
   documentFields,
   documentTranslate,

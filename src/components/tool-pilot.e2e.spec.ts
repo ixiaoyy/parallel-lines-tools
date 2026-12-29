@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 
 const cases = [
-  { path: '/office/excel-merge', title: '在线合并多个 Excel 表格', related: 'CSV 转 JSON', href: '/csv/csv-to-json' },
   { path: '/image-generic/compress', title: '在线图片压缩', related: '裁剪图片', href: '/image-generic/crop' }
 ];
 

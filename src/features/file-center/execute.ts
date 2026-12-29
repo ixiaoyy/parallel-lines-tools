@@ -1,10 +1,22 @@
-import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, type Check, type Context, type Plan, type Step } from './intent'
+import { ambiguousPages, continuesPdf, extraSheetConditions, formatOf, localPlan, pendingKey, repeatRequest, retainRows, type Check, type Context, type Plan, type Step } from './intent'
+import { jsonMessage, jsonQuestion, jsonReply } from './jsonIntent'
+import { bindReply, bindingQuestion, checkBinding, proposedName } from './fieldBinding'
+import { sameWorkbook, continueRecords, withinWorkbook, replayColumns } from './recordRevision'
+import { reviseAlignment } from './alignment'
 import { recordStep } from './recordStep'
 import { recordSession } from './recordSession'
 import { pdfInputs } from './toPdf'
 import type { SheetInspection } from './checkSheets'
+import { projectRecipe } from './recipeProjection'
+import { monthlyAnswer } from './monthlyAnswer'
+import type { Analysis } from '../../pages/tools/office/excel-merge/analysis/monthly'
+import type { SheetRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
+import { answerFor, askConflict, choiceAt, decisionFor, type Answers, type PendingMerge } from './mergeDecision'
 
 export type Result = {
+  reissued?: true
+  recipe?: SheetRecipe
+  pending?: PendingMerge
   text: string
   details?: string[]
   file?: File
@@ -14,14 +26,17 @@ export type Result = {
 }
 
 export type FileTask = {
+  pending?: PendingMerge
   text: string
   messages: string[]
   files: File[]
   last?: File
   previous?: Plan
   decision?: unknown
+  approvedLayout?: Context['layout']
   english?: boolean
   inspect?: (value: SheetInspection) => void
+  monthly?: (data: Analysis) => void
 }
 
 const sheet = (format: string) => format === 'csv' || format === 'xlsx'
@@ -40,7 +55,7 @@ function isCheck(value: unknown): value is Check {
 }
 
 /** 实际文件而非模型声明决定格式与引用合法性。未引用分支、未有成品、额外步骤或参数一律拒绝。 */
-export function validatePlan(raw: unknown, formats: string[], last: string | null, messages?: string[]): Plan {
+export function validatePlan(raw: unknown, formats: string[], last: string | null, messages?: string[], layout?:Context['layout']): Plan {
   if (!object(raw) || Object.keys(raw).length !== 1 || !Array.isArray(raw.steps) ||
     !raw.steps.length || raw.steps.length > 8) throw invalid()
   const sources = new Map(formats.map((f, i) => ['f' + (i + 1), f]))
@@ -57,9 +72,10 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
     })
     const inputs = from.map(ref => sources.get(ref)!)
     const count = Object.keys(step).length
-    const record = recordStep(step, from, inputs, messages)
+    const record = recordStep(step, from, inputs, messages, layout?.find(item=>item.source===from[0])?.paths)
     if (record) {
-      const type = record.op === 'export' ? record.as : 'rows'
+      if (record.op === 'monthly' && i !== rawSteps.length - 1) throw invalid()
+      const type = record.op === 'export' ? record.as : record.op === 'monthly' ? 'xlsx' : 'rows'
       if (type === 'rows' && i === rawSteps.length - 1) throw invalid()
       sources.set('s' + (i + 1), type)
       return record
@@ -86,24 +102,77 @@ export function validatePlan(raw: unknown, formats: string[], last: string | nul
 }
 
 /** 顺序处理依赖，任一步出错不把中间文件当成最终交付。只在浏览器内缓存仍有后续引用的副本。 */
-async function perform(task: FileTask, plan: Plan, signal: AbortSignal): Promise<Result> {
+async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers: Answers = { choices:{} }): Promise<Result> {
   const files = new Map(task.files.map((file, i) => ['f' + (i + 1), file]))
   if (task.last) files.set('last', task.last)
   let result: Result = { text: '' }
   let bodyCopy = false
   let wordSource = false
-  const records = recordSession(signal)
+  // 只在结果直接交付为合并工作簿或月报时允许沿用已存公式值。中间表再用于核对时仍严格拒绝公式。
+  const last = plan.steps.at(-1)
+  const mergeCells = (last?.op === 'monthly' || last?.op === 'export' && last.as === 'xlsx') &&
+    !plan.steps.slice(0,-1).some(step => step.op === 'export' || step.op === 'check')
+  const records = recordSession(signal, mergeCells, task.english)
   const origins = new Map<string, string[][]>()
+  const sourceColumns = new Map<string, string[]>()
   try {
     for (const [index, step] of plan.steps.entries()) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       const id = 's' + (index + 1)
       const keep = plan.steps.slice(index + 1).flatMap(next => next.from)
-      if (step.op === 'collect' || step.op === 'filter' || step.op === 'unique' || step.op === 'export') {
-        const output = await records.run(step, id, files, keep)
+      if (step.op === 'json' || step.op === 'pick' || step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export' || step.op === 'monthly') {
+        const output = await records.run(step, id, files, keep, choiceAt(answers,index))
+        if (step.op === 'json') {
+          if (output.jsonIssue) return {text:jsonMessage(output.jsonIssue,task.english)}
+          if (output.askJson) {
+            const {kind, field} = output.askJson
+            const term = field === undefined ? step.each : step.columns[field]?.[0]
+            const suggestion = term ? proposedName(output.askJson.names,term) : undefined
+            const selected=plan.steps.at(-2)
+            const delivery=selected?.op==='pick' && plan.steps.at(-1)?.op==='export' ? selected.fields : undefined
+            return {...jsonQuestion(output.askJson,step,task.english,suggestion,delivery),
+              pending:{plan,index,choices:{},page:0,json:{kind,field,suggestion,unmatched:output.askJson.unmatched,move:output.askJson.move}}}
+          }
+        }
+        if (step.op === 'monthly') {
+          if (!output.monthly) throw invalid()
+          const month = monthlyAnswer(output.monthly, task)
+          if (!month.file) {
+            // 没有有效金额或超出导出精度时仍可在原计划里改列，不把旧成品当本次月报。
+            const proposal = output.monthly.kind === 'columns' ? output.monthly.proposal : step
+            return { ...month, pending:{ plan, index, choices:answers.choices, page:0, monthly:proposal } }
+          }
+          return { ...month, plan }
+        }
+        // 后续步骤不得看到未决记录。关闭本次线程，回答后只在本机按原材料恢复计划。
+        if (output.alignment) {
+          const {ref, before, columns} = output.alignment
+          const slot = ref.slice(1)
+          return {
+            text: task.english ? 'Which column should replace ' + before + ' in file ' + slot + '?' :
+              '第' + slot + '份的「' + before + '」应该怎么对应？',
+            details:[(task.english ? 'Columns: ' : '实际列名：') + columns.join('、'),
+              task.english ? 'Use: File ' + slot + ': source → target' : '可以这样补充：第' + slot + '份的原列名对应目标列名。'],
+            pending:{plan,index,choices:{},page:0,alignment:[ref,before]}
+          }
+        }
+        if (output.headers) return {
+          text: task.english ? 'Which column identifies a duplicate?' : '按哪一列判断重复？',
+          details:[output.headers.join('、')],
+          pending:{ plan, index, choices:answers.choices, page:0, missingKey:true }
+        }
+        if (output.conflict) return askConflict(output.conflict, plan, index, answers, task.english)
         if (output.origins) origins.set(id, output.origins)
+        for (const [ref, columns] of output.sourceColumns ?? []) {
+          // 每份原件单独核对，下游筛选不能漏掉列名不同的整批记录。
+          const binding = checkBinding(plan,index,ref,columns,task.pending?.blank)
+          if (binding) return {...bindingQuestion(binding,task.english),pending:{plan,index,choices:{},page:0,binding}}
+          sourceColumns.set(ref, columns)
+        }
         if (step.op !== 'export') continue
-        result = { file: output.file, text: task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。' }
+        const audit = output.auditCount && step.as === 'xlsx'
+          ? (task.english ? ' See the source sheet for details.' : '处理记录和原行见来源表。') : ''
+        result = { file: output.file, text: (task.english ? output.count + ' records.' : '共 ' + output.count + ' 条。') + audit }
       } else {
         const input = step.from.map(ref => files.get(ref)!)
         if (step.op === 'check') {
@@ -142,7 +211,36 @@ async function perform(task: FileTask, plan: Plan, signal: AbortSignal): Promise
       ? (task.english ? 'Word layout and illustrations are not retained. Converted text is not selectable.' : 'Word 仅保留正文，不含原版式和插图。转换后的正文不可选中。')
       : (task.english ? 'Converted text is not selectable.' : '从文本文件转换的正文不可选中。')
   }
-  return { ...result, plan }
+  // 成品成功后才构造规则；未决问题、失败或不完整的投影不提供保存。
+  const recipe = projectRecipe(plan, task.files.map(formatOf), sourceColumns)
+  return { ...result, plan, ...(recipe ? { recipe } : {}) }
+}
+
+/** 补齐缺列只影响当前批次；连续追问携带本批留空决定，不写入成品的可重跑计划。 */
+async function perform(task:FileTask,plan:Plan,signal:AbortSignal,answers?:Answers):Promise<Result> {
+  const result = await runPlan(task,plan,signal,answers)
+  if (result.pending && task.pending?.blank?.length) result.pending.blank = task.pending.blank
+  return result
+}
+
+/** 只有确实需要理解原话时才提取结构。结构来自同一批原件，不使用文件名、数据值和数组下标。 */
+async function previewRequest(task:FileTask,formats:string[],last:string|null,signal:AbortSignal):Promise<Result> {
+  const review:Context={messages:task.messages.slice(-6),formats,last}
+  // 用户把范围限定在现有结果内时，规划不需要、也不应再带原 JSON 字段。
+  if (!formats.includes('json') || last==='xlsx' && withinWorkbook(task.text)) return {text:'',review}
+  const records=recordSession(signal)
+  const layout:NonNullable<Context['layout']>=[]
+  try {
+    for(const [i,format] of formats.entries()){
+      if(format!=='json') continue
+      const source='f'+(i+1)
+      const result=await records.run({op:'structure',from:[source]},source,new Map([[source,task.files[i]]]),[])
+      if(result.jsonIssue) return {text:jsonMessage(result.jsonIssue,task.english)}
+      if(result.paths?.length) layout.push({source,paths:result.paths})
+    }
+  } finally { records.close() }
+  if(layout.length) review.layout=layout
+  return {text:'',review}
 }
 
 /** 两个站点共用的文件处理边界。判明请求才执行，无法判断时返回最小上下文，绝不自行向外提交材料。 */
@@ -153,6 +251,29 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   const formats = files.map(formatOf)
   const pdf = last ? formatOf(last) : null
   const tables = files.length === 2 && formats.every(sheet)
+  if (task.pending && !decision) {
+    const action = decisionFor(text)
+    if (action === 'cancel') return { text:english ? 'Cancelled.' : '已取消。' }
+    const plan = validatePlan(task.pending.plan, formats, pdf)
+    const retained = retainRows(text,plan)
+    if (retained) return perform(task, retained, signal)
+    if (task.pending.binding) {
+      const blank = bindReply(plan,task.pending,text)
+      return perform({...task,pending:{...task.pending,blank}},validatePlan(plan,formats,pdf),signal)
+    }
+    if (task.pending.json) {
+      const revised = jsonReply(plan,task.pending,text)
+      return perform(task,validatePlan(revised,formats,pdf),signal)
+    }
+    // 用户修正原件对应关系时必须重算，任何旧的按键取舍都不再适用。
+    const revision = reviseAlignment(text, plan, task.pending.alignment)
+    if (revision || task.pending.alignment) return perform(task, validatePlan(revision ?? plan, formats, pdf), signal)
+    return perform(task, plan, signal, answerFor(task.pending, plan, text))
+  }
+  // 只索取本批已经生成的工作簿，不重新解析原件，也不重问冲突或调用模型。
+  if (!decision && last && pdf==='xlsx' && previous && sameWorkbook(text)) {
+    return {text:english ? 'Here is the current workbook.' : '这是当前版本。',file:last,plan:previous,reissued:true}
+  }
   // 歧义先由本人澄清，不能交给模型猜页码，也不能清空上版成品。
   if (!tables && ambiguousPages(text)) {
     return { text: '请用逗号分隔页码，例如「提取 PDF 第 1、3-5 页」。' }
@@ -160,6 +281,10 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
   // 仅换一批新附件时可沿用对话中已验证的操作，必须覆盖新批次所有原件，绝不跨批引用旧成品。
   const again = !last && previous && repeatRequest(text)
   if (again) {
+    // 空白补件不能授权删行。明确要求沿用时才可重跑包含去重的计划。
+    if (!text.trim() && previous.steps.some(s => s.op === 'unique' || (s.op === 'tidy' && s.key))) {
+      return {text:english ? 'What should I do with these files?' : '你想怎么处理这些文件？'}
+    }
     const refs = new Set(previous.steps.flatMap(step => step.from))
     if (refs.has('last') || !files.every((_, i) => refs.has('f' + (i + 1))) ||
       [...refs].some(ref => ref.startsWith('f') && Number(ref.slice(1)) > files.length)) {
@@ -188,16 +313,29 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
       return askForColumns(files, signal, english)
     }
     if (formats.includes('other')) return { text: english ? 'File type not supported. Choose an allowed format.' : '文件类型不支持，请选择允许的文件格式。' }
-    return { text: '', review: { messages: task.messages.slice(-6), formats, last: pdf } }
+    return previewRequest(task,formats,pdf,signal)
   }
   try {
-    const plan = again && !decision ? previous : validatePlan(proposal, formats, pdf, decision ? task.messages : undefined)
+    let plan = again && !decision ? replayColumns(previous) : validatePlan(proposal, formats, pdf, decision ? task.messages : undefined,decision ? task.approvedLayout : undefined)
+    if (decision && last && pdf==='xlsx') {
+      // 新步骤先单独按本次授权校验；合入已完成的步骤后再检查全部引用，不能放宽本次授权范围。
+      if (withinWorkbook(text) && plan.steps.some(step=>step.from.some(ref=>ref.startsWith('f')))) throw invalid()
+      const revision=previous && continueRecords(previous,plan)
+      if (revision) plan=validatePlan(revision,formats,null)
+    }
     // 补件计划必须同时使用上一版和全部新附件。缺失引用时不能交付看似成功的残件。
     if (continuesPdf(text)) {
       const refs = new Set(plan.steps.flatMap(step => step.from))
       if (pdf !== 'pdf' || !refs.has('last') || !files.every((_, i) => refs.has('f' + (i + 1)))) throw invalid()
     }
-    return await perform(task, plan, signal)
+    const result=await perform(task, plan, signal)
+    // 字面匹配失败才提供结构辅助。普通转换和本机可消歧的追问不增加费用确认。
+    const pending=result.pending
+    if (!decision && !again && pending?.json?.unmatched && !pending.json.suggestion) {
+      const preview=await previewRequest(task,formats,pdf,signal)
+      if (preview.review?.layout) return {...result,review:preview.review}
+    }
+    return result
   } catch (err) {
     if (tables && err instanceof Error && ['missing_column', 'duplicate_column'].includes(err.message)) {
       return askForColumns(files, signal, english)

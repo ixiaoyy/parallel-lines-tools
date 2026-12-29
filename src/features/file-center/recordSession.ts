@@ -1,32 +1,33 @@
-import type { RecordStep } from './recordStep'
+import { MergeError } from '../../pages/tools/office/excel-merge/table'
 import type { Command, Output } from './records'
 
 /** 只有计划实际读记录时才创建线程。整个计划共享一个截止时间，取消或结束后不保留记录。 */
-export function recordSession(signal: AbortSignal) {
+export function recordSession(signal: AbortSignal, mergeCells = false, english = false) {
   const deadline = Date.now() + 120000
   let worker: Worker | undefined
   const close = () => worker?.terminate()
 
   /** 原件和已导出的文件按实际引用传递，其他中间记录始终留在线程里。 */
-  function run(step: RecordStep, id: string, files: Map<string, File>, keep: string[]) {
-    signal.throwIfAborted()
+  function run(step: Command['step'], id: string, files: Map<string, File>, keep: string[], choice?: Command['choice']) {
+    if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
     const channel = worker ??= new Worker(new URL('./records.worker.ts', import.meta.url), { type: 'module' })
     const inputs = step.from.map(ref => ({ ref, file: files.get(ref) }))
     return new Promise<Output>((resolve, reject) => {
       const abort = () => finish()
       const timeout = setTimeout(abort, Math.max(0, deadline - Date.now()))
-      function finish(output?: Output) {
+      function finish(output?: Output | Pick<MergeError, 'issue' | 'detail'>) {
         clearTimeout(timeout)
         signal.removeEventListener('abort', abort)
         channel.onmessage = channel.onerror = channel.onmessageerror = null
         if (signal.aborted) reject(new DOMException('Cancelled', 'AbortError'))
+        else if (output && 'issue' in output) reject(new MergeError(output.issue, output.detail))
         else if (!output || !Number.isSafeInteger(output.count) || output.count < 0) reject(new Error('invalid_file_action'))
         else resolve(output)
       }
       signal.addEventListener('abort', abort, { once: true })
       channel.onmessage = ({ data }) => finish(data)
       channel.onerror = channel.onmessageerror = abort
-      try { channel.postMessage({ id, inputs, step, keep } satisfies Command) }
+      try { channel.postMessage({ id, inputs, step, keep, choice, mergeCells, english } satisfies Command) }
       catch { finish() }
     })
   }

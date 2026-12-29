@@ -95,7 +95,7 @@ export default function Report({ data, zh }: { data: Analysis; zh: boolean }) {
   });
 
   return (
-    <Stack spacing={2}>
+    <Stack spacing={2} className="row-report">
       <Typography role="status" fontWeight={600}>
         {msg('输入', 'Input')} {data.input} · {msg('计入', 'Included')} {data.included.length} · {msg('未计入', 'Excluded')} {details.length}
       </Typography>

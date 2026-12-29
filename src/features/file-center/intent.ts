@@ -1,5 +1,10 @@
+import type { JsonLayout } from './jsonLayout'
 import type { RecordStep } from './recordStep'
 import { pdfInputs } from './toPdf'
+import { jsonPlan } from './jsonIntent'
+import { reviseAlignment } from './alignment'
+import { tablePlan } from './mergeIntent'
+import { monthlyPlan } from './monthlyIntent'
 
 export type Check = {
   keys: [string, string][]; values: [string, string][] | 'common'
@@ -12,7 +17,7 @@ export type Step =
   | { op: 'extract'; from: string[]; pages: string }
   | { op: 'check'; from: string[]; rules: Check }
 export type Plan = { steps: Step[] }
-export type Context = { messages: string[]; formats: string[]; last: string | null }
+export type Context = { messages: string[]; formats: string[]; last: string | null; layout?:JsonLayout }
 
 /** 只在用户明确要把新附件接到上一版时保留 PDF；换批、否定或咨询不能引用旧文件。 */
 export function continuesPdf(text: string) {
@@ -121,7 +126,7 @@ export function pendingKey(value: string) {
 
 /** 只保留格式枚举，不向工作台或模型发送文件名、表头、表内数字。 */
 export function formatOf(file: File): string {
-  return /\.(csv|xlsx|png|jpe?g|webp|txt|docx|pdf)$/i.exec(file.name)?.[1].toLowerCase() ?? 'other'
+  return /\.(json|csv|xlsx|png|jpe?g|webp|txt|docx|pdf)$/i.exec(file.name)?.[1].toLowerCase() ?? 'other'
 }
 
 /** 保留数字之间的边界。空格或重复页标记不能把第 1、3 页错误拼成第 13 页。 */
@@ -164,8 +169,40 @@ function placement(part: string) {
   if (/追加|附加|接/.test(request[1])) return 'last'
 }
 
+const keepRows = /^(?:请)?(?:(?:不需要|不要|不用|无需|别|不|取消)去重|保留(?:所有|全部)?重复(?:记录|行|项)?)$/
+
+/** 取消去重只撤销删行，保留引用顺序、字段映射、用户指定的去空格和筛选。 */
+export function retainRows(text:string, plan?:Plan):Plan|undefined {
+  if (!plan || !keepRows.test(text.trim().replace(/[。!！]$/,'')) ||
+      !plan.steps.some(s => s.op === 'unique' || s.op === 'tidy' && s.key) ||
+      plan.steps.some(s => s.from.includes('last'))) return
+  return {steps:plan.steps.map(step => {
+    if (step.op === 'tidy' && step.trim) return {...step,key:''}
+    if (step.op === 'tidy' || step.op === 'unique') return {op:'collect',from:step.from}
+    return step
+  })}
+}
+
 /** 将明确要求编译为依赖前一步成品的操作，首个与后续文件共用同一格式校验。 */
 export function localPlan(text: string, formats: string[], last: string | null, previous?: Plan): Plan | undefined {
+  // 默认就是保留原行。只消化独立的保留要求，不从互相冲突的指令中截取去重动作。
+  if (formats.every(f => ['json','csv','xlsx'].includes(f))) {
+    const clauses = text.trim().replace(/[。!！]$/, '').split(/\s*[，,;；]\s*/)
+    const retained = retainRows(text,previous)
+    if (retained) return retained
+    const rest = clauses.filter(clause => !keepRows.test(clause))
+    if (rest.length && rest.length < clauses.length && !rest.some(clause => /去重|重复/.test(clause))) text = rest.join('，')
+  }
+  const selected=jsonPlan(text,formats,previous)
+  if (selected || formats.includes('json')) return selected
+  if (formats.every(f => f === 'csv' || f === 'xlsx')) {
+    const corrected = reviseAlignment(text, previous)
+    if (corrected) return corrected
+  }
+  const report = monthlyPlan(text, formats, previous)
+  if (report) return report
+  const stack = tablePlan(text, formats, previous)
+  if (stack) return stack
   if (ambiguousPages(text)) return
   const from = formats.map((_, i) => 'f' + (i + 1))
   const pdfs = formats.length > 0 && formats.every(f => f === 'pdf')

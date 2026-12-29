@@ -4,13 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 
 const pilotGuides = {
-  'office/excel-merge': {
-    id: 'excel',
-    related: [
-      { path: 'office/excel-formulas', href: 'https://pingxingxian.space/tools/excel-formulas', label: 'toolPilot.excel.formulas' },
-      { path: 'csv/csv-to-json', label: 'toolPilot.excel.csv' }
-    ]
-  },
   'image-generic/compress': {
     id: 'compress',
     related: [
@@ -72,7 +65,7 @@ export function ToolPilotShare({ path }: { path: string }) {
 
 export default function ToolPilotGuide({ guide }: { guide: PilotGuide }) {
   const { t } = useTranslation();
-  const key = guide.id === 'excel' ? 'toolPilot.excel' : 'toolPilot.compress';
+  const key = `toolPilot.${guide.id}` as const;
   return (
     <Box component="section" aria-labelledby="tool-pilot-example" sx={{
       my: { xs: 3, md: 5 }, mx: 'auto', maxWidth: 980, borderTop: 1,
@@ -88,11 +81,7 @@ export default function ToolPilotGuide({ guide }: { guide: PilotGuide }) {
           {t('toolPilot.related')}
         </Typography>
         <Stack direction="row" spacing={2} useFlexGap flexWrap="wrap">
-          {guide.related.map((item) => 'href' in item ? (
-            <MuiLink key={item.path} href={item.href} rel="noopener noreferrer">
-              {t(item.label)}
-            </MuiLink>
-          ) : (
+          {guide.related.map((item) => (
             <MuiLink key={item.path} component={Link} to={`/${item.path}`}>
               {t(item.label)}
             </MuiLink>
