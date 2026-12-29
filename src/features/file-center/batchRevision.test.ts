@@ -1,0 +1,56 @@
+import { expect,it } from 'vitest'
+import { localPlan } from './intent'
+import { changesBatch, hasRevision, priorMessage } from './batchRevision'
+import { newSession, nextListTask } from './fileSession'
+import type { Repeat } from './workspaceRepeat'
+
+const files=[new File(['[]'],'新文件.json')]
+const text='这批也按刚才的来，不过只留第一项改为只留前两项。'
+const repeat:Repeat={
+  formats:['json'],messages:['用户：按状态保留开放的项目并对照书签','助手：不要携带的问题'],
+  read:{steps:[{op:'json',from:['f1'],each:'$.保密[]',columns:[]},{op:'items',from:['s1'],columns:[],link:''}]},
+  sheet:false,actions:{title:'旧标题',format:'list',steps:[['result',[],'']],sections:[['筛选',1]],todo:null,end:true},
+  changes:[{request:'用户：按名称倒序，只留第一项',plan:{title:'第一项',format:'pdf',steps:[['previous',1,1]],sections:[['项',1]],todo:null,end:true}}],
+}
+const state={...newSession(),joint:{delivery:{text:'上批结果',groups:[]},repeat}}
+
+it('明确沿用和修改时只带已有要求和最终交付格式，不能把结果、授权和旧路径送去规划',()=>{
+  const next=nextListTask(state,files,text,false)
+  if (!next || typeof next==='string') throw new Error()
+  expect(next.action).toBeUndefined()
+  expect(next.task.workspace).toBe(true)
+  expect(hasRevision(next.task.messages)).toBe(true)
+  const [prior,latest]=next.task.messages
+  expect(prior).toMatch(/开放的项目并对照书签[\s\S]+名称倒序[\s\S]+PDF/)
+  expect(prior).not.toMatch(/保密|新文件|上批结果|旧标题|不要携带/)
+  expect(latest).toBe('用户：'+text)
+  expect(priorMessage([prior,latest],'word').match(/上批交付/g)).toHaveLength(1)
+  expect(nextListTask(state,[new File(['x'],'记录.csv')],text,false)).toBe('你想怎么处理这些文件？')
+})
+
+it('纯重做走旧路径，否定、独立新任务或提问不读取前批描述',()=>{
+  for(const goal of ['','同样处理','这批也一样','换一批照旧']) expect(nextListTask(state,files,goal,false)).toHaveProperty('action.repeat')
+  for(const goal of ['不要按上次的来，只留两项','只列出两项','这批也按刚才的来吗？','这批也按刚才的来，不过忽略上次要求'])
+    expect(nextListTask(state,files,goal,false)).toBeUndefined()
+  for(const goal of ['按上次的要求，只改为升序','跟上次一样，但是导出 Word','只留第三项，其余不变','同样处理，另外排除草稿','这次按刚才的来，但不要按上次的排序']) expect(changesBatch(goal)).toBe(true)
+})
+
+it('底表有删行时不直接套用；联动工作簿使用本批重建的结果，不暴露 JSON',()=>{
+  const sheet={...repeat,sheet:true,read:{steps:[{op:'export' as const,from:['f1'],as:'xlsx' as const}]}}
+  const changed={...state,joint:{...state.joint,repeat:sheet}}
+  const next=nextListTask(changed,files,text,false)
+  if (!next || typeof next==='string') throw new Error()
+  expect(next.context).toMatchObject({formats:[],last:'xlsx'})
+  expect(next.context?.layout).toBeUndefined()
+  expect(next.task.last).toBeUndefined()
+  expect(next.task.previous).toBe(sheet.read)
+  expect(nextListTask({...state,joint:{...state.joint,repeat:{...sheet,read:{steps:[{op:'unique',from:['s1']}]}}}},files,text,false)).toBe('你想怎么处理这些文件？')
+})
+
+it('只去掉明确重开的独立开场白，操作本身的否定和新旧文件边界不能丢',()=>{
+  const plan=localPlan('把 JSON 转成 Excel。',['json'],null)
+  expect(plan?.steps.at(-1)).toMatchObject({op:'export',as:'xlsx'})
+  expect(localPlan('不要按上次的做，把 JSON 转成 Excel。',['json'],null)).toEqual(plan)
+  expect(localPlan('不要按上次的做，不要把 JSON 转成 Excel。',['json'],null)).toBeUndefined()
+  expect(localPlan('不要按上次的规则去重，把 JSON 转成 Excel。',['json'],null)).not.toEqual(plan)
+})

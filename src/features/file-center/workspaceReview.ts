@@ -56,7 +56,9 @@ function reference(row:ResultItem,files:File[]) {
 /** 同一端口最多读取一次材料。补答沿用本地待决计划；原件、来源和未选列不交给另一个窗口。 */
 export function workspaceReview(task:FileTask,context:Context,signal:AbortSignal,repeat?:Repeat) {
   const end=task.previous?.steps.at(-1)
-  const sheet=repeat ? repeat.sheet : !!task.last && context.last==='xlsx' && end?.op==='export' && end.as==='xlsx'
+  // 修改下游条件时本机重新生成工作簿，不跨窗传旧表、旧列名或原始 JSON 结构。
+  const rebuild=task.workspace && !task.last && context.last==='xlsx' ? task.previous : undefined
+  const sheet=repeat ? repeat.sheet : (!!task.last || !!rebuild) && context.last==='xlsx' && end?.op==='export' && end.as==='xlsx'
   let phase:'initial'|'reading'|'asking'|'sent'|'saving'|'done'='initial'
   let pending:Result['pending']
   let items:Row[]=[]
@@ -104,12 +106,12 @@ export function workspaceReview(task:FileTask,context:Context,signal:AbortSignal
       }
       selection=select
     }
-    if (sheet && !repeat) {
-      items=await readSnapshot(task.last!,signal,selection!)
+    if (sheet && !repeat && task.last) {
+      items=await readSnapshot(task.last,signal,selection!)
     } else {
-      valid(!context.last && (!first || repeat || data.decision))
-      const result=await executeTask({files:task.files,messages:repeat?[]:context.messages,english:task.english,workspace:!sheet,
-        text:first?task.text:String(data.text),pending,previous:first?repeat?.read:undefined,
+      valid(sheet && rebuild || !context.last && (!first || repeat || data.decision))
+      const result=await executeTask({files:task.files,messages:repeat || rebuild?[]:context.messages,english:task.english,workspace:!sheet,
+        text:first?(rebuild?'':task.text):String(data.text),pending,previous:first?(repeat?.read ?? rebuild):undefined,
         decision:first && !repeat?data.decision:undefined,approvedLayout:first?context.layout:undefined},signal)
       if (result.pending) {
         pending=result.pending

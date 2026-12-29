@@ -33,7 +33,7 @@ export function continuesPdf(text: string) {
 
 /** 有新附件、无新要求时沿用上轮；有其他条件则按新要求重新判断。 */
 export function repeatRequest(text: string) {
-  return !text.trim() || /^(?:这(?:批|两份|些)也一样|这(?:批|些)也按刚才的来|照刚才的做|同样处理)[。！!]*$/.test(text.trim())
+  return !text.trim() || /^(?:这(?:批|两份|些)也一样|这(?:批|些)也按刚才的来|照刚才的做|同样处理|这批也这么做|换一批照旧)[。！!]*$/.test(text.trim())
 }
 
 const clean = (s: string) => s.normalize('NFKC').trim().replace(/[\s，,、。!！]+$/g, '')
@@ -225,6 +225,8 @@ function imagePlan(text:string, formats:string[], previous?:Plan):Plan|undefined
 
 /** 将明确要求编译为依赖前一步成品的操作，首个与后续文件共用同一格式校验。 */
 export function localPlan(text: string, formats: string[], last: string | null, previous?: Plan): Plan | undefined {
+  // 仅移除独立的「不沿用」开场白。不得截掉针对某项操作的否定，或改写仍在处理的旧批次。
+  if (!last && !previous) text=text.trim().replace(/^(?:请)?(?:这批|这次)?(?:不要|不用|别|不再|不必|无需)(?:再)?(?:按|照|沿用)(?:上次|刚才|之前)(?:的)?(?:要求|规则|方式|方法)?(?:做|来|处理)?[，,；;。]\s*/,'')
   // 默认就是保留原行。只消化独立的保留要求，不从互相冲突的指令中截取去重动作。
   if (formats.every(f => ['json','csv','xlsx'].includes(f))) {
     const clauses = text.trim().replace(/[。!！]$/, '').split(/\s*[，,;；]\s*/)

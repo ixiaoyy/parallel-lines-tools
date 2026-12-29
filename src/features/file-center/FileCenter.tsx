@@ -1,6 +1,5 @@
-import { emptyReply, newSession, receiveList, type FollowUp } from './fileSession';
-import { listContext } from './listQuery';
-import { listFormat, repeatContext } from './workspaceRepeat';
+import { nextListTask, newSession, receiveList, type FollowUp } from './fileSession';
+import { repeatContext } from './workspaceRepeat';
 import { feedback } from './feedback';
 import type { Delivery } from './workspaceReview';
 import ReviewList from './ReviewList';
@@ -317,34 +316,19 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     }
     // 离开已导出的合并快照时不再让后续问题误用旧批次。
     if (replay.phase === 'done') replay.reset();
-    // 清单另存不重新读取材料；新附件只重做完整任务，不能误走旧工作簿的单独导出。
-    const format=!uploads.length && listFormat(text,state.joint);
-    if (format && state.joint) {
-      append({mine:true,text}); setDraft('');
-      return void execute({files:[],messages:[],text,english},undefined,undefined,{source:state.joint,format});
-    }
-    if (!uploads.length && state.joint?.delivery.empty) {
-      const hint=emptyReply(text,english);
-      if (hint) {
-        append({mine:true,text}); setDraft(''); setReview(undefined);
-        return append({text:hint});
+    // 有新材料即隔离会话；只有本人要沿用的指令会出现在下一次核对中。
+    const next=nextListTask(state,uploads,text,english);
+    if (next) {
+      if (uploads.length) {
+        session.current={...newSession(),files:uploads};
+        setOthers([]); pdf.change([]);
       }
+      append({mine:true,text,files:uploads}); setDraft(''); setReview(undefined);
+      if (typeof next==='string') return append({text:next});
+      if (next.review && next.context) return setReview({task:next.task,context:next.context,action:next.action});
+      return void execute(next.task,next.context,undefined,next.action);
     }
-    const query=!uploads.length && state.joint && !state.joint.delivery.empty && listContext(text,state.joint);
-    if (query && state.joint) {
-      append({mine:true,text}); setDraft('');
-      setReview({task:{text,english,files:[],messages:query.messages},context:query,action:{lists:state.joint}});
-      return;
-    }
-    if (uploads.length && state.joint && repeatRequest(text)) {
-      const repeat=state.joint.repeat;
-      const context=repeatContext(repeat,uploads,text);
-      session.current={...newSession(),files:uploads};
-      append({mine:true,text,files:uploads}); setDraft(''); setOthers([]); pdf.change([]); setReview(undefined);
-      if (!context || !repeat) return append({text:say('你想怎么处理这些文件？','What should I do with these files?')});
-      return void execute({files:uploads,messages:[],text,english},context,undefined,{repeat,earlier:state.joint.delivery});
-    }
-    state.joint=undefined;
+    state.joint=state.revision=undefined;
     // 先说追加、下一条再发附件时，不能把已处理过的原件重复拼入上一版。
     const waitingForAddition = !uploads.length && state.last?.type === 'application/pdf' &&
       !!state.previous && continuesPdf(text);

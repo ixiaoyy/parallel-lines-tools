@@ -1,5 +1,6 @@
 import { formatOf, repeatRequest, type Context, type Plan } from './intent'
 import type { Delivery } from './workspaceReview'
+import { hasRevision } from './batchRevision'
 import { publishPdf } from './toPdf'
 
 export type Actions={steps:unknown[][];format:'list'|'word'|'pdf';title:string;sections:unknown[];todo:unknown[]|null;end:true}
@@ -31,20 +32,25 @@ export function completed(data:Record<string,unknown>,read:Plan|undefined,sheet:
       end?.op!=='items' || end.link!==link || JSON.stringify(end.columns)!==JSON.stringify(columns)) return
   const refs=new Set(read.steps.flatMap(step=>step.from))
   if (refs.has('last') || !files.every((_,i)=>refs.has('f'+(i+1)))) return
-  const messages=sheet ? context.messages.slice(-1) : context.messages.slice()
+  const messages=sheet && !hasRevision(context.messages) ? context.messages.slice(-1) : context.messages.slice()
   return {read,sheet,actions:plan,messages,formats:files.map(formatOf),changes}
 }
 
-/** 原件必须逐个匹配角色。仅补传附件不允许重复执行删行、按键合并或取并集。 */
-export function repeatContext(repeat:Repeat|undefined,files:File[],text:string):Context|undefined {
-  if (!repeat || !files.length || !repeatRequest(text) || files.length!==repeat.formats.length) return
+/** 只认相同数量和角色的原件，映射关系与实际列由本批读取时重新核实。 */
+export function sameInputs(repeat:Repeat,files:File[]) {
+  if (!files.length || files.length!==repeat.formats.length) return false
   const formats=files.map(formatOf)
   const family=(type:string)=>type.replace(/^(csv|xlsx)$/,'sheet').replace(/^(txt|docx|pdf)$/,'document')
-  if (formats.some((type,i)=>family(type)!==family(repeat.formats[i]))) return
+  return formats.every((type,i)=>family(type)===family(repeat.formats[i]))
+}
+
+/** 仅补传附件不允许重复执行删行、按键合并或取并集。 */
+export function repeatContext(repeat:Repeat|undefined,files:File[],text:string):Context|undefined {
+  if (!repeat || !repeatRequest(text) || !sameInputs(repeat,files)) return
   if (!text.trim() && (repeat.read.steps.some(step=>step.op==='unique' || step.op==='tidy' && step.key) ||
       [repeat.actions,...(repeat.changes??[]).map(item=>item.plan)].some(plan=>
         plan.steps.some(([op,,,,mode])=>op==='unique' || op==='combine' && mode==='union')))) return
-  return {messages:repeat.messages,formats,last:null}
+  return {messages:repeat.messages,formats:files.map(formatOf),last:null}
 }
 
 /** 只接纯粹另存当前清单的请求，附加条件和否定不能被截成格式转换。 */

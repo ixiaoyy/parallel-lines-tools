@@ -1,12 +1,14 @@
 import type { FileTask, Result } from './execute'
-import type { Plan, Context } from './intent'
-import { reviseList } from './listQuery'
+import { changesBatch, priorMessage } from './batchRevision'
+import { repeatRequest, type Plan, type Context } from './intent'
+import { listContext, reviseList } from './listQuery'
 import { requestFileReview } from './review'
 import type { Delivery } from './workspaceReview'
-import { reformat, saveList, type Joint, type Repeat } from './workspaceRepeat'
+import { listFormat, reformat, repeatContext, sameInputs, saveList, type Joint, type Repeat } from './workspaceRepeat'
 
 type Session = {
   joint?: Joint;
+  revision?: {messages:string[];sheet?:Plan};
   pending?: Result['pending'];
   extraGoal?: string;
   recipe?: Result['recipe'];
@@ -38,6 +40,14 @@ export async function receiveList(state:Session,task:FileTask,signal:AbortSignal
       joint=revision.joint
     } else {
       const response=await requestFileReview(context,signal,task,action?.repeat)
+      if (task.workspace && !response.delivery) {
+        // 本次追问留在新批次；补答仍先展示范围，再另行确认。
+        const answer=response.decision
+        if (!answer || typeof answer!=='object' || !('question' in answer) || typeof answer.question!=='string')
+          throw new Error('invalid_file_action')
+        const revision={messages:[...context.messages,'助手：'+answer.question],sheet:task.previous}
+        return {delivery:{text:answer.question,groups:[]},session:{...state,revision}}
+      }
       if (!response.delivery) return {decision:response.decision}
       delivery=response.delivery
       if (delivery.empty) joint={delivery,repeat:response.rerun}
@@ -47,6 +57,7 @@ export async function receiveList(state:Session,task:FileTask,signal:AbortSignal
   }
   const {file}=delivery
   const session:Session=file ? {...newSession(),files:[file],last:file} : {...state,pending:undefined}
+  session.revision=undefined
   session.joint=joint
   return {session,delivery}
 }
@@ -57,4 +68,48 @@ export function emptyReply(text:string,english:boolean) {
     return english?'Please attach the files.':'把要处理的文件发来吧。'
   if (/^(?:那就|先)?(?:调整|改|修改)(?:一下)?(?:条件|要求)[。！!]*$/.test(text))
     return english?'What should I do with these files?':'你想怎么处理这些文件？'
+}
+
+type Submission={task:FileTask;context?:Context;action?:FollowUp;review?:boolean}
+
+/** 分清本批追问、完整重做、局部改写和独立新任务。只有整句重做才能不经模型确认直接使用原步骤。 */
+export function nextListTask(state:Session,files:File[],text:string,english:boolean):Submission|string|undefined {
+  const {joint,revision}=state
+  const task={files,messages:[],text,english}
+  const ask=english?'What should I do with these files?':'你想怎么处理这些文件？'
+  if (files.length && joint) {
+    const repeat=joint.repeat
+    if (repeatRequest(text)) {
+      const context=repeatContext(repeat,files,text)
+      return context && repeat ? {task,context,action:{repeat,earlier:joint.delivery}} : ask
+    }
+    if (!changesBatch(text)) return
+    if (!repeat || !sameInputs(repeat,files) || joint.trail) return ask
+    if (repeat.sheet && repeat.read.steps.some(step=>step.op==='unique' || step.op==='tidy' && step.key)) return ask
+    const changes=repeat.changes??[]
+    const requests=repeat.messages.filter(line=>line.startsWith('用户：')).concat(changes.map(step=>step.request))
+    const prior=priorMessage(requests,changes.at(-1)?.plan.format??repeat.actions.format)
+    return reviseBatch(task,[prior],repeat.sheet ? repeat.read : undefined)
+  }
+  if (files.length) return
+  if (revision) {
+    if (/^(取消|算了|不用了|停止)[。！!]*$/.test(text)) {
+      state.revision=undefined
+      return english?'Cancelled.':'已取消。'
+    }
+    return reviseBatch({...task,files:state.files},revision.messages,revision.sheet)
+  }
+  if (!joint) return
+  const format=listFormat(text,joint)
+  if (format) return {task,action:{source:joint,format}}
+  if (joint.delivery.empty) return emptyReply(text,english)
+  const context=listContext(text,joint)
+  if (context) return {task:{...task,messages:context.messages},context,action:{lists:joint},review:true}
+}
+
+/** 工作簿只在本机重建；原始材料每次都由文件引擎根据新文件生成可预览的字段结构。 */
+function reviseBatch(task:FileTask,history:string[],sheet?:Plan):Submission {
+  const messages=[...history,'用户：'+task.text]
+  const next={...task,workspace:true,messages,previous:sheet}
+  return sheet ? {task:next,context:{messages,formats:[],last:'xlsx'},review:true} : {task:next}
 }

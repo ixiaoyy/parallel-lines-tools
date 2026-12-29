@@ -1,4 +1,5 @@
 import { workspaceReview,type Delivery } from './workspaceReview'
+import { hasRevision } from './batchRevision'
 import { listInput, type ListAnswer } from './listQuery'
 import type { Joint, Repeat } from './workspaceRepeat'
 import type { FileTask } from './execute'
@@ -52,7 +53,7 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
     let port: MessagePort | undefined;
     let approved = false;
     const query=lists && listInput(lists,snapshot)
-    let supportsChanges=false,supportsLists=false,supportsWork=false,supportsRepeat=false,settled=false
+    let supportsRevision=false,supportsChanges=false,supportsLists=false,supportsWork=false,supportsRepeat=false,settled=false
     const local=new AbortController()
     const work=workspaceReview(task,snapshot,local.signal,repeat)
     let finished = false;
@@ -80,6 +81,7 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
     function connect(event: MessageEvent) {
       if (finished || port || event.origin !== desk || event.source !== popup) return;
       // 新工作台先声明支持联合处理；旧窗口继续使用原三字段协议。
+      if (event.data==='file-review-revise-v1') { supportsRevision=true;return }
       if (event.data==='file-review-lists-v1') { supportsLists=true;return }
       if (event.data==='file-review-repeat-v2') { supportsChanges=true;return }
       if (event.data==='file-review-repeat-v1') { supportsRepeat=true;return }
@@ -126,6 +128,14 @@ export function requestFileReview(context:FileContext,signal:AbortSignal,task:Fi
         if (!supportsLists) return finish('unavailable')
         port.postMessage({type:'workspace-lists-v1',context:snapshot})
         return
+      }
+      // 局部修改不能降级成普通文件请求，旧窗口可能丢掉上批条件或把批次误判为纯重做。
+      if (task.workspace || repeat && hasRevision(context.messages)) {
+        if (!supportsRevision || !supportsWork) return finish('unavailable')
+        if (!repeat) {
+          port.postMessage({type:'workspace-revise-v1',context:snapshot})
+          return
+        }
       }
       // 旧工作台不能安全重做，不能降级到一次新的模型请求。
       if (repeat) {
