@@ -171,13 +171,42 @@ jobs:
           node-version: '22'
           cache: npm
 
+      - name: Restore locked node_modules cache
+        id: nm-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: node_modules
+          key: toolbox-nm-v1-ubuntu24-node22-${{ hashFiles('package-lock.json') }}
+
       - name: Install locked application dependencies
+        if: steps.nm-cache.outputs.cache-hit != 'true'
         timeout-minutes: 5
         run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Save locked node_modules cache
+        if: steps.nm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: node_modules
+          key: toolbox-nm-v1-ubuntu24-node22-${{ hashFiles('package-lock.json') }}
+
+      - name: Restore locked LGPL corresponding sources cache
+        id: heic-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: vendor-sources/heic
+          key: toolbox-heic-src-v1-${{ hashFiles('library-sources.lock.json') }}
 
       - name: Prepare locked LGPL corresponding sources for public delivery
         timeout-minutes: 5
         run: python3 scripts/package-library-sources.py
+
+      - name: Save locked LGPL corresponding sources cache
+        if: steps.heic-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: vendor-sources/heic
+          key: toolbox-heic-src-v1-${{ hashFiles('library-sources.lock.json') }}
 
       - name: Restore the verified media core for this lockfile
         id: media-cache
@@ -199,29 +228,59 @@ jobs:
           path: .media-core/runtime
           key: toolbox-media-core-v1-${{ hashFiles('media-core.lock.json') }}
 
+      - name: Restore the pinned local IS-Net model cache
+        id: cutout-cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .media-core/background-isnet
+          key: toolbox-cutout-model-v1-${{ hashFiles('scripts/cutout-model-lock.json') }}
+
       - name: Prepare the pinned local IS-Net model and verify its LFS digest
         timeout-minutes: 4
         run: node scripts/prepare-cutout-model.mjs
+
+      - name: Save the verified local IS-Net model cache
+        if: steps.cutout-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: .media-core/background-isnet
+          key: toolbox-cutout-model-v1-${{ hashFiles('scripts/cutout-model-lock.json') }}
 
       - name: Build the exact application revision with the required core
         timeout-minutes: 6
         env:
           VITE_RESUME_ENTRY_ENABLED: ${{ vars.VITE_RESUME_ENTRY_ENABLED || 'false' }}
           VITE_UMAMI_ANALYTICS_ENABLED: ${{ vars.VITE_UMAMI_ANALYTICS_ENABLED || 'false' }}
-        run: npm run build
+          CHECKS_ONLY: ${{ inputs.checks_only }}
+        run: |
+          set -euo pipefail
+          # 生产发布跳过重复的 prebuild 与全量 tsc（类型检查保留在 PR/ci 与手动 checks_only 中）。
+          if [[ "$CHECKS_ONLY" == true ]]; then
+            npm run build
+          else
+            npx --no-install vite build
+          fi
 
       - name: Resolve official Nginx base to its actual immutable digest
         id: nginx
         timeout-minutes: 4
         shell: bash
+        env:
+          CHECKS_ONLY: ${{ inputs.checks_only }}
         run: |
           set -euo pipefail
-          timeout 180s docker pull nginx:1.30.6-alpine
-          NGINX_IMAGE=$(docker image inspect nginx:1.30.6-alpine --format '{{json .RepoDigests}}' | python3 -c 'import json,re,sys; values=json.load(sys.stdin); found=[v for v in values if re.fullmatch(r"(?:docker\.io/library/)?nginx@sha256:[a-f0-9]{64}",v)]; assert found, "No verified official Nginx RepoDigest"; assert len({v.rsplit(":",1)[1] for v in found})==1, "Ambiguous Nginx RepoDigest"; print(sorted(found)[0])')
+          if [[ "$CHECKS_ONLY" == true ]]; then
+            timeout 180s docker pull nginx:1.30.6-alpine
+            NGINX_IMAGE=$(docker image inspect nginx:1.30.6-alpine --format '{{json .RepoDigests}}' | python3 -c 'import json,re,sys; values=json.load(sys.stdin); found=[v for v in values if re.fullmatch(r"(?:docker\.io/library/)?nginx@sha256:[a-f0-9]{64}",v)]; assert found, "No verified official Nginx RepoDigest"; assert len({v.rsplit(":",1)[1] for v in found})==1, "Ambiguous Nginx RepoDigest"; print(sorted(found)[0])')
+          else
+            DIGEST=$(timeout 60s docker buildx imagetools inspect nginx:1.30.6-alpine --format '{{json .Manifest.Digest}}' | python3 -c 'import json,re,sys; d=json.load(sys.stdin); assert isinstance(d,str) and re.fullmatch(r"sha256:[a-f0-9]{64}", d), f"Invalid Nginx digest: {d!r}"; print(d)')
+            NGINX_IMAGE="nginx@$DIGEST"
+          fi
           printf 'NGINX_IMAGE=%s\n' "$NGINX_IMAGE" >> "$GITHUB_ENV"
           printf 'image=%s\n' "$NGINX_IMAGE" >> "$GITHUB_OUTPUT"
 
       - name: Package a CI-only static image from the built dist
+        if: github.event_name == 'workflow_dispatch' && inputs.checks_only
         timeout-minutes: 4
         shell: bash
         run: |
@@ -234,6 +293,7 @@ jobs:
             --tag "$CI_IMAGE" .
 
       - name: Start only this job's read-only loopback static container
+        if: github.event_name == 'workflow_dispatch' && inputs.checks_only
         timeout-minutes: 2
         shell: bash
         run: |

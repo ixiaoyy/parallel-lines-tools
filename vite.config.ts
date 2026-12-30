@@ -99,6 +99,7 @@ export default defineConfig({
   },
   build: {
     copyPublicDir: false,
+    reportCompressedSize: false,
     // 工作台只加载本机执行模块，不加载工具目录、分析脚本或第三方页面。
     rollupOptions: { input: ['index.html', 'file-runtime.html'] }
   },
