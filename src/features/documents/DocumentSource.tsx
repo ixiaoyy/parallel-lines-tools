@@ -6,8 +6,8 @@ import DocumentLicenses from './DocumentLicenses';
 import type { Message } from './read.worker';
 
 /** 两个文档工作区共用同一份本机读取、限时与换件逻辑。 */
-export default function DocumentSource({ title, zh, children }: {
-  title: string; zh: boolean; children: (doc: DocumentText) => ReactNode
+export default function DocumentSource({ title, zh, children, source }: {
+  title: string; zh: boolean; children: (doc: DocumentText) => ReactNode; source?: File
 }) {
   const msg = (cn: string, en: string) => zh ? cn : en;
   const [doc, setDoc] = useState<DocumentText>();
@@ -33,7 +33,11 @@ export default function DocumentSource({ title, zh, children }: {
     active.current?.terminate();
     active.current = undefined;
   }
-  useEffect(() => stop, []);
+  // 文件中心已收件时直接读取本次原件，不再显示第二个选择入口。
+  useEffect(() => {
+    if (source) read(source);
+    return stop;
+  }, [source]);
 
   function read(file: File) {
     stop();
@@ -58,7 +62,7 @@ export default function DocumentSource({ title, zh, children }: {
   }
 
   return (
-    <Stack id="tool" aria-label={title} spacing={2} sx={{ width: '100%', maxWidth: 980, mx: 'auto', minWidth: 0 }}>
+    <Stack id={source ? undefined : 'tool'} aria-label={title} spacing={2} sx={{ width: '100%', maxWidth: 980, mx: 'auto', minWidth: 0 }}>
       <Paper variant="outlined" sx={{ p: { xs: 1.75, md: 2.5 } }}>
         <Stack spacing={1.5}>
           <Typography component="h2" variant="h6">{msg('打开文档', 'Open a document')}</Typography>
@@ -67,15 +71,17 @@ export default function DocumentSource({ title, zh, children }: {
               'Searchable PDF, DOCX, UTF-8 text or Markdown. Limit: 20 MiB, 500 PDF pages, 20,000 text blocks, 1 million body characters, or 12 MiB of DOCX body XML. Images and stamps are excluded.')}
           </Typography>
           {fileName && <Typography sx={{ overflowWrap: 'anywhere' }}>{fileName}</Typography>}
-          <input ref={picker} type="file" hidden accept=".pdf,.docx,.txt,.md" onChange={event => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file) read(file);
-          }} />
           <Stack direction="row" gap={1} flexWrap="wrap">
-            <Button variant="outlined" onClick={() => picker.current?.click()}>
-              {fileName ? msg('换文档（清空本次结果）', 'Replace source and clear results') : msg('选择文档', 'Choose document')}
-            </Button>
+            {!source && <>
+              <input ref={picker} type="file" hidden accept=".pdf,.docx,.txt,.md" onChange={event => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) read(file);
+              }} />
+              <Button variant="outlined" onClick={() => picker.current?.click()}>
+                {fileName ? msg('换文档（清空本次结果）', 'Replace source and clear results') : msg('选择文档', 'Choose document')}
+              </Button>
+            </>}
             {progress && <Button onClick={() => { stop(); setProgress(''); setError(msg('读取已取消。', 'Reading cancelled.')); }}>
               {msg('取消读取', 'Cancel reading')}
             </Button>}

@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom'
 import { readPreset } from '../../pages/tools/office/excel-merge/review'
 import { readDeskCompressionPreset, BYTES_PER_MIB } from '../../pages/tools/image/generic/compress/deskPreset'
 import { deskPages } from '../../pages/tools/pdf/split-pdf/selection'
+import { translationGoal, translationTarget } from './translationIntent'
 
 /** 只在进入中心时读取深链。旧参数只预填匹配材料，编辑、换类型、发送或清空后不再覆盖本人要求。 */
 export function useFileDraft(uploads:File[],replay:boolean,english:boolean) {
@@ -20,6 +21,8 @@ export function useFileDraft(uploads:File[],replay:boolean,english:boolean) {
   })
   const [active,activate]=useState(true)
   const [typed,write]=useState(()=>{
+    if (preset.tag==='#desk-translation-v1' || translationTarget(preset.tag))
+      return translationGoal(translationTarget(preset.tag) || (english?'zh':'en'),english)
     if (preset.tag==='#desk-monthly-v1') return english?'Monthly report':'生成月报'
     if (preset.documents) return english?'Compare documents':'比对文档'
     if (preset.compare || preset.tag==='#desk-check-v1') return english?'Compare two tables':'核对这两份表格'

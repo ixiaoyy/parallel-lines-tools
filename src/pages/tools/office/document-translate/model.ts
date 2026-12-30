@@ -41,18 +41,32 @@ export const literal = (text: string) => text.trim().split(/\r\n?|\n/).map(line 
   line.trim().replace(/[!-/:-@[-\x60{-~]/g, c => '\\' + c)).join('  \n');
 
 /** 只导出已核对的译文；文首声明覆盖率，并标出连续未导出的原文位置。 */
-export function exportText(doc: DocumentText, segments: Segment[], drafts: Drafts, language: Language, bilingual: boolean, zh: boolean) {
+export function exportText(doc: DocumentText, segments: Segment[], drafts: Drafts, language: Language, bilingual: boolean, zh: boolean,
+  progress?: { scope?: string; failed: ReadonlySet<number> }) {
   const count = segments.filter(s => drafts.get(s.id)?.reviewed).length;
   if (!count) throw new Error('noReviewedTranslation');
   const out = [
     '# ' + (zh ? '文档译文核对稿' : 'Reviewed translation draft'),
     (zh ? '原件：' : 'Source: ') + literal(doc.name),
     (zh ? '目标语言：' : 'Target language: ') + languages[language],
+    ...(progress?.scope ? [literal(progress.scope)] : []),
     (zh ? '已核对并导出 ' : 'Reviewed and exported: ') + count + ' / ' + segments.length +
       (zh ? ' 段。未核对段落不包含在本副本中。' : ' segments. Unreviewed segments are omitted.'),
     ...(zh ? ['保留原文引用；此副本不还原页眉、印章、图片或原件分页。'] : ['Source references are retained. Original pagination, headers, images and stamps are not reproduced.']),
     ...warnings(doc, zh).map(literal)
   ];
+  if (progress) {
+    const unanswered = segments.filter(s => progress.failed.has(s.id) && !drafts.get(s.id)?.text.trim());
+    const retained = segments.filter(s => progress.failed.has(s.id) && drafts.get(s.id)?.text.trim());
+    const unreviewed = segments.filter(s => drafts.get(s.id)?.text.trim() && !drafts.get(s.id)?.reviewed).length;
+    const untranslated = segments.length - count - unreviewed - unanswered.length;
+    out.push(zh ? '未译 ' + untranslated + ' 段 · 未核对 ' + unreviewed + ' 段 · 未带回译文 ' + unanswered.length + ' 段' :
+      untranslated + ' untranslated · ' + unreviewed + ' unreviewed · ' + unanswered.length + ' without a returned translation');
+    if (unanswered.length) out.push((zh ? '未带回译文的位置：' : 'No translation returned for: ') +
+      unanswered.map(s => literal(location(doc, s, zh))).join(' · '));
+    if (retained.length) out.push((zh ? '未带回新译文、保留此前版本的位置：' : 'Previous translation retained for: ') +
+      retained.map(s => literal(location(doc, s, zh))).join(' · '));
+  }
   let omitted = 0;
   for (const seg of segments) {
     const draft = drafts.get(seg.id);

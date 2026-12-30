@@ -1,4 +1,6 @@
 import { documentRequest, needDocuments, readable, wholeBody } from './documentIntent';
+import { translationRequest, type TranslationIntent } from './translationIntent';
+import { limits as documentLimits } from '../documents/source';
 import { nextListTask, newSession, receiveList, type FollowUp } from './fileSession';
 import { repeatContext } from './workspaceRepeat';
 import { feedback } from './feedback';
@@ -40,6 +42,7 @@ import MonthlyDetails from './MonthlyDetails';
 const WebMaterialDialog=lazy(()=>import('./web-input/WebMaterialDialog'))
 const WorkbookDetails = lazy(() => import('./WorkbookDetails'));
 const DocumentDetails = lazy(() => import('../../pages/tools/office/document-compare'));
+const TranslationWorkspace = lazy(() => import('./TranslationWorkspace'));
 const SheetDetails = lazy(() => import('./SheetDetails'));
 
 type Turn = {
@@ -50,6 +53,7 @@ type Turn = {
   alert?: boolean;
   inspection?: SheetInspection;
   comparison?: Parameters<NonNullable<FileTask['comparison']>>[0];
+  translation?: { file: File; request: TranslationIntent };
   text: string;
   mine?: boolean;
   files?: File[];
@@ -91,6 +95,13 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const log = useRef<HTMLDivElement>(null);
   const append = (turn: Turn) => setTurns(items => [...items, turn]);
   const handoff=useDeskTask(task=>{
+    if ('translation' in task) {
+      // 交接只装入草稿，文件读取等发送，发送模型仍要从译文卡单独确认。
+      setDraft(task.translation);
+      setOthers(task.files);
+      onActivity(true);
+      return;
+    }
     const history=importDeskTask(task,item=>versions.record({
       files:task.files,last:item.last,plan:item.plan,recipe:item.recipe,messages:item.messages
     },item.pages,false,item.photos,item.version));
@@ -107,9 +118,10 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const canRepeat = uploads.length > 0 && !draft.trim() && (session.current.joint
     ? !!session.current.joint.upcoming || !!repeatContext(session.current.joint.repeat,uploads,'')
     : !!session.current.upcoming || !!session.current.previous && !session.current.previous.steps.some(step => step.op === 'unique' || (step.op === 'tidy' && step.key)));
-  const invalidRange = pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
+  const translating=translationRequest(draft || session.current.pendingGoal,uploads);
+  const invalidRange = !translating && pdf.ready && pdf.sources.length === 1 && !session.current.pendingGoal &&
     typeof draftSelection(draft, pdf.total) === 'string';
-  const canSend = !busy && (!replay.active || !!replay.incoming) && !invalidRange && (!pdf.sources.length || pdf.ready) &&
+  const canSend = !busy && (!replay.active || !!replay.incoming) && !invalidRange && (!pdf.sources.length || pdf.ready || !!translating) &&
     (!!draft.trim() || canRepeat || (replay.active && uploads.length > 0) || (uploads.length > 0 && (!!session.current.pendingGoal || session.current.pending?.imageFailure?.action==='wait')));
 
   function cleanup() {
@@ -148,7 +160,8 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       return;
     }
     // 只在整批均为 PDF 时逐份读取页数。混合材料按实际顺序交回通用对话。
-    if (!others.length && additions.every(file => /\.pdf$/i.test(file.name))) {
+    if (!others.length && !translationRequest(draft || session.current.pendingGoal,additions) &&
+        additions.every(file => /\.pdf$/i.test(file.name))) {
       pdf.select(additions, true);
     } else {
       setOthers([...uploads, ...additions]);
@@ -156,6 +169,40 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     }
     setReview(undefined);
     field.current?.focus();
+  }
+
+  /** 本次本机导出的 Word 保留为独立下载版本，不改原件或覆盖此前的文件。 */
+  function deliverTranslation(original:File, result:File) {
+    const attachment=versions.record({files:[original],last:result,messages:[]});
+    append({text:say('译文核对稿','Reviewed translation draft'),attachment});
+  }
+
+  function startTranslation(text:string) {
+    const previous=session.current;
+    const files=uploads.length ? uploads : previous.files;
+    const pending=previous.pendingGoal;
+    const request=translationRequest(text,files) ??
+      (uploads.length && pending ? translationRequest([pending,text].filter(Boolean).join('，'),files) : undefined);
+    if (!request || replay.active) return false;
+    if (typeof request==='string' || files.length>1 ||
+        files.some(file=>!readable(file) || !file.size || file.size>documentLimits.bytes)) {
+      append({text:feedback(new Error(request==='syntax'?'syntax':''),english)});
+      onActivity(true);
+      return true;
+    }
+    const goal=text || pending;
+    const state=newSession();
+    session.current=state;
+    append({mine:true,text,files:uploads}); setDraft(''); setOthers([]); pdf.change([]);
+    setReview(undefined); setBadPreset(false); onActivity(true);
+    if (!files.length) {
+      state.pendingGoal=goal;
+      append({text:say('把要处理的文件发来吧。','Please attach the files.')});
+      return true;
+    }
+    state.files=files;
+    append({text:say('文档翻译','Document translation'),translation:{file:files[0],request}});
+    return true;
   }
 
   /** 丢弃不适用的旧映射和决定，原件仍可在同一对话里按新要求处理。 */
@@ -291,6 +338,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     }
     setFolderNotice('')
     const instruction=folderText(draft.trim(),uploads.length?uploads:session.current.files)
+    if (startTranslation(instruction)) return;
     let text = pdf.sources.length === 1 ? pageGoal(instruction, english) : instruction;
     // 仅在没有新附件时切换。丢弃旧追问及费用确认，不重新执行历史指令。
     const restored = !uploads.length && versions.restore(text, english);
@@ -489,6 +537,10 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
             <span key={j} className="fc-reference" title={sourceName(file)}>{sourceName(file)}</span>)}</div>}
           {turn.text && <p role={turn.alert ? 'alert' : undefined}>{turn.text}</p>}
           {turn.delivery && <ReviewList delivery={turn.delivery} english={english}/>}
+          {turn.translation && <Suspense fallback={<span role="status">…</span>}>
+            <TranslationWorkspace file={turn.translation.file} request={turn.translation.request} zh={!english}
+              deliver={result=>deliverTranslation(turn.translation!.file,result)}/>
+          </Suspense>}
           {turn.attachment?.photos && <PhotoProof photos={turn.attachment.photos} en={english}/>}
           {turn.details?.length ? <details open={!turn.attachment?.photos}>
             <summary>{say('查看明细','Details')}</summary>
@@ -548,7 +600,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       {replay.active && <RuleNotice replay={replay} busy={busy} leave={leaveRecipe}/>}
       {invalidImage && <p className="fc-preset" role="alert">{say('未能读取工作台的压缩设置。请手动核对大小、格式和长边。','Could not read Desk settings. Check the size, format and longest edge.')}</p>}
       {badPreset && <p className="fc-preset" role="alert">{t('pdf:pdfTask.invalidPreset')}</p>}
-      {!busy && pdf.sources.length > 0 && <PdfAttachments task={pdf} draft={draft}
+      {!busy && !translating && pdf.sources.length > 0 && <PdfAttachments task={pdf} draft={draft}
         pending={!!session.current.pendingGoal} edit={value => { setBadPreset(false); setDraft(value); }}/>}
       {sortable && others.length > 0 && <ol className="fc-rule-files">
         {others.map((file,i) => <li key={webLabel(file)||i}>

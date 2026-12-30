@@ -1,7 +1,7 @@
 import { Navigate, RouteObject } from 'react-router-dom';
 import { lazy } from 'react';
-import { LegacyCompressionEntry, LegacyPdfEntry, LegacySheetEntry } from '../features/file-center/entries';
-import { centerHref, legacyCheck, legacyDocuments, legacyCompression, legacyMerge, legacySheet, legacySplit } from '../features/file-center/paths';
+import { LegacyCompressionEntry, LegacyPdfEntry, LegacySheetEntry, LegacyTranslationEntry } from '../features/file-center/entries';
+import { centerHref, legacyCheck, legacyDocuments, legacyCompression, legacyMerge, legacySheet, legacySplit, legacyTranslation } from '../features/file-center/paths';
 
 const Home = lazy(() => import('../pages/home'));
 const ToolsByCategory = lazy(() => import('../pages/tools-by-category'));
@@ -15,6 +15,7 @@ const routes: RouteObject[] = [
   { path: '/' + legacySheet, element: <LegacySheetEntry /> },
   { path: '/' + legacyMerge, element: <LegacyPdfEntry merge /> },
   { path: '/' + legacySplit, element: <LegacyPdfEntry /> },
+  { path: '/' + legacyTranslation, element: <LegacyTranslationEntry /> },
   // 旧核对地址没有可执行配置；只填意图，不从 URL 接收列名或文件。
   { path: '/' + legacyDocuments, element: <Navigate replace to={centerHref} state={{ documents: true }} /> },
   { path: '/' + legacyCheck, element: <Navigate replace to={centerHref} state={{ compare: true }} /> },

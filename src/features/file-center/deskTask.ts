@@ -5,6 +5,9 @@ import { validatePlan } from './execute'
 import { formatOf, type Plan } from './intent'
 import type { PhotoOutput, VersionLink } from './fileVersions'
 import { readFileRecipe, type FileRecipe } from '../../pages/tools/office/excel-merge/workflowRecipe'
+import { translationRequest } from './translationIntent'
+import { readable } from './documentIntent'
+import { limits } from '../documents/source'
 
 const hash='#desk-file-task-v1'
 const desk='https://pingxingxian.space'
@@ -13,6 +16,7 @@ type Revision = {
   recipe?:FileRecipe; pages?:number; photos?:PhotoOutput[]
 }
 type Task = {files:File[];chain:Revision[]}
+type TranslationDraft = {files:[File];translation:string}
 const photo=(file:File)=>file instanceof File && file.size>0 &&
   ((file.type==='image/jpeg' && /\.jpe?g$/i.test(file.name)) ||
    (file.type==='image/png' && /\.png$/i.test(file.name)) ||
@@ -98,6 +102,19 @@ export function readTaskWithSources(value:unknown):Task {
   return task
 }
 
+/** 新交接只收一份原件和待编辑的目标，不收历史、模型参数或授权。 */
+function readIncoming(value:unknown):Task|TranslationDraft {
+  if (!value || typeof value!=='object' || !('translation' in value)) return readTaskWithSources(value)
+  const {translation}=value
+  requireValid(Object.keys(value).length===2 && typeof translation==='string' && translation.length<=240 &&
+    !/[\r\n\t]/.test(translation) &&
+    'files' in value && Array.isArray(value.files) && value.files.length===1)
+  const [file]=value.files
+  requireValid(file instanceof File && file.size>0 && file.size<=limits.bytes && readable(file))
+  requireValid(translationRequest(translation,[file]))
+  return {files:[file],translation}
+}
+
 /** 按版本重建本地会话；重叠的对话只展示一次，不重放指令或请求模型。 */
 export function importDeskTask(task:Task,record:(item:Revision)=>VersionLink) {
   const turns:{text:string;files?:File[];mine?:boolean;attachment?:VersionLink;workbook?:File;recipe?:FileRecipe}[]=[]
@@ -117,7 +134,7 @@ export function importDeskTask(task:Task,record:(item:Revision)=>VersionLink) {
 }
 
 /** 只在明确的工作台新窗口接收一次。换号时原窗口可撤销当前任务，不影响此后新开的对话。 */
-export function useDeskTask(accept:(task:Task)=>void,failed:()=>void,clear:()=>void) {
+export function useDeskTask(accept:(task:Task|TranslationDraft)=>void,failed:()=>void,clear:()=>void) {
   const [waiting,setWaiting]=useState(()=>location.hash===hash && location.search==='?view=files')
   const detach=useRef<()=>void>()
   useEffect(()=>{
@@ -160,7 +177,7 @@ export function useDeskTask(accept:(task:Task)=>void,failed:()=>void,clear:()=>v
       }
       try {
         if (location.hash!==hash || location.search!=='?view=files') return reject()
-        accept(readTaskWithSources(data))
+        accept(readIncoming(data))
         delivered=true
         window.clearTimeout(timer)
         setWaiting(false)
@@ -168,6 +185,7 @@ export function useDeskTask(accept:(task:Task)=>void,failed:()=>void,clear:()=>v
       } catch { reject() }
     }
     window.opener.postMessage('pingx-file-sources-v1',desk)
+    window.opener.postMessage('pingx-translation-draft-v1',desk)
     window.opener.postMessage('pingx-file-task-ready-v1',desk,[port2])
     window.opener=null
     return end

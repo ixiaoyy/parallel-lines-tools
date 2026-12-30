@@ -10,34 +10,46 @@ import { useTranslationReview } from './useTranslationReview';
 const pageSize = 6;
 
 /** 独立编辑译文与审核标记。只有明确完成核对的段落才能进入排版副本。 */
-export default function TranslationEditor({ doc, zh, target }: { doc: DocumentText; zh: boolean; target: Language }) {
+export default function TranslationEditor({ doc, zh, target, initialBilingual, scope, deliver }: {
+  doc: DocumentText; zh: boolean; target: Language | ''; initialBilingual: boolean; scope?: string; deliver: (file: File) => void
+}) {
   const msg = (cn: string, en: string) => zh ? cn : en;
   const [language, setLanguage] = useState(target);
   const [drafts, setDrafts] = useState(new Map<number, Draft>());
   const [selected, setSelected] = useState(new Set<number>());
   const [page, setPage] = useState(0);
-  const [bilingual, setBilingual] = useState(true);
+  const [bilingual, setBilingual] = useState(initialBilingual);
   const [ack, setAck] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const job = useRef<AbortController>();
+  const attempt = useRef<number[]>([]);
+  const [failed, setFailed] = useState(new Set<number>());
   const segments = useMemo(() => segmentsOf(doc), [doc]);
   const chosen = segments.filter(segment => selected.has(segment.id));
-  const batch = packet(language, chosen);
+  const batch = language ? packet(language, chosen) : null;
   const notes = warnings(doc, zh);
   // 按所有页的实际内容锁定语言。清空后仍有编辑记录，不能用 Map 的大小判断是否有译文。
   const entries = [...drafts.values()];
   const hasTranslation = entries.some(draft => draft.text.trim());
   const count = entries.filter(draft => draft.reviewed).length;
-  const partial = count !== segments.length || notes.length > 0;
+  const partial = count !== segments.length || notes.length > 0 || failed.size > 0;
   const start = page * pageSize;
   const end = Math.min(start + pageSize, segments.length);
 
   const handoff = useTranslationReview(values => {
     setDrafts(previous => new Map([...previous, ...values]));
+    setFailed(previous => new Set([...previous].filter(id=>!values.has(id))));
     setSelected(new Set());
     setAck(false);
   });
+  // 取消预览不算失败；只有可能已提交却未带回的批次才记录原段落，不覆盖此前的人工译文。
+  useEffect(() => {
+    if (handoff.state==='unknown') {
+      setFailed(previous => new Set([...previous, ...attempt.current]));
+      setAck(false);
+    }
+  }, [handoff.state]);
   useEffect(() => () => job.current?.abort(), []);
   const disabled = handoff.waiting || saving;
   const status = {
@@ -55,6 +67,7 @@ export default function TranslationEditor({ doc, zh, target }: { doc: DocumentTe
     setDrafts(previous => new Map(previous).set(id, next));
     setAck(false);
     setError('');
+    if (next.text.trim()) setFailed(previous => new Set([...previous].filter(value=>value!==id)));
     // 非空译文不再自动送去重译，避免覆盖已手填内容。
     if (next.text.trim()) setSelected(previous => {
       if (!previous.has(id)) return previous;
@@ -66,21 +79,23 @@ export default function TranslationEditor({ doc, zh, target }: { doc: DocumentTe
 
   /** 排版在浏览器 Worker 完成；撤下文档或卸载时取消，绝不自动生成下一批译文。 */
   async function save() {
-    if (job.current || !count || (partial && !ack) || handoff.waiting) return;
+    if (job.current || !language || !count || (partial && !ack) || handoff.waiting) return;
     const request = new AbortController();
     job.current = request;
     setSaving(true);
     setError('');
     try {
-      const content = exportText(doc, segments, drafts, language, bilingual, zh);
+      const content = exportText(doc, segments, drafts, language, bilingual, zh, { scope, failed });
       validateMarkdown(content);
       const bytes = await convertInWorker(content, 'sans', request.signal);
       if (request.signal.aborted) return;
-      const url = URL.createObjectURL(new Blob([bytes], { type: DOCX_MIME }));
+      const file = new File([bytes], (zh ? '译文核对稿' : 'reviewed-translation') + '-' + language + '.docx', { type: DOCX_MIME });
+      deliver(file);
+      const url = URL.createObjectURL(file);
       window.setTimeout(() => URL.revokeObjectURL(url), 30000);
       const link = document.createElement('a');
       link.href = url;
-      link.download = (zh ? '译文核对稿' : 'reviewed-translation') + '-' + language + '.docx';
+      link.download = file.name;
       link.click();
     } catch (cause) {
       if (!request.signal.aborted) setError(cause instanceof Error && cause.message === 'tooLarge'
@@ -99,7 +114,8 @@ export default function TranslationEditor({ doc, zh, target }: { doc: DocumentTe
         <Stack spacing={1.5}>
           <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.5} alignItems={{ sm: 'center' }}>
             <TextField select size="small" label={msg('目标语言', 'Target language')} value={language} disabled={disabled || hasTranslation}
-              SelectProps={{ native: true }} onChange={e => setLanguage(e.target.value as Language)}>
+              SelectProps={{ native: true }} onChange={e => setLanguage(e.target.value as Language | '')}>
+              <option value="" disabled>{msg('选择语言','Choose a language')}</option>
               {Object.entries(languages).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
             </TextField>
             {hasTranslation && <Typography variant="body2" color="text.secondary">
@@ -109,13 +125,18 @@ export default function TranslationEditor({ doc, zh, target }: { doc: DocumentTe
           <Typography role="status" fontWeight={600}>
             {msg('已核对', 'Reviewed')} {count} / {segments.length} · {msg('已选', 'Selected')} {chosen.length} / {batchLimit}
           </Typography>
+          {scope && <Typography variant="body2">{scope}</Typography>}
           <Typography color="text.secondary" variant="body2">
             {msg('可直接填写译文，或勾选待译段落。在主站另行确认后，才会把选中的原文发给默认模型，按本人额度计费。导出不收费。',
               'Write translations yourself or select source segments. Only a separate confirmation in Desk sends them to its default model using your balance. Export is free.')}
           </Typography>
-          {chosen.length > 0 && !batch && <Alert severity="warning">{msg('选中段落超过本次发送上限，请少选几段。', 'Select fewer segments to fit the request limit.')}</Alert>}
+          {language && chosen.length > 0 && !batch && <Alert severity="warning">{msg('选中段落超过本次发送上限，请少选几段。', 'Select fewer segments to fit the request limit.')}</Alert>}
           <Stack direction="row" gap={1} flexWrap="wrap">
-            <Button variant="outlined" disabled={!batch || disabled || handoff.locked} onClick={() => batch && handoff.open(batch)}>
+            <Button variant="outlined" disabled={!batch || disabled || handoff.locked} onClick={() => {
+              if (!batch) return;
+              attempt.current = batch.items.map(item=>item.id);
+              handoff.open(batch);
+            }}>
               {msg('前往工作台核对所选原文', 'Review selected text in Desk')}
             </Button>
             {handoff.waiting && <Button onClick={handoff.cancel}>{msg('取消连接', 'Disconnect')}</Button>}
@@ -129,17 +150,22 @@ export default function TranslationEditor({ doc, zh, target }: { doc: DocumentTe
           <Paper component="article" key={segment.id} variant="outlined" sx={{ p: { xs: 1.5, sm: 2 } }}>
             <Stack spacing={1.25}>
               <Typography component="h3" fontWeight={600}>{location(doc, segment, zh)}</Typography>
+              <Typography variant="body2" color="text.secondary">{failed.has(segment.id)
+                ? draft?.text.trim() ? msg('未带回新译文 · 已保留旧译文','No new translation returned · Previous version retained')
+                  : msg('未带回译文','No translation returned')
+                : draft?.reviewed ? msg('已核对','Reviewed') : draft?.text.trim() ? msg('未核对','Unreviewed') : msg('未译','Untranslated')}</Typography>
               <Box translate="no" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 180, overflowY: 'auto',
                 bgcolor: 'action.hover', p: 1.25, borderRadius: 1 }}>{segment.text}</Box>
               <FormControlLabel control={<Checkbox checked={selected.has(segment.id)}
-                disabled={disabled || handoff.locked || !!draft?.text.trim() || (!selected.has(segment.id) && selected.size >= batchLimit)}
+                disabled={!language || disabled || handoff.locked || (!selected.has(segment.id) && selected.size >= batchLimit)}
                 onChange={(_, on) => {
                   const next = new Set(selected);
                   if (on) next.add(segment.id); else next.delete(segment.id);
                   setSelected(next);
-                }} />} label={msg('选此段请求翻译', 'Request translation for this segment')} />
+                }} />} label={draft?.text.trim() ? msg('选此段请求重译','Request a new translation for this segment') :
+                  msg('选此段请求翻译', 'Request translation for this segment')} />
               <TextField fullWidth label={msg('译文', 'Translation') + ' ' + segment.id} multiline minRows={2} maxRows={8}
-                value={draft?.text ?? ''} disabled={disabled} inputProps={{ maxLength: 3600 }}
+                value={draft?.text ?? ''} disabled={!language || disabled} inputProps={{ maxLength: 3600 }}
                 onChange={event => edit(segment.id, { text: event.target.value, reviewed: false })} />
               <FormControlLabel control={<Checkbox checked={!!draft?.reviewed} disabled={disabled || !draft || !safeText(draft.text)}
                 onChange={(_, checked) => draft && edit(segment.id, { ...draft, reviewed: checked })} />}

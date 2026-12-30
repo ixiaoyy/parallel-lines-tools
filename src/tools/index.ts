@@ -25,7 +25,6 @@ import { FullI18nKey, I18nNamespaces } from '../i18n';
 import { mainSiteTools } from './mainSiteTools';
 import { resumeFit } from '../pages/tools/office/resume-fit/meta';
 import { documentStudy } from '../pages/tools/office/document-study/meta';
-import { documentTranslate } from '../pages/tools/office/document-translate/meta';
 import { documentFields } from '../pages/tools/office/document-fields/meta';
 import { externalApps } from './externalApps';
 import { avatarStudioTool } from '../features/avatarStudio/meta';
@@ -69,7 +68,6 @@ export const tools: DefinedTool[] = [
   ...xmlTools,
   ...convertersTools,
   documentFields,
-  documentTranslate,
   documentStudy,
   resumeFit,
   avatarStudioTool,

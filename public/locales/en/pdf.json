@@ -1,7 +1,7 @@
 {
   "fileCenter": {
     "title": "File center",
-    "description": "Compress and resize images; merge PDFs or extract pages; compare documents by page, paragraph or line; combine Excel and CSV files, reconcile values and trace monthly totals to source rows."
+    "description": "Compress and resize images; merge PDFs or extract pages; compare and translate documents by page, paragraph or line; combine Excel and CSV files, reconcile values and trace monthly totals to source rows."
   },
   "pdfTask": {
     "previewSource": "Preview original",
