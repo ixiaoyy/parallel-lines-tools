@@ -1,3 +1,4 @@
+import { documentRequest, wholeBody } from './documentIntent'
 import { validatePlan } from './validatePlan'
 export { validatePlan } from './validatePlan'
 import { caseDelivery } from './caseRowsDelivery'
@@ -45,6 +46,7 @@ export type FileTask = {
   decision?: unknown
   approvedLayout?: Context['layout']
   english?: boolean
+  comparison?: (value: import('../../pages/tools/office/document-compare/report').Batch) => void
   inspect?: (value: SheetInspection) => void
   monthly?: (data: Analysis) => void
 }
@@ -89,6 +91,7 @@ async function runPlan(task: FileTask, plan: Plan, signal: AbortSignal, answers:
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       const id = 's' + (index + 1)
       const keep = plan.steps.slice(index + 1).flatMap(next => next.from)
+      if (step.op==='compareDocs') throw invalid()
       if (step.op==='items' || step.op === 'json' || step.op === 'pick' || step.op === 'collect' || step.op === 'rename' || step.op === 'tidy' || step.op === 'filter' || step.op === 'unique' || step.op === 'export' || step.op === 'monthly') {
         const output = await records.run(step, id, files, keep, choiceAt(answers,index),
           step.op==='json' && needsOriginalRow(plan.steps,index))
@@ -348,6 +351,17 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
     return perform(task, plan, signal, answerFor(task.pending, plan, text))
   }
   // 只索取本批已经生成的工作簿，不重新解析原件，也不重问冲突或调用模型。
+  // 换基准沿用原件及其编号，不把上一次的 HTML 成品作为文档读回。
+  if (!decision && !task.workspace) {
+    const first=previous?.steps[0]
+    const prior=first?.op==='compareDocs'?first:undefined
+    const request=documentRequest(text,files,prior) ?? (repeatRequest(text)?prior:undefined)
+    if (request==='unsupported') return {text:english?'Only the entire readable body can be compared. Please adjust the scope.':wholeBody}
+    if (request) {
+      const {compareFiles}=await import('../../pages/tools/office/document-compare/client')
+      return compareFiles(task,request.base,request.normalize,signal)
+    }
+  }
   if (!decision && last && pdf==='xlsx' && previous && sameWorkbook(text)) {
     return {text:english ? 'Here is the current workbook.' : '这是当前版本。',file:last,plan:previous,reissued:true}
   }
@@ -401,7 +415,7 @@ export async function executeTask(task: FileTask, signal: AbortSignal): Promise<
         !extraSheetConditions(text) && !previous) {
       return askForColumns(files, signal, english)
     }
-    if (formats.includes('other')) return { text: english ? 'File type not supported. Choose an allowed format.' : '文件类型不支持，请选择允许的文件格式。' }
+    if (formats.includes('other') || formats.includes('md')) return { text: english ? 'File type not supported. Choose an allowed format.' : '文件类型不支持，请选择允许的文件格式。' }
     return previewRequest(task,formats,pdf,signal)
   }
   try {

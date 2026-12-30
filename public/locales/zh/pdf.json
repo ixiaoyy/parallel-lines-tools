@@ -1,7 +1,7 @@
 {
   "fileCenter": {
     "title": "文件处理中心",
-    "description": "压缩图片、调整尺寸或格式；合并 PDF、拆分选页；合并 Excel 和 CSV，核对 Excel 和 CSV 的差异，按月汇总并追溯原行。"
+    "description": "压缩图片、调整尺寸或格式；合并 PDF、拆分选页；比对文档，定位到原页、段落或行；合并 Excel 和 CSV，核对 Excel 和 CSV 的差异，按月汇总并追溯原行。"
   },
   "pdfTask": {
     "previewSource": "预览原件",

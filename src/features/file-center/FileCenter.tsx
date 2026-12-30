@@ -1,3 +1,4 @@
+import { documentRequest, needDocuments, readable, wholeBody } from './documentIntent';
 import { nextListTask, newSession, receiveList, type FollowUp } from './fileSession';
 import { repeatContext } from './workspaceRepeat';
 import { feedback } from './feedback';
@@ -38,6 +39,7 @@ import PhotoProof from './PhotoProof';
 import MonthlyDetails from './MonthlyDetails';
 const WebMaterialDialog=lazy(()=>import('./web-input/WebMaterialDialog'))
 const WorkbookDetails = lazy(() => import('./WorkbookDetails'));
+const DocumentDetails = lazy(() => import('../../pages/tools/office/document-compare'));
 const SheetDetails = lazy(() => import('./SheetDetails'));
 
 type Turn = {
@@ -47,6 +49,7 @@ type Turn = {
   recipe?: Result['recipe'];
   alert?: boolean;
   inspection?: SheetInspection;
+  comparison?: Parameters<NonNullable<FileTask['comparison']>>[0];
   text: string;
   mine?: boolean;
   files?: File[];
@@ -58,6 +61,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
   const { i18n, t } = useTranslation(['translation', 'pdf']);
   const english = i18n.resolvedLanguage !== 'zh';
   const say = (zh: string, en: string) => english ? en : zh;
+  const [comparison, showComparison] = useState<Turn['comparison']>();
   const [inspection, inspect] = useState<SheetInspection>();
   const [workbook, showWorkbook] = useState<File>();
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -121,7 +125,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     replay.abandon();
     session.current = newSession();
     onActivity(false);
-    showWorkbook(undefined); inspect(undefined); pdf.change([]); setBadPreset(false);
+    showWorkbook(undefined); inspect(undefined); showComparison(undefined); pdf.change([]); setBadPreset(false);
     setTurns([]); setOthers([]); setDraft(''); setReview(undefined); setBusy(false);
     field.current?.focus();
   }
@@ -180,6 +184,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     const { signal } = operation;
     setBusy(true); setReview(undefined);
     let timer: number | undefined;
+    let compared: Turn['comparison'];
     let snapshot: SheetInspection | undefined;
     let monthly: Turn['monthly'];
     try {
@@ -198,7 +203,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
       }
       const result = replayFiles ? await replay.run(replayFiles, task.text, signal, data => { monthly = data; })
         : await saveDraft(pdf, { ...task, decision }, signal)
-        ?? await executeTask({ ...task, decision, approvedLayout:context?.layout, inspect: value => { snapshot = value; }, monthly: data => { monthly = data; } }, signal);
+        ?? await executeTask({ ...task, decision, approvedLayout:context?.layout, comparison: data => { compared = data; }, inspect: value => { snapshot = value; }, monthly: data => { monthly = data; } }, signal);
       if (controller.current !== operation) return;
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       // 正常返回的成品、追问或授权均由会话接管原件。导出失败或取消时保留附件供修正。
@@ -221,7 +226,7 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
         }, result.pages, result.reissued, result.photos);
         // 只预览本地生成的普通表格；月报与核对结果沿用各自的原行查看方式。
         const workbook = /\.xlsx$/i.test(file.name) && !monthly && !snapshot ? file : undefined;
-        append({ text:result.text, details:result.details, monthly, workbook, inspection:snapshot, recipe:session.current.recipe, attachment });
+        append({ text:result.text, details:result.details, monthly, workbook, inspection:snapshot, comparison:compared, recipe:session.current.recipe, attachment });
       } else {
         if (context && !result.pending) session.current.messages.push('助手：' + result.text);
         append({ text:result.text, details:result.details, monthly });
@@ -376,7 +381,11 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     // 离开已导出的合并快照时不再让后续问题误用旧批次。
     if (replay.phase === 'done') replay.reset();
     // 有新材料即隔离会话；只有本人要沿用的指令会出现在下一次核对中。
-    const next=nextListTask(state,uploads,text,english);
+    // 只有明确等待第二份材料时才接上首份；已经交付的上一批始终独立。
+    const waiting=state.pendingGoal && documentRequest(state.pendingGoal,state.files);
+    const goal = [uploads.length || waiting ? state.pendingGoal : '', text].filter(Boolean).join('，');
+    const requested=documentRequest(goal,uploads.length?uploads:state.files);
+    const next=requested ? undefined : nextListTask(state,uploads,text,english);
     if (next) {
       if (uploads.length) {
         session.current={...newSession(),files:uploads,messages:typeof next==='string'||next.task.workspace?[]:next.task.messages.slice()};
@@ -392,12 +401,11 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     const waitingForAddition = !uploads.length && state.last?.type === 'application/pdf' &&
       !!state.previous && continuesPdf(text);
     if (waitingForAddition) state.messages = [];
-    const goal = [uploads.length ? state.pendingGoal : '', text].filter(Boolean).join('，');
     if (uploads.length) {
       // 文件变更即撤销原冲突问题，不能把上批的取舍自动应用到新批。
       state.pending = undefined;
       state.recipe = undefined;
-      state.files = uploads;
+      state.files = waiting && state.files.length===1 && uploads.length===1 ? [...state.files,...uploads] : uploads;
       if (state.last?.type !== 'application/pdf' || !continuesPdf(goal)) state.last = undefined;
       if (!repeatRequest(goal)) state.previous = undefined;
       if (!state.pendingGoal) state.messages = [];
@@ -406,6 +414,16 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     append({ mine:true, files:uploads, text });
     setDraft(''); setOthers([]); setReview(undefined); setBadPreset(false);
     if (text) state.messages.push('用户：' + text);
+    if (requested==='unsupported') {
+      state.pendingGoal='';
+      pdf.change([]);
+      return append({text:say(wholeBody,'Only the entire readable body can be compared. Please adjust the scope.')});
+    }
+    if (requested && state.files.length<2 && state.files.every(file=>readable(file) && file.size<=20*1024*1024)) {
+      state.pendingGoal=goal;
+      pdf.change([]);
+      return append({text:say(needDocuments,'Send 2–6 PDF, DOCX, TXT or Markdown files. The first is the reference by default.')});
+    }
     if (!state.files.length || waitingForAddition) {
       state.pendingGoal = text;
       append({text:say('把要处理的文件发来吧。', 'Please attach the files.')});
@@ -450,6 +468,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
     {workbook && <Suspense fallback={null}>
       <WorkbookDetails file={workbook} close={() => showWorkbook(undefined)}/>
     </Suspense>}
+    {comparison && <Suspense fallback={null}>
+      <DocumentDetails batch={comparison} zh={!english} close={() => showComparison(undefined)}/>
+    </Suspense>}
     {inspection && <Suspense fallback={null}>
       <SheetDetails source={inspection} close={() => inspect(undefined)}/>
     </Suspense>}
@@ -483,6 +504,9 @@ export default function FileCenter({ onActivity }: { onActivity: (active: boolea
             {turn.recipe && <RecipeSave ref={turn.recipe===session.current.recipe ? saveAction : undefined} recipe={turn.recipe} zh={!english}/>}
           </div>}
           {turn.monthly && <MonthlyDetails data={turn.monthly} zh={!english}/>}
+          {turn.comparison && <button className="fc-preview" type="button" onClick={() => showComparison(turn.comparison)}>
+            {say('查看原文对照','Compare sources')}
+          </button>}
           {turn.inspection && <button className="fc-preview" type="button" onClick={() => inspect(turn.inspection)}>
             {say('查看核对明细','Review differences')}
           </button>}

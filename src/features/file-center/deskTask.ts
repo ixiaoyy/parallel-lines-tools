@@ -1,3 +1,4 @@
+import { documentReport } from './documentIntent'
 import { useEffect, useRef, useState } from 'react'
 import { importedLabels } from './folderSource'
 import { validatePlan } from './execute'
@@ -72,6 +73,7 @@ export function readDeskTask(value:unknown):Task {
       requireValid(item.photos===undefined)
       if (end.op==='check' || end.op==='monthly' || end.op==='export' && end.as==='xlsx')
         requireValid(last.type==='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' && /\.xlsx$/i.test(last.name))
+      else if (end.op==='compareDocs') requireValid(documentReport(last))
       else if (end.op==='export') requireValid(last.type==='text/plain' && /\.txt$/i.test(last.name))
       else requireValid(last.type==='application/pdf' && /\.pdf$/i.test(last.name))
     }

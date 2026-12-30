@@ -27,7 +27,6 @@ import { resumeFit } from '../pages/tools/office/resume-fit/meta';
 import { documentStudy } from '../pages/tools/office/document-study/meta';
 import { documentTranslate } from '../pages/tools/office/document-translate/meta';
 import { documentFields } from '../pages/tools/office/document-fields/meta';
-import { documentCompare } from '../pages/tools/office/document-compare/meta';
 import { externalApps } from './externalApps';
 import { avatarStudioTool } from '../features/avatarStudio/meta';
 
@@ -69,7 +68,6 @@ export const tools: DefinedTool[] = [
   ...audioTools,
   ...xmlTools,
   ...convertersTools,
-  documentCompare,
   documentFields,
   documentTranslate,
   documentStudy,

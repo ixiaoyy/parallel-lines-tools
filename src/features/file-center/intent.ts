@@ -14,6 +14,7 @@ export type Check = {
   trimKeys: boolean; literal: boolean; tolerance?: string
 }
 export type Step =
+  | import('./documentIntent').DocumentStep
   | ImageStep
   | RecordStep
   | { op: 'pdf'; from: string[] }
@@ -130,7 +131,7 @@ export function pendingKey(value: string) {
 
 /** 只保留格式枚举，不向工作台或模型发送文件名、表头、表内数字。 */
 export function formatOf(file: File): string {
-  return /\.(json|csv|xlsx|png|jpe?g|webp|txt|docx|pdf)$/i.exec(file.name)?.[1].toLowerCase() ?? 'other'
+  return /\.(json|csv|xlsx|png|jpe?g|webp|txt|docx|pdf|md)$/i.exec(file.name)?.[1].toLowerCase() ?? 'other'
 }
 
 /** 保留数字之间的边界。空格或重复页标记不能把第 1、3 页错误拼成第 13 页。 */
