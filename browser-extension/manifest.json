@@ -1,20 +1,49 @@
 {
   "manifest_version": 3,
-  "name": "平行线 · 网页采集",
-  "description": "将当前网页的选区、正文、表格或列表送入已开启接收的平行线草稿。只在你点击后读取。",
-  "version": "1.0.0",
+  "name": "平行线 · 翻译",
+  "description": "免登录本机划词翻译、查词记生词、双语字幕。可选平行线 AI 或自有 API，保留网页采集。",
+  "version": "2.9.2",
   "minimum_chrome_version": "106",
-  "icons": { "96": "icon.png" },
-  "action": { "default_title": "添加到平行线", "default_popup": "popup.html", "default_icon": "icon.png" },
-  "permissions": ["activeTab", "scripting", "storage"],
-  "background": { "service_worker": "worker.js", "type": "module" },
-  "content_security_policy": {
-    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+  "icons": {
+    "96": "icon.png"
   },
-  "content_scripts": [{
-    "matches": ["https://pingxingxian.space/*", "https://tools.pingxingxian.space/*"],
-    "js": ["receiver.js"],
-    "run_at": "document_start",
-    "all_frames": false
-  }]
+  "action": {
+    "default_title": "平行线翻译",
+    "default_popup": "popup.html",
+    "default_icon": "icon.png"
+  },
+  "permissions": [
+    "activeTab",
+    "identity",
+    "offscreen",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://pingxingxian.space/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'none'"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://pingxingxian.space/*",
+        "https://tools.pingxingxian.space/*"
+      ],
+      "js": [
+        "receiver.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ]
 }

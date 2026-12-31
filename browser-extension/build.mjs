@@ -1,35 +1,86 @@
-import {readFile,writeFile,mkdir} from 'node:fs/promises'
-import {join,dirname} from 'node:path'
-import {fileURLToPath} from 'node:url'
-import ts from 'typescript'
-import JSZip from 'jszip'
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { addOcrAssets } from './ocr/assets.mjs'
 
-// 独立产物只包含明确列举的运行文件。不执行网站构建、安装、测试或发布钩子。
-const here=dirname(fileURLToPath(import.meta.url))
-const dist=join(here,'dist')
-const zip=new JSZip()
-const manifest=JSON.parse(await readFile(join(here,'manifest.json'),'utf8'))
-const name='pingx-web-capture-'+manifest.version
-const dir=join(dist,name)
-await mkdir(dir,{recursive:true})
+const here = dirname(fileURLToPath(import.meta.url))
+// 复用主仓库已有依赖缓存，不额外安装 node_modules
+const fallbackRequire = createRequire(join(here, '../../../parallel-lines-tools/package.json'))
+const localRequire = createRequire(join(here, '../package.json'))
 
-/** 只从同仓受控路径读取文件；可直接在浏览器加载目录版，也可解压 ZIP。 */
-async function add(target,bytes) {
-  zip.file(target,bytes)
-  await writeFile(join(dir,target),bytes)
+function loadDep(name) {
+  try {
+    return localRequire(name)
+  } catch {
+    return fallbackRequire(name)
+  }
 }
-for(const asset of ['manifest.json','popup.html','popup.css','LICENSE-UPSTREAM-MIT.txt']) {
-  await add(asset,await readFile(join(here,asset)))
+
+function resolvePackage(name) {
+  try {
+    return localRequire.resolve(name)
+  } catch {
+    return fallbackRequire.resolve(name)
+  }
 }
-await add('icon.png',await readFile(join(here,'../public/pingx-icon-96.png')))
-for(const entry of ['popup','capture','worker','receiver','material']) {
-  const input=await readFile(join(here,entry+'.ts'),'utf8')
-  const result=ts.transpileModule(input,{
-    fileName:entry+'.ts',reportDiagnostics:true,
-    compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022,removeComments:true}
+
+const esbuild = loadDep('esbuild')
+const JSZip = loadDep('jszip')
+
+const dist = join(here, 'dist')
+const manifest = JSON.parse(await readFile(join(here, 'manifest.json'), 'utf8'))
+const name = `pingx-ai-translate-${manifest.version}`
+const dir = join(dist, name)
+
+await rm(dir, { recursive: true, force: true })
+await mkdir(dir, { recursive: true })
+
+const zip = new JSZip()
+
+async function add(target, bytes) {
+  zip.file(target, bytes)
+  const output = join(dir, target)
+  await mkdir(dirname(output), { recursive: true })
+  await writeFile(output, bytes)
+}
+
+// 静态资源
+await add('manifest.json', await readFile(join(here, 'manifest.json')))
+await add('popup.html', await readFile(join(here, 'popup/popup.html')))
+await add('popup.css', await readFile(join(here, 'popup/popup.css')))
+await add('LICENSE-UPSTREAM-MIT.txt', await readFile(join(here, 'LICENSE-UPSTREAM-MIT.txt')))
+await add('icon.png', await readFile(join(here, '../public/pingx-icon-96.png')))
+await add('ocr/offscreen.html', await readFile(join(here, 'ocr/offscreen.html')))
+await addOcrAssets({ resolvePackage, cache: join(dist, 'ocr-model-cache'), add })
+
+// 使用 esbuild 打包各入口：service worker 与 popup 为 ESM，content scripts 为 IIFE（MV3 要求）
+const entries = [
+  { in: 'background/worker.ts', out: 'worker.js', format: 'esm' },
+  { in: 'popup/popup.ts', out: 'popup.js', format: 'esm' },
+  { in: 'content/content-main.ts', out: 'content-main.js', format: 'iife' },
+  { in: 'receiver.ts', out: 'receiver.js', format: 'iife' },
+  { in: 'ocr/offscreen.ts', out: 'ocr/offscreen.js', format: 'esm' },
+]
+
+for (const entry of entries) {
+  const result = await esbuild.build({
+    entryPoints: [join(here, entry.in)],
+    bundle: true,
+    write: false,
+    format: entry.format,
+    target: ['chrome106'],
+    charset: 'utf8',
+    legalComments: 'none',
+    minify: false,
   })
-  if(result.diagnostics?.length) throw new Error(ts.flattenDiagnosticMessageText(result.diagnostics[0].messageText,'\n'))
-  await add(entry+'.js',result.outputText)
+  const output = result.outputFiles[0]
+  if (!output) throw new Error(`Build produced no output for ${entry.in}`)
+  await add(entry.out, Buffer.from(output.contents))
 }
-await writeFile(join(dist,name+'.zip'),await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE'}))
-console.log(name+'.zip')
+
+await writeFile(
+  join(dist, `${name}.zip`),
+  await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }),
+)
+console.log(`Built ${name} (${name}.zip)`)

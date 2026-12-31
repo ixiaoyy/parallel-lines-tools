@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "shared/**/*.ts",
+    "background/**/*.ts",
+    "ocr/**/*.ts",
+    "content/**/*.ts",
+    "popup/**/*.ts",
+    "capture.ts",
+    "material.ts",
+    "receiver.ts"
+  ]
+}
