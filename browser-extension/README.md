@@ -1,4 +1,4 @@
-# 平行线 · 翻译（浏览器扩展 2.9.2）
+# 平行线 · 翻译（浏览器扩展 2.9.3）
 
 面向桌面 Chrome 与 Edge（Chromium 106+，Manifest V3）。在当前网页原地完成划词翻译、单词/短语查词、本机生词本与视频双语字幕翻译，同时完整保留原有「网页采集」能力。
 
@@ -9,16 +9,22 @@
 3. **视频双语字幕**：仅在检测到可读取 HTML5 字幕轨时出现「设置字幕翻译」；优先人工字幕、标识自动字幕。开启前确认固定翻译时段（默认当前播放点起 5 分钟）。点原字幕的词，在字幕上方直接查词和收藏，不跳页、不暂停。支持双语字幕 / 仅译文 / 仅原字幕切换、暂停停发、快进防串句、回看复用缓存、到达边界自动恢复原字幕。
 4. **三种翻译方式，手动切换**：
    - **本机翻译**：新安装默认使用当前浏览器的内置翻译。首次点击可能下载语言包，无需账号或 API Key、不上传原文、不扣额度。词卡只显示译义，收藏保存在独立的本机生词本。浏览器版本、设备或语言对不支持时提示调整语言或服务，不自动切到收费服务。升级保留此前明确选择的翻译服务。
-   - **平行线 AI**：打开扩展，在账号入口登录平行线。项目 Key 引擎与平行线 AI 共用一次扩展授权；登录本身不扣费，也不切换引擎。显式选择「使用平行线 AI」后，按授权页上的账号使用本人 New API 额度。主站另开账号不等于扩展换号，切换前先在扩展退出、重新授权。本地版本尚未上线。
+   - **平行线 AI**：打开扩展，在账号入口登录平行线。项目 Key 引擎与平行线 AI 共用一次扩展授权；登录本身不扣费，也不切换引擎。显式选择「使用平行线 AI」后，按授权页上的账号使用本人 New API 额度。主站另开账号不等于扩展换号，切换前先在扩展退出、重新授权。
    - **自有 API**：兼容 OpenAI Chat Completions，本地校验 HTTPS 地址与模型 ID，API Key 仅存浏览器会话存储（关闭浏览器即销毁），按实际 API 域名申请权限，保存时不偷发测试请求。
 5. **保留网页采集**：弹窗底部「网页采集」完整保留原工作台 / 文件处理中心草稿接收能力，不与翻译流程耦合。
 6. **网页截图翻译**：在扩展弹窗点「截图翻译」，框选当前普通网页可见的图片文字；截图裁剪和英文、简中识别都在本机完成。可在原浮窗编辑后再点「翻译」，也可从译文返回「修改原文」。截图不上传、不保存；手动选择远程翻译时，只发送编辑后的文字。
+
+## 安装与升级
+
+解压 ZIP，在 `chrome://extensions` 或 `edge://extensions` 打开开发者模式，选择「加载已解压的扩展程序」，指定包含 `manifest.json` 的文件夹。安装后保留该目录。
+
+2.9.3 起使用固定 ID `klmnopgolehpcekjfcblindghjljjmhj`，回调为 `https://klmnopgolehpcekjfcblindghjljjmhj.chromiumapp.org/translate-auth`。不需要为每位用户登记。旧版解压包可能是另一个 ID，本机生词本、设置和授权不会跨 ID 自动迁移。请先停用旧版，不要卸载或删除旧数据。后续同 ID 更新覆盖原目录后点「重新加载」。
 
 ## 使用和恢复
 
 - 在要阅读的普通网页中打开扩展，开启当前网站，按浏览器提示授予本站权限。已有工作台或文件中心的网页采集配对不是翻译前提。默认本机引擎按浏览器实际暴露的 `Translator` 与语言对判断，不走云翻译。译文卡只保留结果和操作，外发前及失败时仍给必要提示。
 - 截图翻译要求浏览器支持扩展离屏文档（Chrome 109+）；不影响旧版本浏览器已有的划词功能。只能截取当前标签页的可见区域；框选后切换标签、页面或视口变化会结束本次截图，不改截其它标签页。
-- 选区卡片的引擎菜单中，本机翻译和主站已启用的 [B 站 Index-Translate](https://github.com/bilibili/Index-Translate#-free-public-api-quick-start) 无需登录。[LibreTranslate](https://libretranslate.com) 仅使用官方托管接口，与百度、阿里、有道、[Google Translate](https://cloud.google.com/translate)、[Microsoft Translator](https://learn.microsoft.com/azure/ai-services/translator/) 及 [RapidAPI Text Translator](https://rapidapi.com/dickyagustin/api/text-translator2) 一样，使用服务端配置的厂商凭据，仅登录后解锁。手动选择并确认才发送选区；切回同一选区及语言的已有结果不再发请求。退出后清理项目 Key 引擎的对照结果和缓存，免费译文仍可用。打开引擎菜单时默认向主站 HTTPS 读取可用项，主站未启用的服务显示「未启用」。本地开发仍可沿用回环覆盖项。
+- 本机翻译无需登录。主站若启用 [B 站 Index-Translate](https://github.com/bilibili/Index-Translate#-free-public-api-quick-start)，也可免登录使用。正式站的 LibreTranslate 使用自建中英实例，与百度、阿里、有道及 [RapidAPI Text Translator](https://rapidapi.com/dickyagustin/api/text-translator2) 共用登录。Google 和 Microsoft 按主站配置开放。手动选择并确认才发送选区；切回同一选区及语言的已有结果不再发请求。退出后清理项目 Key 引擎的对照结果和缓存，免费译文仍可用。打开引擎菜单时默认向主站 HTTPS 读取可用项，主站未启用的服务显示「未启用」。本地开发仍可沿用回环覆盖项。
 - 得到一条译文后点「固定对照」，再选另一个引擎，两条译文在同一浮窗各自复制。切换引擎或请求失败不替换固定项；换选区或原文／目标语种时结束这次固定。也可手动取消固定，恢复上一条译文对照。
 - 自有 API 填 HTTPS 基础地址（如 `https://api.example.com/v1`）、模型 ID 和密钥。更换来源需重填密钥，服务费用由该提供商收取。连接失败不会切换到平台钱包。
 - 字幕只处理已选轨道和确认的时段。本机翻译首次若需要下载，播放中在视频上点「准备语言包」；可在字幕设置中纠正原文语言。缺段时保留已确认译文，手动补译未完成的条目。使用平行线 AI 或自有 API 时，重试前先核对账单。切到仅原字幕、暂停、到期或关闭后不会自动派发新批次。支持播放器容器全屏；原生 video 元素独占全屏时退出扩展叠层并还原原轨模式。
@@ -33,4 +39,4 @@ node browser-extension/build.mjs
 
 首次构建前准备锁定版本的 OCR 语言文件；已有本地缓存就不会重复下载。识别程序、模型和许可一并打包，使用扩展时不下载这些资源。
 
-产物输出至 `browser-extension/dist/pingx-ai-translate-2.9.2/` 与 `browser-extension/dist/pingx-ai-translate-2.9.2.zip`，可在 Chrome (`chrome://extensions/`) 或 Edge (`edge://extensions/`) 开启开发者模式后加载已解压目录。
+产物输出至 `browser-extension/dist/pingx-ai-translate-2.9.3/` 与 `browser-extension/dist/pingx-ai-translate-2.9.3.zip`。保留清单的 `key` 公钥，构建不需要私钥。若另行上架商店，应核对商店实际分配的 ID 再登记回调。

@@ -2,7 +2,8 @@
   "manifest_version": 3,
   "name": "平行线 · 翻译",
   "description": "免登录本机划词翻译、查词记生词、双语字幕。可选平行线 AI 或自有 API，保留网页采集。",
-  "version": "2.9.2",
+  "version": "2.9.3",
+  "key": "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEArTjcIAwdAJJQ47IZqQw1RQSPt8OKPU9xBLJVUkTBeE6v6vDQukXp8yT9rBw30uDXpOUGe1imh/JhdJvgFk0gDu39rSXXvT+LR5coP/Pq4MboiA5K/8+YZYPHFJqLP+x557z2eP0LYsDQ0CvF6OKIV7XDdQ0u74jxQ3cm1pPRqDH2BPHSdfqvxWGoB242Tto0k7iK7YzKbhyDrVEwV0S0g3SVoRCxcUEm7VHkexKjudvQVNcOs+DJSXCN6aUItG7PaDoSISqsMgVIsnLkXxF5G3lXqUVa4LrCWqzFYYyjmoQQhKCC64o7svsGC1zzZNru7jdSr19l/WcRVjyGoVvOGIfseTIADBVwT7mDTduEid3t4qn5fBOUXrd083tVLCStixY0rIiGWUeu7aVMCBZ5rFsREQaUBUi2Ar7TO3BcHqsH6/lCRQlHNHiEUlXAnerO2lSBZbaFRnPITLK/tKuwPo3XR4izGCjn6xWLfz7e7ntM0V3SsydbjLjXwqVOU5WdAgMBAAE=",
   "minimum_chrome_version": "106",
   "icons": {
     "96": "icon.png"

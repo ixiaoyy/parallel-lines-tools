@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir, rm } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
 import { addOcrAssets } from './ocr/assets.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -29,7 +30,14 @@ const esbuild = loadDep('esbuild')
 const JSZip = loadDep('jszip')
 
 const dist = join(here, 'dist')
-const manifest = JSON.parse(await readFile(join(here, 'manifest.json'), 'utf8'))
+const manifestBytes = await readFile(join(here, 'manifest.json'))
+const manifest = JSON.parse(manifestBytes.toString('utf8'))
+// 按 Chromium 的公钥 ID 规则核对主站已登记的身份，防止换目录或重打包导致登录失效。
+const extensionId = createHash('sha256').update(Buffer.from(manifest.key ?? '', 'base64'))
+  .digest('hex').slice(0, 32).replace(/./g, digit => 'abcdefghijklmnop'[parseInt(digit, 16)])
+if (extensionId !== 'klmnopgolehpcekjfcblindghjljjmhj') {
+  throw new Error('Extension ID does not match the registered login callback')
+}
 const name = `pingx-ai-translate-${manifest.version}`
 const dir = join(dist, name)
 
@@ -46,7 +54,7 @@ async function add(target, bytes) {
 }
 
 // 静态资源
-await add('manifest.json', await readFile(join(here, 'manifest.json')))
+await add('manifest.json', manifestBytes)
 await add('popup.html', await readFile(join(here, 'popup/popup.html')))
 await add('popup.css', await readFile(join(here, 'popup/popup.css')))
 await add('LICENSE-UPSTREAM-MIT.txt', await readFile(join(here, 'LICENSE-UPSTREAM-MIT.txt')))
