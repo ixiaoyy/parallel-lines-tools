@@ -10,6 +10,8 @@ import {
   ICON_SPARKLE,
   ICON_USER,
 } from '../shared/icons.js'
+import { siteSwitch } from './view-onboarding.js'
+import { changePair } from '../content/language-menu.js'
 import { TARGET_LANGUAGES } from '../shared/languages.js'
 import { extractByokHost, normalizeByokOriginPattern } from '../shared/messages.js'
 import { extractOriginSafe } from '../shared/storage.js'
@@ -27,12 +29,12 @@ export interface SettingsViewProps {
   initialTab?: ProviderMode
   onBack: () => void
   onClose: () => void
-  onToggleSite: (enabled: boolean) => Promise<void>
+  onToggleSite: (enabled: boolean, tab: ProviderMode) => Promise<void>
   onSaveSettings: (
     patch: Partial<TranslateSettings>,
     apiKey?: string,
     clearApiKey?: boolean,
-  ) => Promise<void>
+  ) => Promise<SiteRuntimeState>
   onPlatformLogin: () => Promise<{ ok: boolean; cancelled?: boolean; message?: string }>
   onPlatformLogout: () => Promise<{ serverRevoked: boolean; localCleared: boolean }>
 }
@@ -43,8 +45,25 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
   let baseUrl = props.state.byok.baseUrl
   let model = props.state.byok.model
   let apiKeyInput = ''
-  let showKey = false
+  const common = { sourceLang: props.state.sourceLang, targetLang: props.state.targetLang, theme: props.state.theme }
+  let commonRevision = 0
+  let activePanel: HTMLElement | undefined
   let feedback: { kind: 'error' | 'info' | 'ok'; text: string } | null = null
+
+  /** 切换标签时沿用正在保存的语言与外观；最后一次回读才校正界面，不重建 API 表单。 */
+  async function changeCommon(patch: Partial<typeof common>) {
+    const revision = ++commonRevision
+    Object.assign(common, patch)
+    const saved = await props.onSaveSettings(patch)
+    if (revision !== commonRevision || !activePanel?.isConnected) return
+    common.sourceLang = saved.sourceLang
+    common.targetLang = saved.targetLang
+    common.theme = saved.theme
+    const lang = activePanel.querySelector<HTMLSelectElement>('[aria-label="默认译成"]')
+    const theme = activePanel.querySelector<HTMLSelectElement>('[aria-label="浮层外观"]')
+    if (lang) lang.value = common.targetLang
+    if (theme) theme.value = common.theme
+  }
 
   function draw(): void {
     root.replaceChildren()
@@ -73,45 +92,43 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
 
     const body = document.createElement('main')
     body.className = 'px-body px-settings'
+    activePanel = body
 
     // 上方标签只切换配置面板，确认后才正式启用该服务。
     const segment = document.createElement('div')
     segment.className = 'px-segment'
     segment.setAttribute('role', 'tablist')
-    const tabNative = document.createElement('button')
-    tabNative.type = 'button'
-    tabNative.setAttribute('role', 'tab')
-    tabNative.setAttribute('aria-selected', String(activeTab === 'native'))
-    tabNative.innerHTML = `${ICON_GLOBE}<span>${PROVIDER_LABELS.native}</span>`
-    tabNative.addEventListener('click', () => {
-      activeTab = 'native'
+    segment.setAttribute('aria-label', '翻译服务设置')
+    const tabs = [
+      ['native', ICON_GLOBE, PROVIDER_LABELS.native],
+      ['platform', ICON_SPARKLE, '平行线 AI'],
+      ['byok', ICON_KEY, '自有 API'],
+    ] as const
+    // 浏览配置不改变默认引擎。键盘切换后仍留在标签栏，不把焦点带入输入框。
+    const switchTab = (tab: ProviderMode) => {
+      if (activeTab === tab) return
+      activeTab = tab
       feedback = null
       draw()
+      root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true })
+    }
+    tabs.forEach(([provider, icon, label], index) => {
+      const tab = document.createElement('button')
+      tab.type = 'button'
+      tab.setAttribute('role', 'tab')
+      tab.setAttribute('aria-selected', String(activeTab === provider))
+      tab.tabIndex = activeTab === provider ? 0 : -1
+      tab.innerHTML = icon + '<span>' + label + '</span>'
+      tab.addEventListener('click', () => switchTab(provider))
+      tab.addEventListener('keydown', e => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+        e.preventDefault()
+        const next = (index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+        switchTab(tabs[next][0])
+      })
+      segment.append(tab)
     })
-
-    const tabPlatform = document.createElement('button')
-    tabPlatform.type = 'button'
-    tabPlatform.setAttribute('role', 'tab')
-    tabPlatform.setAttribute('aria-selected', String(activeTab === 'platform'))
-    tabPlatform.innerHTML = `${ICON_SPARKLE}<span>平行线 AI</span>`
-    tabPlatform.addEventListener('click', () => {
-      activeTab = 'platform'
-      feedback = null
-      draw()
-    })
-
-    const tabByok = document.createElement('button')
-    tabByok.type = 'button'
-    tabByok.setAttribute('role', 'tab')
-    tabByok.setAttribute('aria-selected', String(activeTab === 'byok'))
-    tabByok.innerHTML = `${ICON_KEY}<span>自有 API</span>`
-    tabByok.addEventListener('click', () => {
-      activeTab = 'byok'
-      feedback = null
-      draw()
-    })
-
-    segment.append(tabNative, tabPlatform, tabByok)
     body.append(segment)
 
     if (activeTab === 'native') {
@@ -126,25 +143,19 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
   }
 
   function renderNativeTab(body: HTMLElement): void {
-    const title = document.createElement('h2')
-    title.className = 'px-onboard-title'
-    title.textContent = '在浏览器内翻译'
-    const desc = document.createElement('p')
-    desc.className = 'px-helper-copy'
-    desc.textContent = '使用 Chrome 或 Edge 的内置引擎。不用登录或配置密钥，原文不上传，不扣额度。'
     const notice = document.createElement('div')
-    notice.className = 'px-notice-box'
-    notice.innerHTML = `${ICON_LOCK}<span>首次使用某组语言时，浏览器可能需要下载语言包。不会自动改用 AI 服务。</span>`
+    notice.className = 'px-hint-inline'
+    notice.innerHTML = ICON_LOCK + '<span>原文留在本机。首次使用时可能需要下载语言包。</span>'
     const use = document.createElement('button')
     use.type = 'button'
     use.className = 'px-btn-primary'
-    use.textContent = props.state.provider === 'native' ? '完成' : '使用本机翻译'
+    use.textContent = props.state.selectionEngine === 'native' ? '完成' : '使用本机翻译'
     use.addEventListener('click', async () => {
       use.disabled = true
-      await props.onSaveSettings({ provider: 'native', onboardingDone: true })
+      await props.onSaveSettings({ provider: 'native' })
       props.onBack()
     })
-    body.append(title, desc, ...renderCommonSettings(), notice, use)
+    body.append(...renderCommonSettings(), notice, use)
   }
 
   function renderPlatformTab(body: HTMLElement): void {
@@ -160,9 +171,13 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
     const subEl = document.createElement('div')
     subEl.className = 'px-account-sub'
 
+    const primary = document.createElement('button')
+    primary.type = 'button'
+    primary.className = 'px-btn-primary'
+
     if (props.state.account) {
       nameEl.textContent = props.state.account.displayName
-      subEl.textContent = '平台 AI 使用本人额度 · 切换账号请先退出'
+      subEl.textContent = '云翻译和 AI 共用此账号'
       info.append(nameEl, subEl)
       const logoutBtn = document.createElement('button')
       logoutBtn.type = 'button'
@@ -183,27 +198,28 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
         draw()
       })
       accountCard.append(avatar, info, logoutBtn)
+      primary.textContent = props.state.provider === 'platform' ? '完成' : '使用平行线 AI'
+      primary.addEventListener('click', async () => {
+        primary.disabled = true
+        if (props.state.provider !== 'platform') await props.onSaveSettings({ provider: 'platform' })
+        if (primary.isConnected) props.onBack()
+      })
     } else {
       nameEl.textContent = '未登录平行线'
-      subEl.textContent = '一次登录可用已配置的云引擎和平台 AI'
+      subEl.textContent = '登录一次即可使用云翻译和 AI'
       info.append(nameEl, subEl)
-      const loginBtn = document.createElement('button')
-      loginBtn.type = 'button'
-      loginBtn.className = 'px-text-link px-account-action'
-      loginBtn.textContent = '登录平行线'
-      loginBtn.addEventListener('click', async () => {
-        loginBtn.disabled = true
+      accountCard.append(avatar, info)
+      // 登录只授权，用户再次明确选择 AI 后才改变默认服务。
+      primary.textContent = '登录平行线'
+      primary.addEventListener('click', async () => {
+        primary.disabled = true
         const res = await props.onPlatformLogin()
-        if (!res.ok) {
-          // 主动取消不弹红色错误提示，仅展示柔和提示
-          feedback = {
-            kind: res.cancelled ? 'info' : 'error',
-            text: res.message || '登录已失效，请重新登录。',
-          }
-          draw()
-        }
+        if (res.ok || !primary.isConnected) return
+        primary.disabled = false
+        if (res.cancelled) return
+        feedback = { kind: 'error', text: res.message || '登录已失效，请重新登录。' }
+        draw()
       })
-      accountCard.append(avatar, info, loginBtn)
     }
     body.append(accountCard)
 
@@ -225,47 +241,15 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
     modelRow.innerHTML = `<span class="px-setting-label">翻译模型</span><span class="px-setting-val"></span>`
     modelRow.lastElementChild!.textContent = props.state.account?.defaultModel || '平台默认模型'
 
-    const feeRow = document.createElement('div')
-    feeRow.className = 'px-setting-row'
-    feeRow.innerHTML = `<span class="px-setting-label">费用来源</span><span class="px-setting-val">本人 AI 额度</span>`
-
     const notice = document.createElement('div')
-    notice.className = 'px-notice-box'
-    notice.innerHTML = `${ICON_SHIELD}<span>点击「AI 翻译」或「AI 查词」时才发送选区。字幕翻译需单独开启。</span>`
-
-    const doneBtn = document.createElement('button')
-    doneBtn.type = 'button'
-    doneBtn.className = 'px-btn-primary'
-    doneBtn.textContent = props.state.provider === 'platform' ? '完成' : '使用平行线 AI'
-    doneBtn.disabled = props.state.provider !== 'platform' && !props.state.account
-    doneBtn.addEventListener('click', async () => {
-      await props.onSaveSettings({ provider: 'platform', onboardingDone: true })
-      props.onBack()
-    })
-
-    body.append(...renderCommonSettings(), modelRow, feeRow, notice, doneBtn)
+    notice.className = 'px-hint-inline'
+    notice.innerHTML = ICON_SHIELD + '<span>AI 翻译和「AI 详解」使用本人额度。字幕需单独开启。</span>'
+    body.append(...renderCommonSettings(), modelRow, notice, primary)
   }
 
   /** 本机与平行线 AI 共用网站开关、目标语言和外观。 */
   function renderCommonSettings(): HTMLElement[] {
-    const siteRow = document.createElement('div')
-    siteRow.className = 'px-setting-row'
-    const siteLabel = document.createElement('span')
-    siteLabel.className = 'px-setting-label'
-    siteLabel.textContent = '当前网站'
-    const siteRight = document.createElement('div')
-    siteRight.className = 'px-setting-val'
-    const siteText = document.createElement('span')
-    siteText.textContent = props.state.siteEnabled ? '已启用' : '未启用'
-    const toggle = document.createElement('button')
-    toggle.type = 'button'
-    toggle.className = 'px-switch'
-    toggle.setAttribute('role', 'switch')
-    toggle.setAttribute('aria-checked', String(props.state.siteEnabled))
-    toggle.disabled = !props.canUseSite
-    toggle.addEventListener('click', () => void props.onToggleSite(!props.state.siteEnabled))
-    siteRight.append(siteText, toggle)
-    siteRow.append(siteLabel, siteRight)
+    const siteRow = siteSwitch(props.state, props.canUseSite, enabled => props.onToggleSite(enabled, activeTab))
 
     // 默认译成
     const langRow = document.createElement('div')
@@ -277,9 +261,10 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
     for (const opt of TARGET_LANGUAGES) {
       langSelect.add(new Option(opt.label, opt.code))
     }
-    langSelect.value = props.state.targetLang
+    langSelect.value = common.targetLang
     langSelect.addEventListener('change', () => {
-      void props.onSaveSettings({ targetLang: langSelect.value })
+      const [sourceLang, targetLang] = changePair(common.sourceLang, common.targetLang, 'target', langSelect.value)
+      void changeCommon({ sourceLang, targetLang })
     })
     langRow.append(langSelect)
 
@@ -293,9 +278,9 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
     themeSelect.add(new Option('跟随网页', 'auto'))
     themeSelect.add(new Option('浅色', 'light'))
     themeSelect.add(new Option('深色', 'dark'))
-    themeSelect.value = props.state.theme
+    themeSelect.value = common.theme
     themeSelect.addEventListener('change', () => {
-      void props.onSaveSettings({ theme: themeSelect.value as ThemePreference })
+      void changeCommon({ theme: themeSelect.value as ThemePreference })
     })
     themeRow.append(themeSelect)
 
@@ -303,6 +288,8 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
   }
 
   function renderByokTab(body: HTMLElement): void {
+    // 只在当前表单内显式展示，切换标签或改用其他服务域名后重新遮挡。
+    let showKey = false
     const sub = document.createElement('p')
     sub.className = 'px-helper-copy'
     sub.textContent = '兼容 OpenAI Chat Completions 格式'
@@ -321,6 +308,7 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
       if (extractOriginSafe(baseUrl) !== extractOriginSafe(urlInput.value)) {
         apiKeyInput = ''
         keyInput.value = ''
+        setKeyVisibility(false)
       }
       baseUrl = urlInput.value
       refreshKeyHint()
@@ -369,12 +357,13 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
     eyeBtn.className = 'px-eye-btn'
     eyeBtn.setAttribute('aria-label', showKey ? '隐藏密钥' : '显示密钥')
     eyeBtn.innerHTML = showKey ? ICON_EYE_OFF : ICON_EYE
-    eyeBtn.addEventListener('click', () => {
-      showKey = !showKey
+    function setKeyVisibility(visible: boolean) {
+      showKey = visible
       keyInput.type = showKey ? 'text' : 'password'
       eyeBtn.setAttribute('aria-label', showKey ? '隐藏密钥' : '显示密钥')
       eyeBtn.innerHTML = showKey ? ICON_EYE_OFF : ICON_EYE
-    })
+    }
+    eyeBtn.addEventListener('click', () => setKeyVisibility(!showKey))
     keyWrap.append(keyInput, eyeBtn)
     keyField.append(keyWrap)
 
@@ -385,8 +374,8 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
     const billingHint = document.createElement('p')
     billingHint.className = 'px-helper-copy'
     function updateBillingHint() {
-      const host = extractByokHost(baseUrl) || '你配置的服务域名'
-      billingHint.textContent = `选区直发 ${host}。由服务商计费，不扣平行线额度。`
+      const host = extractByokHost(baseUrl) || '所选服务商'
+      billingHint.textContent = `选区直发 ${host}，由服务商计费，不扣平行线额度。`
     }
     updateBillingHint()
 
@@ -440,7 +429,6 @@ export function renderSettingsView(root: HTMLElement, props: SettingsViewProps):
       await props.onSaveSettings(
         {
           provider: 'byok',
-          onboardingDone: true,
           byok: { baseUrl: baseUrl.trim(), model: model.trim() },
         },
         apiKeyInput.trim() ? apiKeyInput.trim() : undefined,

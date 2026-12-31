@@ -1,16 +1,12 @@
-import {
-  ICON_CHEVRON_DOWN,
-  ICON_CLOCK,
-  ICON_CLOSE,
-  ICON_SPARKLE,
-} from '../shared/icons.js'
 import { MAX_DOM_SELECTION_BYTES, detectSourceLanguage, languageLabel, utf8ByteLength } from '../shared/languages.js'
-import { renderLanguageMenu } from './language-menu.js'
-import { positionFloatingBox } from './floating-placement.js'
-import { renderOcrEditor, type OcrDraft } from './ocr-editor.js'
+import { lookupKey, SentenceLookup } from './word-lookup.js'
+import { asWord, attachLanguages, status, toolbar, trigger } from './card-view.js'
+import { installCardKeys, installMenuDismissal, retainCardFocus } from './card-keyboard.js'
+import { protectPress } from '../shared/interaction.js'
+import { FloatingPlacement, positionTrigger } from './floating-placement.js'
+import { focusOcrEditor, renderOcrEditor, type EditedOcr, type OcrDraft } from './ocr-editor.js'
 import type { ScreenshotRect } from '../shared/screenshot.js'
 import type {
-  CloudEngine,
   ComparisonEngine,
   SiteRuntimeState,
   TranslateSuccessPayload,
@@ -19,14 +15,14 @@ import type {
 import type { TranslateWorkerResponse } from '../shared/messages.js'
 import {
   cloudAuthScope, CLOUD_TRANSLATE_UNAVAILABLE, isCloudEngine,
-  PROVIDER_LABELS, usesProjectTranslationKey,
+  PROVIDER_LABELS, usesProjectTranslationKey, vocabProvider,
 } from '../shared/providers.js'
-import { renderEnginePicker } from './engine-picker.js'
-import { translateNativeSelection } from './native-translator.js'
+import { EngineCatalog, renderEnginePicker } from './engine-picker.js'
+import { LocalWordContext, translateNativeSelection } from './native-translator.js'
 import { OVERLAY_CSS } from './overlay-styles.js'
-import { isPageDark, type SelectionSnapshot } from './selection.js'
+import { isPageDark, markedWordLanguage, matchesSelection, readCurrentSelection, selectionBounds, watchPendingSelection, type SelectionSnapshot } from './selection.js'
 import type { SubtitleWordArea, SubtitleWordSelection } from './subtitle-words.js'
-import { renderCopyAction, renderDictionaryBody, renderTranslationPanel } from './translation-results.js'
+import { compareAction, control, dictionary, originalText, pendingWord, redrawCard, textTools, translationPair } from './translation-results.js'
 
 type CardPhase = 'idle' | 'trigger' | 'loading' | 'result' | 'error' | 'ocr-edit'
 type BookmarkState = Pick<VocabItem, 'id' | 'sourceSentence'>
@@ -35,7 +31,10 @@ export class TranslateOverlayController {
   readonly host: HTMLDivElement
   private readonly shadow: ShadowRoot
   private readonly layer: HTMLDivElement
+  private readonly placement = new FloatingPlacement()
+  private readonly afterPress: ReturnType<typeof protectPress>
   private state: SiteRuntimeState | null = null
+  private unwatchSelection?: () => void
   private snapshot: SelectionSnapshot | null = null
   private phase: CardPhase = 'idle'
   private selectedTargetLang = 'zh-CN'
@@ -45,20 +44,27 @@ export class TranslateOverlayController {
   private previousEngineResult: TranslateSuccessPayload | null = null
   private pinnedResult: TranslateSuccessPayload | null = null
   private selectedEngine: ComparisonEngine = 'native'
-  private engines: CloudEngine[] | null = null
+  private readonly catalog = new EngineCatalog(() => {
+    if (this.phase !== 'ocr-edit') this.render()
+  })
   private engineMenuOpen = false
+  private loginPending = false
+  private loginMessage = ''
   private readonly comparisonCache = new Map<string, TranslateSuccessPayload>()
   private errorMessage = ''
   private activeRequestId: string | null = null
   private nativeRequest: AbortController | null = null
   private serial = 0
   private langMenuOpen = false
-  private copiedTimer: number | undefined
-  private copiedResult: TranslateSuccessPayload | null = null
+  private showOriginal = false
+  private keepOpen = false
+  private readonly wordContext = new LocalWordContext()
+  private readonly sentenceLookup = new SentenceLookup()
+  private bookmarkTurn?: number
   private copyError = false
   private savedVocab: BookmarkState | null = null
   private subtitleArea: SubtitleWordArea | null = null
-  private ocr: { id: string; draft: OcrDraft; cancel: () => void; edited: boolean } | null = null
+  private ocr: { id: string; draft: OcrDraft; cancel: () => void } | null = null
 
   constructor() {
     this.host = document.createElement('div')
@@ -70,25 +76,44 @@ export class TranslateOverlayController {
     style.textContent = OVERLAY_CSS
     this.layer = document.createElement('div')
     this.layer.className = 'px-layer'
+    this.afterPress = protectPress(this.layer)
+    installCardKeys(this.layer)
+    // 窗口缩放只移动现有节点，不重建用户正在编辑的 OCR 文本。
+    window.addEventListener('resize', this.reposition)
+    installMenuDismissal(this.host, this.layer, () => this.closeMenus())
     this.shadow.append(style, this.layer)
     document.documentElement.append(this.host)
+  }
+
+  /** 跟随滚动或换行后的选区，原文离开可见区域时关闭未固定的浮层。 */
+  private readonly reposition = (): void => {
+    const box = this.layer.firstElementChild
+    const snap = this.snapshot
+    if (!snap || !(box instanceof HTMLElement)) return
+    if (snap.range && this.placement.anchored) {
+      const bounds = selectionBounds(snap.range, snap.focusStart)
+      if (!bounds) return this.dismiss()
+      Object.assign(snap, bounds)
+    }
+    if (this.phase === 'trigger') positionTrigger(box, snap)
+    else this.placement.place(box, snap, this.subtitleArea)
   }
 
   updateState(next: SiteRuntimeState): void {
     const previous = this.state
     this.state = next
-    if (!next.siteEnabled) {
+    if (!next.siteEnabled && (!this.ocr || previous?.siteEnabled)) {
       this.dismiss()
       return
     }
-    if (previous && previous.billingContext !== next.billingContext) {
-      this.abortInflight()
-      this.lastSuccess = null
-      this.savedVocab = null
-      if (this.phase !== 'idle') this.dismiss()
-    } else if (previous && next.provider === 'native' &&
-               cloudAuthScope(previous.account) !== cloudAuthScope(next.account)) {
-      if (previous.account) this.discardAccountResults()
+    // 所有引擎都可临时切换。身份、API 版本改变时丢弃旧卡和缓存，避免跨账号回显。
+    if (previous && (previous.billingContext !== next.billingContext ||
+        previous.contexts.byok !== next.contexts.byok ||
+        (previous.account && cloudAuthScope(previous.account) !== cloudAuthScope(next.account)))) {
+      this.dismiss()
+    } else if (previous && this.phase === 'trigger' && this.snapshot) {
+      this.showTrigger(this.snapshot)
+    } else if (previous && !previous.account && next.account && this.phase !== 'ocr-edit') {
       this.render()
     }
     if (this.phase === 'idle') {
@@ -98,19 +123,33 @@ export class TranslateOverlayController {
 
   showTrigger(snap: SelectionSnapshot): void {
     if (!this.state?.siteEnabled) return
+    this.beginSelection(snap)
+  }
+
+  /** 独立截图和站点划词共用选区状态，入口各自检查权限。 */
+  private beginSelection(snap: SelectionSnapshot): void {
+    if (!this.state) return
     this.cancelOcr()
     this.restorePageMount()
     this.abortInflight()
     this.serial++
+    this.keepOpen = false
+    this.placement.reset()
+    this.unwatchSelection?.()
+    this.unwatchSelection = snap.range ? watchPendingSelection(snap.range, () => this.dismiss()) : undefined
     this.snapshot = snap
+    if (snap.range) {
+      this.placement.mountForSelection(this.host, snap.range, () => this.dismiss())
+      this.placement.track(snap.range, this.reposition)
+    }
     this.lastSuccess = null
     this.resetComparison()
     this.errorMessage = ''
     this.langMenuOpen = false
-    this.clearCopy()
+    this.copyError = false
     this.savedVocab = null
     this.selectedTargetLang = this.state.targetLang
-    this.selectedSourceLang = 'auto'
+    this.selectedSourceLang = this.state.sourceLang
     this.phase = 'trigger'
     this.render()
   }
@@ -120,12 +159,16 @@ export class TranslateOverlayController {
     this.abortInflight()
     this.serial++
     this.phase = 'idle'
+    this.keepOpen = false
+    this.placement.reset()
+    this.unwatchSelection?.()
+    this.unwatchSelection = undefined
     this.snapshot = null
     this.lastSuccess = null
     this.resetComparison()
     this.errorMessage = ''
     this.langMenuOpen = false
-    this.clearCopy()
+    this.copyError = false
     this.savedVocab = null
     this.layer.replaceChildren()
     this.restorePageMount()
@@ -133,14 +176,14 @@ export class TranslateOverlayController {
 
   /** 截图留在识别进程，页面浮窗只持有选框的位置和识别出的纯文本。 */
   showOcr(id: string, rect: ScreenshotRect, draft: OcrDraft, cancel: () => void): void {
-    if (!this.state?.siteEnabled) return
+    if (!this.state) return
     if (this.ocr?.id !== id) {
-      this.showTrigger({
+      this.beginSelection({
         text: '', kind: 'translate', sourceLang: 'auto', languageHint: '',
         overflow: false, anchorRect: rect, cardRect: rect,
       })
     }
-    this.ocr = { id, draft, cancel, edited: false }
+    this.ocr = { id, draft, cancel }
     this.phase = 'ocr-edit'
     this.render()
   }
@@ -150,9 +193,9 @@ export class TranslateOverlayController {
     this.ocr = null
   }
 
-  private submitOcr(text: string, targetLanguage: string): void {
-    if (!this.snapshot || !this.ocr || !text.trim()) return
-    const edited = text.trim()
+  private submitOcr(draft: EditedOcr, sourceLanguage: string, targetLanguage: string): void {
+    if (!this.snapshot || !this.ocr) return
+    const edited = draft.text.trim()
     if (edited !== this.snapshot.text) {
       const engine = this.selectedEngine
       this.resetComparison()
@@ -160,15 +203,16 @@ export class TranslateOverlayController {
       this.lastSuccess = null
       this.savedVocab = null
     }
-    if (targetLanguage !== this.selectedTargetLang) this.pinnedResult = null
-    this.selectedSourceLang = 'auto'
+    if (sourceLanguage !== this.selectedSourceLang || targetLanguage !== this.selectedTargetLang) {
+      this.pinnedResult = this.previousEngineResult = null
+    }
+    this.selectedSourceLang = sourceLanguage
     this.selectedTargetLang = targetLanguage
     this.snapshot.text = edited
     this.snapshot.overflow = edited.length > MAX_DOM_SELECTION_BYTES || utf8ByteLength(edited) > MAX_DOM_SELECTION_BYTES
     this.snapshot.sourceLang = detectSourceLanguage(edited)
     this.snapshot.languageHint = this.snapshot.sourceLang === 'auto' ? '' : this.snapshot.sourceLang
-    this.ocr.draft = { kind: 'text', text: edited }
-    this.ocr.edited = true
+    this.ocr.draft = draft
     void this.submitTranslation()
   }
 
@@ -178,13 +222,17 @@ export class TranslateOverlayController {
     const givenLanguage = selection.language === 'auto' ? '' : selection.language
     this.showTrigger({
       text: selection.word, kind: 'word', overflow: false,
-      sourceLang: givenLanguage || detectSourceLanguage(selection.word),
+      sourceLang: detectSourceLanguage(selection.word, givenLanguage),
       languageHint: givenLanguage,
-      sourceSentence: selection.sentence,
+      sourceSentence: selection.sentence, wordOffset: selection.wordOffset,
       anchorRect: selection.rect, cardRect: selection.rect,
     })
     this.subtitleArea = area
     this.selectedTargetLang = targetLang
+    this.selectedSourceLang = selection.sourceOverride || 'auto'
+    this.wordContext.seed(selection.localTranslation, givenLanguage, targetLang)
+    // 字幕点词沿用本次字幕所选服务，不使用另设的云端划词偏好。
+    this.selectedEngine = this.state.provider
     const fullscreen = document.fullscreenElement
     if (fullscreen instanceof HTMLElement && !(fullscreen instanceof HTMLVideoElement)) {
       fullscreen.append(this.host)
@@ -202,16 +250,28 @@ export class TranslateOverlayController {
     if (this.host.parentElement !== document.documentElement) document.documentElement.append(this.host)
   }
 
+  isPinned(): boolean {
+    return this.keepOpen && this.phase !== 'idle'
+  }
+
   isOpen(): boolean {
     return this.phase !== 'idle'
+  }
+
+  closeMenus(): void {
+    if (!this.engineMenuOpen && !this.langMenuOpen) return
+    this.langMenuOpen = this.engineMenuOpen = false
+    this.layer.querySelectorAll('.px-lang-menu,.px-engine-options').forEach(menu => menu.remove())
+    this.layer.querySelectorAll('[aria-expanded="true"]').forEach(el => el.setAttribute('aria-expanded', 'false'))
   }
 
   handleEscape(): boolean {
     if (this.phase === 'idle') return false
     if (this.langMenuOpen || this.engineMenuOpen) {
-      this.langMenuOpen = false
-      this.engineMenuOpen = false
-      this.render()
+      const owner = this.layer.querySelector<HTMLElement>('[aria-expanded="true"]')
+      const inside = this.shadow.activeElement?.closest('.px-engine-options,.px-lang-menu')
+      this.closeMenus()
+      if (inside) owner?.focus({ preventScroll: true })
       return true
     }
     this.dismiss()
@@ -223,6 +283,7 @@ export class TranslateOverlayController {
     return target === this.host || this.host.contains(target) || this.shadow.contains(target)
   }
 
+  /** 只中断当前词或选区的提交，同一句内换词、对比引擎时不重启本机原句任务。 */
   private abortInflight(): void {
     if (!this.activeRequestId) return
     const id = this.activeRequestId
@@ -242,68 +303,93 @@ export class TranslateOverlayController {
   }
 
   private resetComparison(): void {
-    this.selectedEngine = 'native'
+    this.showOriginal = false
+    this.sentenceLookup.clear()
+    this.wordContext.clear()
+    this.loginMessage = ''
+    this.selectedEngine = this.state?.selectionEngine ?? 'native'
     this.engineMenuOpen = false
-    this.engines = null
+    this.catalog.reset()
     this.comparisonCache.clear()
     this.previousEngineResult = null
     this.pinnedResult = null
   }
 
-  private async toggleEngineMenu(): Promise<void> {
-    this.engineMenuOpen = !this.engineMenuOpen
-    this.langMenuOpen = false
+  /** 锁定项只唤起授权，不把选区随登录发送，也不在授权回跳后自动扣费。 */
+  private async login(): Promise<void> {
+    if (this.loginPending) return
+    const snapshot = this.snapshot
+    this.loginPending = true
+    this.loginMessage = ''
     this.render()
-    if (!this.engineMenuOpen) return
-    // 展开时刷新可用项，但不发送任何选中文字。
-    const turn = this.serial
-    const reply = (await chrome.runtime.sendMessage({ type: 'px:cloud-engines' })
-      .catch(() => null)) as { engines?: unknown[] } | null
-    if (turn !== this.serial) return
-    this.engines = Array.isArray(reply?.engines) ? reply.engines.filter(isCloudEngine) : []
-    if (this.engineMenuOpen) this.render()
-  }
-
-  private comparisonKey(): string {
-    return [this.selectedEngine, this.selectedSourceLang, this.selectedTargetLang].join(':')
-  }
-
-  /** 登出或换号时仅清除使用项目 Key 的比较项；不会为补齐结果自动发送文本。 */
-  private discardAccountResults(): void {
-    const locked = usesProjectTranslationKey(this.selectedEngine)
-    if (locked) {
-      this.abortInflight()
-      this.serial++
-      this.selectedEngine = 'native'
-      this.errorMessage = ''
-      this.phase = this.lastSuccess ? 'result' : 'trigger'
-    }
-    for (const [key, item] of this.comparisonCache) {
-      if (usesProjectTranslationKey(item.provider)) this.comparisonCache.delete(key)
-    }
-    if (usesProjectTranslationKey(this.pinnedResult?.provider)) this.pinnedResult = null
-    if (usesProjectTranslationKey(this.previousEngineResult?.provider)) this.previousEngineResult = null
-    if (usesProjectTranslationKey(this.copiedResult?.provider)) this.clearCopy()
-    if (usesProjectTranslationKey(this.lastSuccess?.provider)) {
-      this.lastSuccess = this.comparisonCache.get(this.comparisonKey()) ?? null
-      this.savedVocab = null
-      this.translatedSourceChoice = this.selectedSourceLang
-      if (!this.lastSuccess && this.phase !== 'loading') this.phase = 'trigger'
-      if (this.lastSuccess) void this.refreshBookmark(this.lastSuccess, this.serial)
+    try {
+      const result = await chrome.runtime.sendMessage({ type: 'px:platform-login', ocrId: this.ocr?.id })
+      if (snapshot !== this.snapshot) return
+      if (result?.ok) {
+        // 仅持 activeTab 的截图页也要更新登录状态，不能只等全站广播。
+        const res = await chrome.runtime.sendMessage({
+          type: 'px:get-site-state', origin: location.origin, host: location.host,
+        })
+        if (snapshot === this.snapshot && res?.state) this.updateState(res.state)
+      } else if (!result?.cancelled) {
+        this.loginMessage = result?.message || '登录已失效，请重新登录。'
+      }
+    } catch {
+      if (snapshot === this.snapshot) this.loginMessage = '连接平行线登录服务失败，请稍后重试。'
+    } finally {
+      this.loginPending = false
+      if (snapshot === this.snapshot && this.phase !== 'ocr-edit') this.render()
     }
   }
 
-  private chooseEngine(engine: ComparisonEngine): void {
-    if (usesProjectTranslationKey(engine) && !cloudAuthScope(this.state?.account ?? null)) return
-    this.engineMenuOpen = false
-    this.selectedEngine = engine
-    // 返回已译引擎只读卡片内缓存；新引擎必须由用户再次点击确认。
-    const cached = this.comparisonCache.get(this.comparisonKey())
-    if (cached && cached !== this.lastSuccess) void this.acceptResult(cached, this.serial, this.selectedSourceLang)
-    else {
-      if (this.lastSuccess) this.phase = 'result'
+  /** 单击就是本次提交。作废旧请求后切换；重复点当前项不重新计费。 */
+  private chooseEngine(engine: ComparisonEngine, locked = false): void {
+    if (!this.state || !this.snapshot) return
+    this.engineMenuOpen = this.langMenuOpen = false
+    this.loginMessage = ''
+    if (locked || (vocabProvider(engine) === 'platform' && !this.state.account)) {
+      void this.login()
+      return
+    }
+    if (this.selectedEngine === engine) {
       this.render()
+      return
     }
+    this.serial++
+    this.abortInflight()
+    this.selectedEngine = engine
+    void this.submitTranslation()
+  }
+
+  /** 同一句内切词沿用位置和所选引擎，关闭或换账号后不再保留结果。 */
+  private lookupWord(next: SelectionSnapshot | undefined, cached?: TranslateSuccessPayload): void {
+    const snapshot = this.snapshot
+    if (!snapshot || !next || !this.state || next.sourceSentence !== snapshot.sourceSentence) return
+    this.closeMenus()
+    const key = (item: SelectionSnapshot) => lookupKey(item, this.selectedEngine, this.selectedSourceLang, this.selectedTargetLang)
+    if (cached && this.comparisonCache.get(key(next)) !== cached) return
+    if (key(next) === key(snapshot)) {
+      this.snapshot = next
+      this.render()
+      return
+    }
+    this.serial++
+    this.abortInflight()
+    this.snapshot = next
+    this.lastSuccess = this.previousEngineResult = this.pinnedResult = null
+    this.savedVocab = null
+    this.copyError = false
+    if (cached) void this.acceptResult(cached, this.serial, this.selectedSourceLang)
+    else void this.submitTranslation()
+  }
+
+  private picker(compact: boolean): HTMLElement {
+    return renderEnginePicker({
+      state: this.state!, selected: this.selectedEngine, catalog: this.catalog, ocrId: this.ocr?.id,
+      open: this.engineMenuOpen, compact,
+      onToggle: () => { this.engineMenuOpen = !this.engineMenuOpen; this.langMenuOpen = false; this.render() },
+      onSelect: (engine, locked) => this.chooseEngine(engine, locked),
+    })
   }
 
   private async acceptResult(
@@ -311,31 +397,55 @@ export class TranslateOverlayController {
   ): Promise<void> {
     if (!this.state) return
     const prior = this.lastSuccess
-    if (this.state.provider === 'native' && prior && prior.provider !== result.provider) {
+    if (prior && prior.provider !== result.provider) {
       this.previousEngineResult = prior.targetLang === result.targetLang &&
         this.translatedSourceChoice === sourceChoice ? prior : null
     } else if (prior && (prior.targetLang !== result.targetLang || this.translatedSourceChoice !== sourceChoice)) {
       this.previousEngineResult = null
     }
+    const sentence = this.snapshot?.sourceSentence
+    const sentenceLang = sentence && sourceChoice === 'auto'
+      ? detectSourceLanguage(sentence, this.snapshot?.sentenceHint ?? this.snapshot?.languageHint ?? this.resultSource(result))
+      : this.resultSource(result)
+    if (sentence && result.dictionary && sentence !== this.snapshot?.text) {
+      this.wordContext.show(sentence, sentenceLang, result.targetLang, () => this.render())
+    }
     this.lastSuccess = result
+    this.errorMessage = ''
     this.translatedSourceChoice = sourceChoice
     this.phase = 'result'
     this.savedVocab = null
-    this.clearCopy()
+    this.copyError = false
     this.render()
     await this.refreshBookmark(result, turn)
   }
 
+  private resultSource(result: TranslateSuccessPayload): string {
+    return result.sourceLang === 'auto' ? this.snapshot?.sourceLang ?? 'auto' : result.sourceLang
+  }
+
+  private bookContext(result: TranslateSuccessPayload) {
+    const provider = vocabProvider(result.provider)
+    return { provider, billingContext: this.state!.contexts[provider], ocrId: this.ocr?.id }
+  }
+
+  /** 仅刷新当前已出结果的词卡或译文卡，截图编辑和在途翻译不重绘。 */
+  recheckBookmark(): void {
+    if (this.phase === 'result' && this.lastSuccess) void this.refreshBookmark(this.lastSuccess, this.serial)
+  }
+
   private async refreshBookmark(result: TranslateSuccessPayload, turn: number): Promise<void> {
-    if (!this.state || !result.dictionary) return
+    if (!this.state || !this.snapshot) return
     const check = (await chrome.runtime.sendMessage({
-      type: 'px:vocab-check', billingContext: this.state.billingContext,
-      word: result.dictionary.word, sourceLang: result.sourceLang, targetLang: result.targetLang,
+      type: 'px:vocab-check', ...this.bookContext(result),
+      word: this.snapshot.text, sourceLang: this.resultSource(result), targetLang: result.targetLang,
     }).catch(() => null)) as { ok?: boolean; item?: BookmarkState | null } | null
-    if (turn === this.serial && result === this.lastSuccess && check?.ok && check.item) {
-      this.savedVocab = check.item
-      this.render()
-    }
+    if (turn !== this.serial || result !== this.lastSuccess || this.phase !== 'result' ||
+        !check?.ok || check.item === undefined) return
+    // 返回 null 表示已取消；失败不清掉星标。结果未变时不打断阅读或复制反馈。
+    if (check.item?.id === this.savedVocab?.id && check.item?.sourceSentence === this.savedVocab?.sourceSentence) return
+    this.savedVocab = check.item
+    this.render()
   }
 
   private async submitTranslation(): Promise<void> {
@@ -348,12 +458,14 @@ export class TranslateOverlayController {
     }
     if (this.activeRequestId) return
     const authScope = cloudAuthScope(this.state.account)
-    if (this.state.provider === 'native' && usesProjectTranslationKey(this.selectedEngine) && !authScope) return
-    const comparisonKey = this.comparisonKey()
-    const comparison = this.state.provider === 'native'
-    const cached = comparison ? this.comparisonCache.get(comparisonKey) : undefined
+    if (vocabProvider(this.selectedEngine) === 'platform' && !authScope) return
+    const chosen = this.selectedEngine
+    const cloudEngine = isCloudEngine(chosen) ? chosen : undefined
+    const catalog = this.catalog.load(this.ocr?.id, cloudEngine)
+    const comparisonKey = lookupKey(this.snapshot, chosen, this.selectedSourceLang, this.selectedTargetLang)
+    const cached = this.comparisonCache.get(comparisonKey)
     if (cached) {
-      await this.acceptResult(cached, this.serial, this.selectedSourceLang)
+      await this.acceptResult(cached, ++this.serial, this.selectedSourceLang)
       return
     }
 
@@ -364,16 +476,31 @@ export class TranslateOverlayController {
     this.errorMessage = ''
     this.langMenuOpen = false
     this.engineMenuOpen = false
-    this.clearCopy()
+    this.copyError = false
     this.render()
 
-    const { provider, billingContext } = this.state
-    const cloudEngine = comparison && this.selectedEngine !== 'native' ? this.selectedEngine : null
+    const { billingContext } = this.state
+    const provider = isCloudEngine(chosen) ? 'native' : chosen
+    // 主站返回可用项后才能发送选区；期间点停止、换选区或切引擎都会作废本次请求。
+    if (cloudEngine) {
+      const engines = await catalog
+      if (turn !== this.serial) return
+      if (!engines?.includes(cloudEngine)) {
+        this.activeRequestId = null
+        this.phase = 'error'
+        this.errorMessage = CLOUD_TRANSLATE_UNAVAILABLE
+        this.render()
+        return
+      }
+    }
     const sourceChoice = this.selectedSourceLang
+    const source = sourceChoice === 'auto' ? markedWordLanguage(this.snapshot) : sourceChoice
     const payload = {
       requestId, text: this.snapshot.text, kind: this.snapshot.kind,
-      sourceLang: provider === 'native' ? sourceChoice : this.snapshot.sourceLang,
-      targetLang: this.selectedTargetLang, provider, billingContext,
+      sourceLang: provider === 'native' || source !== 'auto' ? source : this.snapshot.sourceLang,
+      targetLang: this.selectedTargetLang, provider, billingContext: this.state.contexts[provider],
+      ...(provider === 'byok' && source !== 'auto' ? { explicitSource: true } : {}),
+      ...(provider === 'platform' && authScope ? { authScope } : {}),
     }
     // 浏览器模型初装需要主动点击；从浮层直接启动，不绕经后台或外部接口。
     const nativeRequest = provider === 'native' && !cloudEngine ? new AbortController() : null
@@ -383,19 +510,19 @@ export class TranslateOverlayController {
         if (turn !== this.serial) return
         const status = this.layer.querySelector('.px-loading span')
         if (status) status.textContent = message
-      })
+      }, this.wordContext.slot)
       : (await chrome.runtime.sendMessage(cloudEngine ? {
-        type: 'px:cloud-translate',
+        type: 'px:cloud-translate', ocrId: this.ocr?.id,
         payload: {
           engine: cloudEngine, requestId, billingContext, text: payload.text,
           sourceLang: payload.sourceLang, targetLang: payload.targetLang,
           ...(usesProjectTranslationKey(cloudEngine) && authScope ? { cloudAuthScope: authScope } : {}),
           ...(cloudEngine === 'rapidapi' ? {
-            sourceHint: this.lastSuccess?.sourceLang && this.lastSuccess.sourceLang !== 'auto'
+            sourceHint: this.translatedSourceChoice === 'auto' && this.lastSuccess?.sourceLang && this.lastSuccess.sourceLang !== 'auto'
               ? this.lastSuccess.sourceLang : this.snapshot.languageHint,
           } : {}),
         },
-      } : { type: 'px:translate', payload })
+      } : { type: 'px:translate', ocrId: this.ocr?.id, payload })
       .catch(() => ({
         ok: false,
         error: {
@@ -410,8 +537,9 @@ export class TranslateOverlayController {
     this.nativeRequest = null
 
     if (response?.ok && response.data.requestId === requestId && response.data.provider === (cloudEngine ?? provider)) {
-      if (comparison) this.comparisonCache.set(comparisonKey, response.data)
-      await this.acceptResult(response.data, turn, sourceChoice)
+      const result = this.snapshot.kind === 'word' ? asWord(response.data, this.snapshot.text) : response.data
+      this.comparisonCache.set(comparisonKey, result)
+      await this.acceptResult(result, turn, sourceChoice)
       return
     }
 
@@ -429,13 +557,24 @@ export class TranslateOverlayController {
   }
 
   private async toggleBookmark(): Promise<void> {
-    const dict = this.lastSuccess?.dictionary
-    if (!dict || !this.lastSuccess || !this.state) return
+    // 只防止同一结果重复点击；连续查词时，前一笔仍在写入不能吞掉新词的收藏。
+    const turn = this.serial
+    if (!this.lastSuccess || !this.snapshot || !this.state || this.bookmarkTurn === turn) return
+    this.bookmarkTurn = turn
+    try {
+      await this.saveBookmark(this.lastSuccess, this.snapshot)
+    } finally {
+      if (this.bookmarkTurn === turn) this.bookmarkTurn = undefined
+    }
+  }
+
+  private async saveBookmark(result: TranslateSuccessPayload, selection: SelectionSnapshot): Promise<void> {
+    const dict = result.dictionary
     const turn = this.serial
     if (this.savedVocab && !this.canAddSourceSentence()) {
       const id = this.savedVocab.id
       const res = (await chrome.runtime
-        .sendMessage({ type: 'px:vocab-remove', id, billingContext: this.state.billingContext })
+        .sendMessage({ type: 'px:vocab-remove', id, ...this.bookContext(result) })
         .catch(() => null)) as { ok?: boolean } | null
       if (turn === this.serial && res?.ok) {
         this.savedVocab = null
@@ -446,15 +585,15 @@ export class TranslateOverlayController {
     const res = (await chrome.runtime
       .sendMessage({
         type: 'px:vocab-save',
-        billingContext: this.state.billingContext,
+        ...this.bookContext(result),
         item: {
-          word: dict.word,
-          phonetic: dict.phonetic,
-          senses: dict.senses,
-          example: dict.example,
-          sourceSentence: this.snapshot?.sourceSentence,
-          sourceLang: this.lastSuccess.sourceLang,
-          targetLang: this.lastSuccess.targetLang,
+          word: selection.text,
+          phonetic: dict?.phonetic,
+          senses: dict?.senses ?? [{ pos: '', meaning: result.translation }],
+          example: dict?.example,
+          sourceSentence: selection.sourceSentence, wordOffset: selection.wordOffset,
+          sourceLang: this.resultSource(result),
+          targetLang: result.targetLang,
         },
       })
       .catch(() => null)) as { ok?: boolean; item?: BookmarkState } | null
@@ -468,309 +607,182 @@ export class TranslateOverlayController {
     return Boolean(this.savedVocab && !this.savedVocab.sourceSentence && this.snapshot?.sourceSentence)
   }
 
-  private clearCopy(): void {
-    clearTimeout(this.copiedTimer)
-    this.copiedResult = null
-    this.copyError = false
-  }
-
-  private async copyTranslation(result: TranslateSuccessPayload): Promise<void> {
-    const turn = this.serial
-    const scope = cloudAuthScope(this.state?.account ?? null)
-    const isCurrent = () => turn === this.serial &&
-      (!usesProjectTranslationKey(result.provider) || scope === cloudAuthScope(this.state?.account ?? null))
-    try {
-      await navigator.clipboard.writeText(result.translation)
-      if (!isCurrent()) return
-      this.clearCopy()
-      this.copiedResult = result
-      this.copiedTimer = window.setTimeout(() => {
-        this.copiedResult = null
-        this.render()
-      }, 1800)
+  /** 词卡和译文卡共用；按住停止期间请求可能已完成，不能覆盖回包或取消下一次请求。 */
+  private requestControl(): HTMLButtonElement {
+    const id = this.activeRequestId
+    if (!id) return control('重新翻译', '', () => void this.submitTranslation(), '重新翻译', 'px-action-link')
+    return control('停止', '', () => {
+      if (id !== this.activeRequestId) return
+      this.serial++
+      this.wordContext.abort()
+      this.abortInflight()
+      this.phase = 'error'
+      this.errorMessage = '已停止等待。'
       this.render()
-    } catch {
-      if (!isCurrent()) return
-      this.clearCopy()
-      this.copyError = true
-      this.render()
-    }
+    }, '停止', 'px-action-link')
   }
 
   private render(): void {
+    this.afterPress(this.draw)
+  }
+
+  private readonly draw = (): void => {
+    const restore = retainCardFocus(this.shadow)
+    redrawCard(this.layer, () => this.paint())
+    if (this.phase === 'ocr-edit' && this.ocr) focusOcrEditor(this.layer, this.ocr.draft)
+    else restore()
+  }
+
+  private paint(): void {
     this.layer.replaceChildren()
-    if (this.phase === 'idle' || !this.snapshot || !this.state) return
+    const { state, snapshot, lastSuccess: latest } = this
+    if (!state || !snapshot || this.phase === 'idle') return
     if (this.phase === 'ocr-edit' && this.ocr) {
-      const engine = this.state.provider === 'native' ? this.selectedEngine : this.state.provider
       const panel = renderOcrEditor({
         draft: this.ocr.draft, dark: this.useDarkTheme(),
-        serviceName: PROVIDER_LABELS[engine], external: engine !== 'native',
-        targetLanguage: this.selectedTargetLang,
-        onClose: () => this.dismiss(), onTranslate: (text, target) => this.submitOcr(text, target),
+        serviceName: PROVIDER_LABELS[this.selectedEngine], external: this.selectedEngine !== 'native',
+        sourceLanguage: this.selectedSourceLang, targetLanguage: this.selectedTargetLang,
+        onClose: () => this.dismiss(), onTranslate: (draft, source, target) => this.submitOcr(draft, source, target),
       })
       this.layer.append(panel)
-      positionFloatingBox(panel, this.snapshot, false)
+      this.placement.enableDrag(panel, () => this.closeMenus())
+      this.placement.place(panel, snapshot, null)
       return
     }
-
     if (this.phase === 'trigger') {
-      const wrap = document.createElement('div')
-      wrap.className = 'px-trigger-wrap'
-
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.className = 'px-trigger-btn'
-      const actionText = this.state.provider === 'native'
-        ? this.snapshot.kind === 'word' ? '查词' : '翻译'
-        : this.snapshot.kind === 'word' ? 'AI 查词' : 'AI 翻译'
-      btn.innerHTML = `${ICON_SPARKLE}<span>${actionText}</span>`
-      btn.addEventListener('click', (e) => {
-        if (!e.isTrusted) return
-        e.preventDefault()
-        e.stopPropagation()
+      const wrap = trigger(state, this.selectedEngine, snapshot.kind === 'word', () => {
+        if (this.phase !== 'trigger' || this.snapshot !== snapshot) return
+        // 网页可能在按下和点击间就地改字或隐藏文字，光比对 Range 无法察觉。
+        if (!snapshot.range || !matchesSelection(snapshot.range)) return this.dismiss()
+        const current = readCurrentSelection(this.host, snapshot.range.commonAncestorContainer.getRootNode())
+        if (!current || current.text !== snapshot.text || current.overflow !== snapshot.overflow) return this.dismiss()
+        this.unwatchSelection?.()
+        this.unwatchSelection = undefined
+        this.snapshot = current
         void this.submitTranslation()
       })
-
-      wrap.append(btn)
-      if (this.state.provider !== 'native') {
-        const hint = document.createElement('div')
-        hint.className = 'px-trigger-hint'
-        const feeText = this.state.provider === 'byok'
-          ? `${this.state.byok.host || '自有 API'} · 服务商计费`
-          : this.state.account?.displayName
-            ? `扣除 ${this.state.account.displayName} 的本人额度`
-            : '使用平行线额度'
-        hint.textContent = `仅发送选中文字 · ${feeText}`
-        wrap.append(hint)
-      }
       this.layer.append(wrap)
-      positionFloatingBox(wrap, this.snapshot, true)
+      positionTrigger(wrap, snapshot)
       return
     }
 
     const card = document.createElement('section')
-    card.className = `px-card${this.useDarkTheme() ? ' dark' : ''}`
+    card.className = 'px-card' + (this.useDarkTheme() ? ' dark' : '')
     card.setAttribute('role', 'dialog')
     card.setAttribute('aria-label', '平行线翻译')
-
-    // 顶部栏
-    const head = document.createElement('div')
-    head.className = 'px-card-head'
-    const native = this.state.provider === 'native'
-    const sourceBadge = document.createElement('div')
-    sourceBadge.className = 'px-source'
-    const sourceName = PROVIDER_LABELS[this.state.provider]
-    sourceBadge.innerHTML = `${ICON_SPARKLE}<span>${sourceName}</span>`
-
-    const headRight = document.createElement('div')
-    headRight.className = 'px-head-right'
-
-    const srcLabel = languageLabel(native
-      ? this.selectedSourceLang === 'auto' ? this.lastSuccess?.sourceLang || 'auto' : this.selectedSourceLang
-      : this.snapshot.sourceLang)
-    const tgtLabel = languageLabel(this.selectedTargetLang)
-    const langBtn = document.createElement('button')
-    langBtn.type = 'button'
-    langBtn.className = 'px-lang-btn'
-    langBtn.setAttribute('aria-expanded', String(this.langMenuOpen))
-    langBtn.disabled = this.phase === 'loading'
-    langBtn.innerHTML = `<span></span>${ICON_CHEVRON_DOWN}`
-    langBtn.firstElementChild!.textContent = `${srcLabel} → ${tgtLabel}`
-    langBtn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      this.engineMenuOpen = false
-      this.langMenuOpen = !this.langMenuOpen
-      this.render()
-    })
-
-    const sep = document.createElement('span')
-    sep.className = 'px-head-sep'
-
-    const closeBtn = document.createElement('button')
-    closeBtn.type = 'button'
-    closeBtn.className = 'px-icon-btn'
-    closeBtn.setAttribute('aria-label', '关闭翻译浮层')
-    closeBtn.innerHTML = ICON_CLOSE
-    closeBtn.addEventListener('click', () => this.dismiss())
-
-    headRight.append(langBtn, sep, closeBtn)
-
-    if (this.langMenuOpen) {
-      headRight.append(renderLanguageMenu({
-        allowSource: native, source: this.selectedSourceLang, target: this.selectedTargetLang,
-        onSource: (code) => {
-          if (code !== this.selectedSourceLang) this.pinnedResult = null
-          this.selectedSourceLang = code
-          this.langMenuOpen = false
-          this.render()
-        },
-        onTarget: (code) => {
-          // 切换语种只改变选择，旧译文保留，确认后才再发。
-          if (code !== this.selectedTargetLang) this.pinnedResult = null
-          this.selectedTargetLang = code
-          this.langMenuOpen = false
-          this.render()
-        },
-      }))
-    }
-
-    head.append(native ? renderEnginePicker({
-      selected: this.selectedEngine, enabled: this.engines, open: this.engineMenuOpen,
-      busy: this.phase === 'loading', signedIn: Boolean(cloudAuthScope(this.state.account)),
-      onToggle: () => void this.toggleEngineMenu(), onSelect: (engine) => this.chooseEngine(engine),
-    }) : sourceBadge, headRight)
-
-    // 主体区
-    const body = document.createElement('div')
-    body.className = 'px-card-body'
-    const pendingRelang =
-      this.lastSuccess !== null && (this.lastSuccess.targetLang !== this.selectedTargetLang ||
-        (native && this.selectedSourceLang !== this.translatedSourceChoice))
-    const pendingEngine = native && (this.lastSuccess?.provider ?? 'native') !== this.selectedEngine
-    const cloudChoice = native && this.selectedEngine !== 'native' ? this.selectedEngine : null
-    const pending = pendingEngine || pendingRelang
-
-    if (this.phase === 'loading') {
-      const loading = document.createElement('div')
-      loading.className = 'px-loading'
-      loading.innerHTML = `${ICON_CLOCK}<span>正在翻译...</span>`
-      body.append(loading)
-    } else if (this.phase === 'error') {
-      const err = document.createElement('div')
-      err.className = 'px-error'
-      err.textContent = this.errorMessage
-      body.append(err)
-    } else if (pending && cloudChoice) {
-      // 先说明实际接收原文的服务，确认按钮是本轮唯一发送入口。
-      const notice = document.createElement('p')
-      notice.className = 'px-engine-notice'
-      notice.textContent = `确认后，仅将选中文字发送给 ${PROVIDER_LABELS[cloudChoice]}。`
-      body.append(notice)
-    }
-    if (this.copyError) {
-      const notice = document.createElement('div')
-      notice.className = 'px-error'
-      notice.setAttribute('role', 'status')
-      notice.textContent = '复制失败，请手动选中译文复制。'
-      body.append(notice)
-    }
-    const plainResult = this.renderResults(body, pending, pendingRelang)
-
-    // 底部栏
-    const foot = document.createElement('div')
-    foot.className = 'px-card-foot'
-
-    if (this.phase === 'loading') {
-      const stopBtn = document.createElement('button')
-      stopBtn.type = 'button'
-      stopBtn.className = 'px-action-link'
-      stopBtn.textContent = '停止'
-      stopBtn.addEventListener('click', () => {
-        this.serial++
-        this.abortInflight()
-        this.phase = this.lastSuccess ? 'result' : 'error'
-        this.errorMessage = this.lastSuccess ? '' : '已停止等待。'
+    const relang = latest && (latest.targetLang !== this.selectedTargetLang ||
+      this.translatedSourceChoice !== this.selectedSourceLang)
+    const saved = this.savedVocab
+    const origin = this.sentenceLookup.original(snapshot, this.comparisonCache, this.selectedEngine,
+      this.selectedSourceLang, this.selectedTargetLang)
+    const current = this.phase === 'result' && latest?.provider === this.selectedEngine && !relang
+    const actions = {
+      otherIsCurrent: current && latest !== this.pinnedResult,
+      // 语种菜单描述下一次请求，所保留的旧译文和释义仍按上一次的语言方向标注。
+      previousLabel: relang ? '上一版 · ' + languageLabel(this.resultSource(latest)) + ' → ' + languageLabel(latest.targetLang) : '上一条',
+      sourceOwner: this.ocr?.draft ?? snapshot, table: snapshot.table, formatting: snapshot.formatting,
+      wordOffset: snapshot.wordOffset, fixed: this.pinnedResult,
+      // 点回固定引擎时保留刚才的另一份结果；收藏和朗读仍只针对当前选择。
+      other: this.pinnedResult && latest === this.pinnedResult ? this.previousEngineResult : latest,
+      onCompare: () => {
+        this.pinnedResult = this.pinnedResult ? null : this.previousEngineResult ?? latest
         this.render()
-      })
-      foot.append(stopBtn)
-    } else if (pending) {
-      const reBtn = document.createElement('button')
-      reBtn.type = 'button'
-      reBtn.className = 'px-primary-btn'
-      const label = cloudChoice ? '确认翻译'
-        : native ? '重新翻译' : '译成' + languageLabel(this.selectedTargetLang)
-      reBtn.innerHTML = `${ICON_SPARKLE}<span>${label}</span>`
-      reBtn.addEventListener('click', event => { if (event.isTrusted) void this.submitTranslation() })
-      foot.append(reBtn)
-    } else if (this.phase === 'error') {
-      const retryBtn = document.createElement('button')
-      retryBtn.type = 'button'
-      retryBtn.className = 'px-action-link'
-      retryBtn.textContent = '重新翻译'
-      retryBtn.addEventListener('click', event => { if (event.isTrusted) void this.submitTranslation() })
-      foot.append(retryBtn)
-    } else if (this.lastSuccess && native && !this.pinnedResult) {
-      const pinBtn = document.createElement('button')
-      pinBtn.type = 'button'
-      pinBtn.className = 'px-action-link px-pin-translation'
-      pinBtn.textContent = '固定对照'
-      pinBtn.addEventListener('click', (event) => {
-        if (!event.isTrusted || !this.lastSuccess) return
-        this.pinnedResult = this.lastSuccess
+      },
+      onLookup: (text: string, offset: number) => this.lookupWord(this.sentenceLookup.select(snapshot, text, offset)),
+      returnWord: origin && { text: origin.selection.text, run: () => this.lookupWord(origin.selection, origin.result) },
+      source: snapshot.text, sentence: snapshot.sourceSentence, sentenceTranslation: this.wordContext.translation,
+      sourceLang: latest ? this.resultSource(latest) : snapshot.sourceLang,
+      onCopyState: (failed: boolean) => {
+        if (this.copyError === failed) return
+        this.copyError = failed
         this.render()
-      })
-      foot.append(pinBtn)
+      },
+      saved: !!saved, canAdd: this.canAddSourceSentence(),
+      onBookmark: () => {
+        // 按住星标时其他页面可能已更新词条；旧按钮不能对新状态执行相反操作。
+        if (saved === this.savedVocab && latest === this.lastSuccess) void this.toggleBookmark()
+      },
     }
-    if (plainResult && this.lastSuccess) {
-      foot.append(renderCopyAction(
-        this.lastSuccess, this.copiedResult === this.lastSuccess, result => void this.copyTranslation(result),
-      ))
-    }
-    if (this.ocr?.edited && this.phase !== 'loading') {
-      const edit = document.createElement('button')
-      edit.type = 'button'
-      edit.className = 'px-action-link px-ocr-edit'
-      edit.textContent = '修改原文'
-      edit.addEventListener('click', (event) => {
-        if (!event.isTrusted) return
-        this.phase = 'ocr-edit'
+    const loading = this.phase === 'loading'
+    const languages = {
+      source: this.selectedSourceLang, target: this.selectedTargetLang, busy: loading, open: this.langMenuOpen,
+      detected: relang ? undefined : latest?.sourceLang,
+      onToggle: () => { this.engineMenuOpen = false; this.langMenuOpen = !this.langMenuOpen; this.render() },
+      onLanguage: (from: string, to: string) => {
+        if (from !== this.selectedSourceLang || to !== this.selectedTargetLang) {
+          this.wordContext.abort()
+          this.pinnedResult = this.previousEngineResult = null
+          this.selectedSourceLang = from
+          this.selectedTargetLang = to
+        }
+        this.langMenuOpen = false
         this.render()
-      })
-      foot.prepend(edit)
+      },
     }
-
-    card.append(head, body)
-    if (foot.childElementCount) card.append(foot)
-    this.layer.append(card)
-    positionFloatingBox(card, this.snapshot, false, this.subtitleArea)
-  }
-
-  /** 保持固定译文在上，不把失败、换语种或旧回包当成新的对照结果。 */
-  private renderResults(body: HTMLElement, pending: boolean, relang: boolean): boolean {
-    const latest = this.lastSuccess
-    if (!latest) return false
-    const outdated = pending || this.phase !== 'result'
-    const fixed = this.pinnedResult
-    const reference = !outdated ? this.previousEngineResult : null
-    const content = document.createElement('div')
-    if (latest.dictionary && !outdated) {
-      renderDictionaryBody(content, latest.dictionary, {
-        isSaved: Boolean(this.savedVocab),
-        canAddSentence: this.canAddSourceSentence(),
-        sourceSentence: this.snapshot?.sourceSentence,
-        onToggleBookmark: () => void this.toggleBookmark(),
-      })
+    if (current && latest?.dictionary) {
+      const { head, body, foot } = dictionary(latest, actions, this.picker(true), () => this.dismiss(),
+        () => this.chooseEngine('platform', !state.account), Boolean(state.account))
+      attachLanguages(head, languages)
+      status(body, false, '', this.copyError)
+      card.append(head, body, foot)
+    } else if (latest?.dictionary || (this.sentenceLookup.active && snapshot.sourceSentence && !latest)) {
+      const { head, body, foot, feedback } = pendingWord(
+        actions, this.selectedEngine, this.picker(true), () => this.dismiss(), this.requestControl(),
+      )
+      attachLanguages(head, languages)
+      status(feedback, loading, this.errorMessage, this.copyError)
+      card.append(head, body, foot)
     } else {
-      content.className = 'px-translation'
-      content.textContent = latest.translation
+      const head = toolbar({
+        languages, pinned: this.keepOpen, showOriginal: this.showOriginal,
+        onOriginal: () => { this.showOriginal = !this.showOriginal; this.copyError = false; this.render() },
+        onPin: () => {
+          this.keepOpen = !this.keepOpen
+          if (this.keepOpen) this.placement.pin(card)
+          else {
+            this.placement.unpin()
+            this.reposition()
+          }
+          this.render()
+        },
+        onClose: () => this.dismiss(),
+      })
+      const body = document.createElement('div')
+      body.className = 'px-card-body px-reading'
+      const foot = document.createElement('div')
+      foot.className = 'px-card-foot'
+      const fixed = this.pinnedResult
+      if (this.showOriginal) originalText(body, actions, current && latest && !fixed ? latest : undefined)
+      // 切换时保留正文原位；失败提示位于两条对照结果之前，不拆开结果组。
+      const switching = loading && !!latest
+      status(switching ? foot : body, loading, this.errorMessage, this.copyError)
+      if (switching && !fixed) body.classList.add('px-waiting')
+      translationPair(body, foot, actions, switching && !relang)
+      if (!current) {
+        foot.append(this.requestControl())
+        if (fixed) foot.append(compareAction(actions))
+      } else if (latest) {
+        textTools(foot, latest, actions)
+      }
+      if (this.ocr && 'position' in this.ocr.draft && !loading) {
+        foot.prepend(control('修改原文', '', () => {
+          this.phase = 'ocr-edit'
+          this.copyError = false
+          this.render()
+        }, '修改原文', 'px-action-link'))
+      }
+      card.append(head, this.picker(false), body, foot)
     }
-    if (!fixed && !reference && !outdated) {
-      body.append(content)
-      return true
+
+    if (this.loginMessage || (this.loginPending && !state.account)) {
+      const feedback = document.createElement('div')
+      feedback.className = 'px-loading'
+      feedback.setAttribute('role', 'status')
+      feedback.textContent = this.loginMessage || '正在登录…'
+      card.append(feedback)
     }
-    const label = (result: TranslateSuccessPayload) => PROVIDER_LABELS[result.provider]
-    const copy = (result: TranslateSuccessPayload) => void this.copyTranslation(result)
-    if (fixed) {
-      body.append(renderTranslationPanel(fixed, {
-        role: 'fixed', label: `固定 · ${label(fixed)}`, copied: this.copiedResult === fixed,
-        content: fixed === latest ? content : undefined, onCopy: copy,
-        onUnpin: () => { this.pinnedResult = null; this.render() },
-      }))
-    }
-    if (latest !== fixed) {
-      const name = relang ? `上一版 · ${languageLabel(latest.targetLang)} · ${label(latest)}`
-        : `${outdated ? '上一条' : '当前'} · ${label(latest)}`
-      body.append(renderTranslationPanel(latest, {
-        role: outdated ? 'previous' : 'current', label: name,
-        content, copied: this.copiedResult === latest, onCopy: copy,
-      }))
-    }
-    if (!fixed && reference && reference !== latest) {
-      body.append(renderTranslationPanel(reference, {
-        role: 'previous', label: `上一条 · ${label(reference)}`,
-        copied: this.copiedResult === reference, onCopy: copy,
-      }))
-    }
-    return false
+    this.layer.append(card)
+    this.placement.enableDrag(card, () => this.closeMenus())
+    this.placement.place(card, snapshot, this.subtitleArea)
   }
 }

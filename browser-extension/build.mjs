@@ -56,7 +56,11 @@ async function add(target, bytes) {
 // 静态资源
 await add('manifest.json', manifestBytes)
 await add('popup.html', await readFile(join(here, 'popup/popup.html')))
-await add('popup.css', await readFile(join(here, 'popup/popup.css')))
+// MV3 弹窗不开放内联样式，直接打入本地 CSS 资产。
+await add('popup.css', Buffer.concat([
+  await readFile(join(here, 'shared/engine-tabs.css')),
+  await readFile(join(here, 'popup/popup.css')),
+]))
 await add('LICENSE-UPSTREAM-MIT.txt', await readFile(join(here, 'LICENSE-UPSTREAM-MIT.txt')))
 await add('icon.png', await readFile(join(here, '../public/pingx-icon-96.png')))
 await add('ocr/offscreen.html', await readFile(join(here, 'ocr/offscreen.html')))
@@ -75,6 +79,7 @@ for (const entry of entries) {
   const result = await esbuild.build({
     entryPoints: [join(here, entry.in)],
     bundle: true,
+    loader: { '.css': 'text' },
     write: false,
     format: entry.format,
     target: ['chrome106'],

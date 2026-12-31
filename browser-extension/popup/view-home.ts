@@ -1,165 +1,167 @@
-import {
-  ICON_BOOKMARK_OUTLINE,
-  ICON_CHEVRON_RIGHT,
-  ICON_CLOSE,
-  ICON_GEAR,
-  ICON_GLOBE,
-  ICON_SPARKLE,
-  ICON_SUBTITLE,
-  ICON_USER,
-} from '../shared/icons.js'
-import { languageLabel } from '../shared/languages.js'
-import { PROVIDER_LABELS } from '../shared/providers.js'
-import type { SiteRuntimeState, VideoSubtitleProbe } from '../shared/types.js'
+import { ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CLOSE, ICON_GEAR, ICON_USER } from '../shared/icons.js'
+import { BOOK, CC, SWAP, TRAY } from '../shared/reading-icons.js'
+import { TARGET_LANGUAGES } from '../shared/languages.js'
+import { isCloudEngine, usesProjectTranslationKey } from '../shared/providers.js'
+import type { ComparisonEngine, SiteRuntimeState, TranslateSettings, VideoSubtitleProbe } from '../shared/types.js'
+import { installCardKeys, retainCardFocus } from '../content/card-keyboard.js'
+import { changePair } from '../content/language-menu.js'
+import { EngineCatalog, renderEnginePicker } from '../content/engine-picker.js'
 import { renderScreenshotEntry } from './screenshot-entry.js'
+import { siteSwitch } from './view-onboarding.js'
 
 export interface HomeViewProps {
+  afterPress: (draw: () => void) => void
   state: SiteRuntimeState
   canUseSite: boolean
-  vocabCount: number
   videoProbe: VideoSubtitleProbe | null
   onToggleSite: (enabled: boolean) => Promise<void>
+  onApply: (patch: Partial<TranslateSettings>) => Promise<void>
   onOpenSettings: () => void
+  onOpenByok: () => void
   onOpenAccount: () => void
-  onOpenVocab: () => void
+  onOpenVocab: (engine: ComparisonEngine) => void
   onOpenSubtitle: () => void
   onOpenCapture: () => void
-  onScreenshot?: () => Promise<void>
-  screenshotError: string
+  onLogin: () => Promise<void>
+  onScreenshot: () => Promise<void>
+  actionError: string
   onClose: () => void
 }
 
+function action(label: string, html: string, fn: () => void) {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.setAttribute('aria-label', label)
+  btn.title = label
+  btn.innerHTML = html
+  btn.addEventListener('click', e => { if (e.isTrusted) fn() })
+  return btn
+}
+
+/** 调整默认语种只影响下次翻译，自动检测时以英语和简中为常用交换对。 */
+function languagePair({ state, onApply }: HomeViewProps) {
+  const row = document.createElement('div')
+  row.className = 'home-pair'
+  // 连续改两端或交换时，以面板刚选中的完整语言对为准，不能沿用打开面板时的旧值。
+  let { sourceLang, targetLang } = state
+  const apply = (side: 'source' | 'target', value: string) => {
+    const [from, to] = changePair(sourceLang, targetLang, side, value)
+    source.select.value = sourceLang = from
+    target.select.value = targetLang = to
+    void onApply({ sourceLang, targetLang })
+  }
+  const lang = (source: boolean) => {
+    const select = document.createElement('select')
+    select.setAttribute('aria-label', source ? '原文语言' : '默认译成')
+    if (source) select.add(new Option('自动检测', 'auto'))
+    for (const { code, label } of TARGET_LANGUAGES) select.add(new Option(label, code))
+    select.value = source ? state.sourceLang : state.targetLang
+    select.addEventListener('change', () => apply(source ? 'source' : 'target', select.value))
+    const wrap = document.createElement('div')
+    wrap.innerHTML = ICON_CHEVRON_DOWN
+    wrap.append(select)
+    return { wrap, select }
+  }
+  const source = lang(true), target = lang(false)
+  const swap = action('交换语言', SWAP, () => apply('source', targetLang))
+  row.append(source.wrap, swap, target.wrap)
+  return row
+}
+
 export function renderHomeView(root: HTMLElement, props: HomeViewProps): void {
-  root.replaceChildren()
-
+  const restoreHome = retainCardFocus(root)
+  const { state, videoProbe } = props
+  const panel = document.createElement('main')
+  panel.className = 'home'
   const head = document.createElement('header')
-  head.className = 'px-head'
-  head.innerHTML = `<img class="px-head-logo" src="icon.png" alt=""><h1 class="px-head-title">平行线翻译</h1>`
-  const closeBtn = document.createElement('button')
-  closeBtn.type = 'button'
-  closeBtn.className = 'px-head-close'
-  closeBtn.setAttribute('aria-label', '关闭弹窗')
-  closeBtn.innerHTML = ICON_CLOSE
-  closeBtn.addEventListener('click', props.onClose)
-  head.append(closeBtn)
+  head.innerHTML = '<img src="icon.png" alt=""><h1>平行线翻译</h1>'
+  head.append(action('翻译设置', ICON_GEAR, props.onOpenSettings), action('关闭弹窗', ICON_CLOSE, props.onClose))
 
-  const body = document.createElement('main')
-  body.className = 'px-body'
-
-  // 当前网站开关行（06A / 06B）
-  const siteRow = document.createElement('div')
-  siteRow.className = 'px-site-row'
-
-  const hostWrap = document.createElement('div')
-  hostWrap.className = 'px-site-host'
-  hostWrap.innerHTML = ICON_GLOBE
-  const hostSpan = document.createElement('span')
-  hostSpan.textContent = props.canUseSite ? props.state.host : '当前页面不支持划词'
-  hostWrap.append(hostSpan)
-
-  const toggle = document.createElement('button')
-  toggle.type = 'button'
-  toggle.className = 'px-switch'
-  toggle.setAttribute('role', 'switch')
-  toggle.setAttribute('aria-checked', String(props.state.siteEnabled))
-  toggle.setAttribute('aria-label', '在此网站启用划词翻译')
-  toggle.disabled = !props.canUseSite
-  toggle.addEventListener('click', () => void props.onToggleSite(!props.state.siteEnabled))
-
-  siteRow.append(hostWrap, toggle)
-
-  const siteSub = document.createElement('p')
-  siteSub.className = 'px-site-sub'
-  if (!props.canUseSite) {
-    siteSub.textContent = '仅支持普通 HTTP/HTTPS 网页，浏览器内置页不注入脚本'
-  } else if (props.state.siteEnabled) {
-    siteSub.textContent = '已允许在此网站显示划词按钮'
-  } else {
-    siteSub.textContent = '开启后将申请当前网站权限，选中文字时显示翻译按钮'
+  const engines = document.createElement('section')
+  engines.className = 'home-engines'
+  const title = document.createElement('div')
+  title.textContent = '默认引擎'
+  engines.append(title)
+  let open = false
+  let choice = 0
+  let selected = state.selectionEngine
+  const catalog = new EngineCatalog(() => {
+    if (panel.isConnected) props.afterPress(drawEngines)
+  })
+  async function choose(key: ComparisonEngine) {
+    const turn = ++choice
+    if ((key === 'platform' || usesProjectTranslationKey(key)) && !state.account) {
+      open = false
+      drawEngines()
+      void props.onLogin()
+      return
+    }
+    if (key === 'byok' && !state.byok.hasKey) return props.onOpenByok()
+    if (key === selected) { open = false; drawEngines(); return }
+    // 列表尚在返回时保留本次点击；离开主面板或改选后不得回写旧偏好。
+    if (isCloudEngine(key) && !(await catalog.load())?.includes(key)) return
+    if (!panel.isConnected || choice !== turn) return
+    // 保存等待期间再点回原引擎也是有效选择；锁定项与尚未核实的服务不进入此状态。
+    selected = key
+    open = false
+    drawEngines()
+    void props.onApply(isCloudEngine(key) ? { provider: 'native', cloudEngine: key } : { provider: key })
   }
-
-  // 当前翻译服务与费用来源
-  const sourceCard = document.createElement('div')
-  sourceCard.className = 'px-source-card'
-  const sourceLeft = document.createElement('div')
-  const sourceTitle = document.createElement('div')
-  sourceTitle.className = 'px-source-title'
-  const sourceName = PROVIDER_LABELS[props.state.provider]
-  sourceTitle.innerHTML = `${ICON_SPARKLE}<span>${sourceName}</span>`
-  const sourceMeta = document.createElement('div')
-  sourceMeta.className = 'px-source-meta'
-  sourceMeta.textContent = `译成${languageLabel(props.state.targetLang)}`
-  sourceLeft.append(sourceTitle, sourceMeta)
-
-  const gearBtn = document.createElement('button')
-  gearBtn.type = 'button'
-  gearBtn.className = 'px-source-gear'
-  gearBtn.setAttribute('aria-label', '打开翻译设置')
-  gearBtn.innerHTML = ICON_GEAR
-  gearBtn.addEventListener('click', props.onOpenSettings)
-  sourceCard.append(sourceLeft, gearBtn)
-
-  body.append(siteRow, siteSub, sourceCard)
-
-  // 06B：仅当检测到可读取字幕轨的视频时才显示「设置 AI 字幕」
-  const hasReadableSubtitles = Boolean(
-    props.canUseSite && props.videoProbe?.hasVideo && props.videoProbe.tracks.length > 0,
-  )
-  if (hasReadableSubtitles) {
-    const subBtn = document.createElement('button')
-    subBtn.type = 'button'
-    subBtn.className = 'px-btn-primary'
-    const label = props.videoProbe?.activeSession ? '管理本次字幕' : '设置字幕翻译'
-    subBtn.innerHTML = `${ICON_SUBTITLE}<span>${label}</span>`
-    subBtn.addEventListener('click', props.onOpenSubtitle)
-    body.append(subBtn)
-  } else {
-    const guide = document.createElement('p')
-    guide.className = 'px-helper-copy'
-    guide.textContent = '在文章里选中单词或句子，点击旁边的蓝色按钮，直接查看释义或译文。'
-    body.append(guide)
+  function drawEngines() {
+    const restore = retainCardFocus(engines)
+    engines.querySelector('.px-engines')?.remove()
+    engines.append(renderEnginePicker({
+      state, selected, catalog, open, preferences: true,
+      onSelect: choose, onToggle: () => { open = !open; drawEngines() },
+    }))
+    restore()
+    // 鼠标打开也要让后续 Esc 能传到菜单；已用键盘聚焦的选项不移动。
+    if (open && !engines.contains(document.activeElement)) engines.querySelector<HTMLElement>('.px-more')?.focus()
   }
+  installCardKeys(engines)
+  engines.addEventListener('keydown', event => {
+    if (!open || event.isComposing || event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    open = false
+    drawEngines()
+    engines.querySelector<HTMLElement>('.px-more')?.focus({ preventScroll: true })
+  })
+  panel.addEventListener('focusin', event => {
+    if (open && event.target instanceof Node && !engines.contains(event.target)) {
+      open = false
+      drawEngines()
+    }
+  })
+  drawEngines()
+  void catalog.load()
+  panel.addEventListener('click', e => {
+    const hit = e.target instanceof Element && e.target.closest('.px-more,.px-engine-options')
+    if (open && !hit) { open = false; drawEngines() }
+  })
 
-  // 生词本 & 翻译设置入口
-  const menu = document.createElement('div')
-  menu.className = 'px-menu-list'
-
-  const vocabRow = document.createElement('button')
-  vocabRow.type = 'button'
-  vocabRow.className = 'px-menu-row'
-  vocabRow.innerHTML = `${ICON_BOOKMARK_OUTLINE}<span>生词本</span><span class="px-menu-row-right"><span>${props.vocabCount} 个词</span>${ICON_CHEVRON_RIGHT}</span>`
-  vocabRow.addEventListener('click', props.onOpenVocab)
-
-  const settingsRow = document.createElement('button')
-  settingsRow.type = 'button'
-  settingsRow.className = 'px-menu-row'
-  settingsRow.innerHTML = `${ICON_GEAR}<span>翻译设置</span><span class="px-menu-row-right">${ICON_CHEVRON_RIGHT}</span>`
-  settingsRow.addEventListener('click', props.onOpenSettings)
-
-  const accountRow = document.createElement('button')
-  accountRow.type = 'button'
-  accountRow.className = 'px-menu-row'
-  const accountLabel = props.state.account ? '平行线账号' : '登录平行线'
-  accountRow.innerHTML = `${ICON_USER}<span>${accountLabel}</span><span class="px-menu-row-right"><span></span>${ICON_CHEVRON_RIGHT}</span>`
-  accountRow.querySelector('.px-menu-row-right span')!.textContent = props.state.account?.displayName || ''
-  accountRow.addEventListener('click', props.onOpenAccount)
-
-  if (props.onScreenshot) menu.append(renderScreenshotEntry(props.onScreenshot, props.screenshotError))
-  menu.append(vocabRow, settingsRow, accountRow)
-  body.append(menu)
-
-  // 底部说明 + 保留的旧网页采集入口（绝不阻塞翻译流程）
-  const foot = document.createElement('div')
-  foot.className = 'px-foot-bar'
-  const note = document.createElement('span')
-  note.textContent = props.state.provider === 'native' ? '选中不发送，点击才翻译' : '选中不扣费，点击才翻译'
-  const captureLink = document.createElement('button')
-  captureLink.type = 'button'
-  captureLink.className = 'px-text-link'
-  captureLink.textContent = '网页采集'
-  captureLink.addEventListener('click', props.onOpenCapture)
-  foot.append(note, captureLink)
-  body.append(foot)
-
-  root.append(head, body)
+  const tools = document.createElement('nav')
+  const subs = action(videoProbe?.activeSession ? '管理本次字幕' : '字幕翻译',
+    `<span class="home-glyph">${CC}</span>${videoProbe?.activeSession ? '管理字幕' : '字幕翻译'}`,
+    props.onOpenSubtitle)
+  const vocab = action('生词本', `<span class="home-glyph">${BOOK}</span>生词本`, () => props.onOpenVocab(selected))
+  tools.append(renderScreenshotEntry(props.onScreenshot), subs, vocab)
+  const foot = document.createElement('footer')
+  const account = action(state.account ? '平行线账号' : '登录平行线',
+    `<span class="home-avatar">${ICON_USER}</span><span></span>${ICON_CHEVRON_RIGHT}`, state.account ? props.onOpenAccount : props.onLogin)
+  const display = state.account?.displayName
+  if (display) account.firstElementChild!.textContent = Array.from(display)[0]
+  account.children[1].textContent = display || '登录平行线'
+  foot.append(account, action('网页采集', TRAY + '网页采集', props.onOpenCapture))
+  panel.append(head, siteSwitch(state, props.canUseSite, props.onToggleSite), languagePair(props), engines, tools)
+  if (props.actionError) {
+    const error = document.createElement('p')
+    error.className = 'px-err-inline'
+    error.setAttribute('role', 'status')
+    error.textContent = props.actionError
+    panel.append(error)
+  }
+  panel.append(foot)
+  root.replaceChildren(panel)
+  restoreHome()
 }

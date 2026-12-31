@@ -1,4 +1,4 @@
-import { LANGUAGE_PAIR_HINT, TARGET_LANGUAGES, utf8ByteLength } from '../shared/languages.js'
+import { LANGUAGE_PAIR_HINT, selectionLanguageHint, TARGET_LANGUAGES, utf8ByteLength } from '../shared/languages.js'
 import type { TranslateWorkerResponse } from '../shared/messages.js'
 import {
   CLOUD_TRANSLATE_UNAVAILABLE, INDEX_BILLING_LABEL, isCloudEngine, PLATFORM_RELOGIN_LABEL,
@@ -17,15 +17,33 @@ function normalizeSource(code: string | undefined): string {
   return languages.has(language) ? language : ''
 }
 
-/** 打开引擎菜单时才查询启用项，接口不接收原文、站点或账号。 */
-export async function listCloudEngines(): Promise<CloudEngine[]> {
+// 只在后台内存短暂复用同一主站的公开列表；不缓存选区、账号、失败或翻译结果。
+let catalog: { origin: string; expires: number; engines: CloudEngine[] } | undefined
+const pending = new Map<string, Promise<CloudEngine[] | null>>()
+
+/** 主面板与多张浮窗并发查询时共享同一请求，主站始终负责实际调用权限。 */
+export async function listCloudEngines(): Promise<CloudEngine[] | null> {
   const origin = await getPlatformOrigin()
+  if (catalog?.origin === origin && catalog.expires > Date.now()) return catalog.engines
+  const existing = pending.get(origin)
+  if (existing) return existing
+  const request = fetchCatalog(origin).finally(() => pending.delete(origin))
+  pending.set(origin, request)
+  return request
+}
+
+async function fetchCatalog(origin: string): Promise<CloudEngine[] | null> {
   const response = await fetch(origin + PATH + '/providers', {
     credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(2500),
   }).catch(() => null)
-  if (!response?.ok) return []
+  if (!response?.ok) return null
   const data: unknown = await response.json().catch(() => null)
-  return Array.isArray(data) ? data.filter(isCloudEngine) : []
+  if (!Array.isArray(data)) return null
+  const engines = [...new Set(data.filter(isCloudEngine))]
+  // 只有服务端明确返回空数组才代表没有启用的引擎。连接失败和异常响应可手动刷新。
+  if (data.length && !engines.length) return null
+  catalog = { origin, expires: Date.now() + 30_000, engines }
+  return engines
 }
 
 /** 只发送显式提交的文本和语种，用后台请求连到配有厂商凭据的服务端。 */
@@ -58,7 +76,7 @@ export async function runCloudTranslation(
     if (engine === 'rapidapi' && source === 'auto') {
       const detected = await chrome.i18n.detectLanguage(text.slice(0, 1024))
       source = normalizeSource(detected.isReliable ? detected.languages[0]?.language : undefined) ||
-        normalizeSource(payload.sourceHint)
+        normalizeSource(selectionLanguageHint(text, payload.sourceHint))
     }
     if (engine === 'rapidapi' && (!source || source === targetLang)) {
       return { ok: false, error: { requestId, code: 'language_unavailable', message: LANGUAGE_PAIR_HINT } }

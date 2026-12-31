@@ -5,8 +5,9 @@ import type {
   TranslateSettings,
   VocabItem,
 } from './types.js'
-import { normalizeWordKey } from './languages.js'
-import { normalizeVocabSentence } from './vocab-context.js'
+import { isCloudEngine } from './providers.js'
+import { TARGET_LANGUAGES, normalizeWordKey } from './languages.js'
+import { normalizeVocabSentence, vocabWordRange } from './vocab-context.js'
 
 const SETTINGS_KEY = 'px_translate_settings_v1'
 const SITES_KEY = 'px_translate_sites_v1'
@@ -32,7 +33,7 @@ export const DEFAULT_SETTINGS: TranslateSettings = {
     baseUrl: '',
     model: '',
   },
-  onboardingDone: false,
+  sourceLang: 'auto',
 }
 
 export function extractOriginSafe(urlStr: string): string {
@@ -59,7 +60,8 @@ export async function getSettings(): Promise<TranslateSettings> {
       baseUrl: typeof raw?.byok?.baseUrl === 'string' ? raw.byok.baseUrl : '',
       model: typeof raw?.byok?.model === 'string' ? raw.byok.model : '',
     },
-    onboardingDone: Boolean(raw?.onboardingDone),
+    cloudEngine: isCloudEngine(raw?.cloudEngine) ? raw.cloudEngine : undefined,
+    sourceLang: TARGET_LANGUAGES.find(lang => lang.code === raw?.sourceLang)?.code ?? 'auto',
     byokRevision: raw?.byokRevision,
   }
 }
@@ -69,8 +71,11 @@ export async function saveSettings(patch: Partial<TranslateSettings>): Promise<T
   const next: TranslateSettings = {
     ...current,
     ...patch,
+    // 设置页明确切回本机或 AI 时，也要清掉先前选作默认的常规云引擎。
+    cloudEngine: patch.provider ? patch.cloudEngine : current.cloudEngine,
     byok: patch.byok ? { ...current.byok, ...patch.byok } : current.byok,
   }
+  if (next.sourceLang === next.targetLang) next.sourceLang = 'auto'
   await chrome.storage.local.set({ [SETTINGS_KEY]: next })
   return next
 }
@@ -207,25 +212,36 @@ export async function listVocab(identityScope: string | null): Promise<VocabItem
     .sort((a, b) => b.savedAt - a.savedAt)
 }
 
+/** 保留旧词条的归一化键；同键且含制表符时，再按实际行列比较，避免空列位置被折叠。 */
+function matchesVocabText(saved: VocabItem, word: string, normalized: string): boolean {
+  if (saved.normalizedWord !== normalized) return false
+  if (!saved.word.includes('\t') && !word.includes('\t')) return true
+  const layout = (value: string) => value.split(/\r?\n/).map(row =>
+    row.split('\t').map(normalizeWordKey).join('\t')).join('\n')
+  return layout(saved.word) === layout(word)
+}
+
 export async function saveVocabItem(
   item: Omit<VocabItem, 'id' | 'normalizedWord' | 'savedAt'> & { savedAt?: number },
 ): Promise<{ item: VocabItem; created: boolean }> {
   const data = await chrome.storage.local.get(VOCAB_KEY)
   const all = Array.isArray(data[VOCAB_KEY]) ? (data[VOCAB_KEY] as VocabItem[]) : []
   const normalizedWord = normalizeWordKey(item.word)
-  const { sourceSentence, ...fields } = item
+  const { sourceSentence, wordOffset, ...fields } = item
   const sentence = normalizeVocabSentence(sourceSentence)
+  const range = vocabWordRange(sentence, item.word, wordOffset)
   const existing = all.find(
     (v) =>
       v.identityScope === item.identityScope &&
       v.sourceLang === item.sourceLang &&
       v.targetLang === item.targetLang &&
-      v.normalizedWord === normalizedWord,
+      matchesVocabText(v, item.word, normalizedWord),
   )
   if (existing) {
     // 显式补存旧词条时仅填空白原句，保留 ID、收藏时间及已经保存的原句。
     if (!existing.sourceSentence && sentence) {
       existing.sourceSentence = sentence
+      if (range) existing.wordOffset = range.start
       await chrome.storage.local.set({ [VOCAB_KEY]: all })
     }
     return { item: existing, created: false }
@@ -233,6 +249,7 @@ export async function saveVocabItem(
   const createdItem: VocabItem = {
     ...fields,
     ...(sentence ? { sourceSentence: sentence } : {}),
+    ...(range ? { wordOffset: range.start } : {}),
     id: crypto.randomUUID(),
     normalizedWord,
     savedAt: item.savedAt ?? Date.now(),
@@ -267,7 +284,7 @@ export async function restoreVocabItem(
   if (all.some((v) => v.id === item.id)) return true
   // 另一标签页已重新收藏时，不能通过撤销再写入重复词条。
   if (all.some(v => v.identityScope === identityScope && v.sourceLang === item.sourceLang &&
-      v.targetLang === item.targetLang && v.normalizedWord === item.normalizedWord)) return false
+      v.targetLang === item.targetLang && matchesVocabText(v, item.word, item.normalizedWord))) return false
   all.unshift(item)
   await chrome.storage.local.set({ [VOCAB_KEY]: all })
   return true
@@ -285,9 +302,9 @@ export async function findVocabMatch(
   return (
     items.find(
       (v) =>
-        v.normalizedWord === normalized &&
         v.sourceLang === sourceLang &&
-        v.targetLang === targetLang,
+        v.targetLang === targetLang &&
+        matchesVocabText(v, word, normalized),
     ) ?? null
   )
 }

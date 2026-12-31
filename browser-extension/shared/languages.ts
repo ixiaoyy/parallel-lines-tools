@@ -35,19 +35,58 @@ export function languageLabel(code: string): string {
   return matched ? matched.label : code.toUpperCase()
 }
 
-/** 纯本机轻量语种识别，仅用于界面显示与提示，不发起模型请求。 */
-export function detectSourceLanguage(text: string): string {
-  const sample = text.trim()
-  if (!sample) return 'auto'
-  const hiraganaKatakana = (sample.match(/[\u3040-\u30ff]/g) ?? []).length
-  if (hiraganaKatakana >= 2) return 'ja'
-  const hangul = (sample.match(/[\uac00-\ud7af]/g) ?? []).length
-  if (hangul >= 2) return 'ko'
-  const cjk = (sample.match(/[\u4e00-\u9fff]/g) ?? []).length
-  const latin = (sample.match(/[A-Za-z]/g) ?? []).length
-  if (cjk > 0 && cjk >= latin) return 'zh-CN'
-  if (latin >= 2) return 'en'
-  return 'auto'
+/** 仅在自动识别缺少可靠结果时使用。页面语言可能只描述外壳，不代表选区的书写系统。 */
+export function selectionLanguageHint(text: string, hint = ''): string {
+  const sample = text.trim().slice(0, 1024)
+  if (!sample) return ''
+  const page = hint.trim().toLowerCase().replaceAll('_', '-')
+  const base = page.split('-')[0]
+  const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(sample)
+  const hangul = /\p{Script=Hangul}/u.test(sample)
+  const han = (sample.match(/\p{Script=Han}/gu) ?? []).length
+  const latin = (sample.match(/\p{Script=Latin}/gu) ?? []).length
+  if (kana && !hangul) return 'ja'
+  if (hangul && !kana) return 'ko'
+  if (han && han >= latin) {
+    // 纯汉字无法区分日文与简繁体，优先保留相容的站点或字幕标注。
+    if (base === 'ja' || base === 'ko') return base
+    if (base === 'zh' && /-(?:tw|hk|mo|hant)(?:-|$)/.test(page)) return 'zh-TW'
+    return 'zh-CN'
+  }
+  if (latin && !kana && !hangul) {
+    if (base && base !== 'auto' && base !== 'und') {
+      try {
+        if (new Intl.Locale(page).maximize().script === 'Latn') return base
+      } catch {
+        // 非标准 lang 不作为识别结果，仍可按选中文字判断。
+      }
+    }
+    return 'en'
+  }
+  return base === 'auto' || base === 'und' ? '' : page
+}
+
+/** 仅把扩展支持的语言代码带入 AI 参数；不把页面的原始 lang 传给模型。 */
+export function detectSourceLanguage(text: string, hint = ''): string {
+  const code = selectionLanguageHint(text, hint)
+  return TARGET_LANGUAGES.find(item => item.code === code)?.code ?? 'auto'
+}
+
+/** 语种未声明或标注异常时沿用浏览器默认的分段规则。 */
+export function vocabularySegmenter(
+  language: string, granularity: 'sentence' | 'word',
+): Intl.Segmenter {
+  try {
+    return new Intl.Segmenter(language && language !== 'auto' ? language : undefined, { granularity })
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return new Intl.Segmenter(undefined, { granularity })
+  }
+}
+
+/** 拉丁词保留原有重音、撇号及常见连字符，不把破折号或数字范围当作词的一部分。 */
+export function isLatinWord(text: string): boolean {
+  return /^\p{Script=Latin}[\p{Script=Latin}\p{M}'’\u2010\u2011-]*$/u.test(text)
 }
 
 /**
@@ -55,17 +94,29 @@ export function detectSourceLanguage(text: string): string {
  * 单个英文/拉丁词（或极短固定短语，如 1-2 个词且无句末标点）展示「AI 查词」；
  * 长短语或句子展示「AI 翻译」。
  */
-export function classifySelection(text: string): LookupKind {
+export function classifySelection(text: string, language = 'auto'): LookupKind {
   const trimmed = text.trim()
   if (!trimmed || trimmed.includes('\n') || trimmed.length > 36) {
     return 'translate'
   }
   if (/[.!?。！？；;:,，]/.test(trimmed)) return 'translate'
-  // 单个英文/拉丁词（允许连字符和撇号，例如 earshot, self-hosted, don't）
-  if (/^\p{Script=Latin}[\p{Script=Latin}'’-]*(?: +\p{Script=Latin}[\p{Script=Latin}'’-]*)?$/u.test(trimmed)) return 'word'
+  // 排版用的不换行空格与普通词间空格采用相同规则，不修改实际提交文本。
+  const words = trimmed.split(/[ \u00a0\u202f]+/u)
+  if (words.length <= 2 && words.every(isLatinWord)) return 'word'
+  // 汉字之间没有天然空格。只接受分词器完整覆盖的单个短词，不将多词短句误作词典请求。
+  if (/\p{Script=Han}/u.test(trimmed) &&
+      /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]{1,10}$/u.test(trimmed)) {
+    const first = vocabularySegmenter(language, 'word').segment(trimmed).containing(0)
+    return first?.isWordLike && first.segment === trimmed ? 'word' : 'translate'
+  }
   // 日语/韩语单个词（短于 10 字符且不含空格）
   if (/^[\u3040-\u30ff\uac00-\ud7af]{2,10}$/.test(trimmed)) return 'word'
   return 'translate'
+}
+
+/** 制表符分列的正文保留引擎实际返回的边界空列，不根据原文补造缺列。普通译文沿用去空白规则。 */
+export function selectionTranslation(source: string, output: string): string {
+  return source.includes('\t') && output.includes('\t') ? output : output.trim()
 }
 
 export function normalizeWordKey(word: string): string {

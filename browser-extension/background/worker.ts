@@ -3,10 +3,10 @@ import { runByokSubtitleBatch, runByokTranslate } from './byok-client.js'
 import { listCloudEngines, runCloudTranslation } from './cloud-client.js'
 import { ensureValidPlatformToken, launchPlatformLogin, revokePlatformLogin } from './platform-auth.js'
 import { runPlatformSubtitleBatch, runPlatformTranslate } from './platform-client.js'
-import { armScreenshot, cancelScreenshot, captureAndRecognize, watchScreenshotTab } from './screenshot-ocr.js'
+import { armScreenshot, cancelScreenshot, captureAndRecognize, isScreenshotEditor, watchScreenshotTab } from './screenshot-ocr.js'
 import {
   hasOriginPermission,
-  injectContentScriptIfNeeded,
+  syncOpenSiteTabs,
   syncDynamicContentScripts,
 } from './site-permissions.js'
 import { extractByokHost } from '../shared/messages.js'
@@ -46,10 +46,15 @@ function abortPlatformRequests(): void {
   for (const task of inflight.values()) if (task.usesPlatformAccount) task.controller.abort()
 }
 
+/** 浏览器重启可能只留下偏好。未登录时划词、字幕、词本和计费上下文都应使用本机。 */
+function activeProvider(settings: TranslateSettings, account: PlatformAccount | null) {
+  return settings.provider === 'platform' && !account ? 'native' : settings.provider
+}
+
 /** 绑定用户看到的服务与扣费主体，不能用旧卡片把请求改投另一个账号。 */
-function billingContext(settings: TranslateSettings, account: PlatformAccount | null): string {
-  if (settings.provider === 'native') return 'native:local'
-  return settings.provider === 'platform'
+function billingContext(settings: TranslateSettings, account: PlatformAccount | null, provider = activeProvider(settings, account)): string {
+  if (provider === 'native') return 'native:local'
+  return provider === 'platform'
     ? 'platform:' + (account?.sub ?? '')
     : JSON.stringify(['byok', settings.byok.baseUrl, settings.byok.model, settings.byokRevision])
 }
@@ -58,7 +63,7 @@ function isFromPopup(sender: chrome.runtime.MessageSender): boolean {
   return sender.url === chrome.runtime.getURL('popup.html')
 }
 
-async function isAuthorizedContentSender(sender: chrome.runtime.MessageSender): Promise<boolean> {
+async function isAuthorizedContentSender(sender: chrome.runtime.MessageSender, ocrId?: string): Promise<boolean> {
   if (isFromPopup(sender)) return true
   if (sender.frameId !== 0 || !sender.tab?.url) return false
   let origin = ''
@@ -69,6 +74,7 @@ async function isAuthorizedContentSender(sender: chrome.runtime.MessageSender): 
   } catch {
     return false
   }
+  if (ocrId) return isScreenshotEditor(ocrId, sender)
   const [sites, permitted] = await Promise.all([getEnabledSites(), hasOriginPermission(origin)])
   return Boolean(sites[origin]?.enabled && permitted)
 }
@@ -86,10 +92,10 @@ async function buildSiteState(origin: string, host: string): Promise<SiteRuntime
   const byokHost = extractByokHost(settings.byok.baseUrl)
   const hasKey = Boolean(apiKey)
   const byokReady = Boolean(byokHost && settings.byok.model.trim() && hasKey)
-  const platformReady = Boolean(account)
+  const provider = activeProvider(settings, account)
   const billingLabel =
-    settings.provider === 'native' ? NATIVE_BILLING_LABEL :
-      settings.provider === 'byok'
+    provider === 'native' ? NATIVE_BILLING_LABEL :
+      provider === 'byok'
       ? byokHost
         ? `${byokHost} · 服务商计费`
         : '自有 API · 服务商计费'
@@ -97,17 +103,28 @@ async function buildSiteState(origin: string, host: string): Promise<SiteRuntime
         ? `${account.displayName} · 本人额度`
         : '使用本人额度'
 
+  const cloud = settings.cloudEngine
+  // 浏览器重启可能已清除会话。无有效身份时仍可点击本机翻译。
+  const preferred = settings.provider === 'native' && cloud ? cloud : settings.provider
+  const locked = !account && (preferred === 'platform' || usesProjectTranslationKey(preferred))
+  const selectionEngine = locked ? 'native' : preferred
   return {
+    selectionEngine, sourceLang: settings.sourceLang,
+    contexts: {
+      native: billingContext(settings, account, 'native'),
+      byok: billingContext(settings, account, 'byok'),
+      platform: billingContext(settings, account, 'platform'),
+    },
     billingContext: billingContext(settings, account),
     origin,
     host,
     siteEnabled,
     hasPermission,
-    provider: settings.provider,
+    provider,
     targetLang: settings.targetLang,
     theme: settings.theme,
     billingLabel,
-    providerReady: settings.provider === 'native' || (settings.provider === 'byok' ? byokReady : platformReady),
+    providerReady: provider !== 'byok' || byokReady,
     account,
     byok: {
       baseUrl: settings.byok.baseUrl,
@@ -116,7 +133,7 @@ async function buildSiteState(origin: string, host: string): Promise<SiteRuntime
       host: byokHost,
       boundOrigin,
     },
-    identityScope: resolveIdentityScope(settings.provider, account),
+    identityScope: resolveIdentityScope(provider, account),
   }
 }
 
@@ -134,6 +151,26 @@ async function broadcastStateToTabs(): Promise<void> {
   }
 }
 
+// 只记录近期实际核对过星标的标签与文档，不在后台缓存词或原句。后台休眠后由页面重新聚焦时补查。
+const vocabReaders = new Map<number, { documentId: string; scope: string }>()
+chrome.tabs.onRemoved.addListener(tabId => vocabReaders.delete(tabId))
+
+/** 只向同一词本的其他文档发送无正文的失效通知，不等待回查，避免与词本串行队列相互等待。 */
+function notifyVocabChange(scope: string, sender: chrome.runtime.MessageSender): void {
+  for (const [tabId, reader] of vocabReaders) {
+    if (reader.scope !== scope || reader.documentId === sender.documentId) continue
+    void chrome.tabs.sendMessage(tabId, { type: 'px:vocab-changed' }, { documentId: reader.documentId })
+      .catch(() => null)
+      .then(reply => {
+        // 原卡片关闭、文档导航或标签已关闭时移除旧登记，不删除刚切换的新卡片。
+        if (!reply?.ok && vocabReaders.get(tabId) === reader) vocabReaders.delete(tabId)
+      })
+  }
+}
+
+// 关闭弹窗不会打断授权；多个入口同时点击时只保留一个登录窗口。
+let pendingLogin: ReturnType<typeof launchPlatformLogin> | undefined
+
 async function handleTranslateMessage(msg: WorkerMessage, sender: chrome.runtime.MessageSender) {
   switch (msg.type) {
     case 'px:get-site-state':
@@ -145,13 +182,7 @@ async function handleTranslateMessage(msg: WorkerMessage, sender: chrome.runtime
       await setSiteEnabledState(msg.origin, msg.host, msg.enabled)
       await syncDynamicContentScripts()
       const state = await buildSiteState(msg.origin, msg.host)
-      if (msg.tabId) {
-        if (msg.enabled && state.hasPermission) {
-          await injectContentScriptIfNeeded(msg.tabId)
-        }
-      }
-      // 页面已加载时注销动态脚本不会移除旧监听；同站其他标签也必须停止接收选区。
-      await broadcastStateToTabs()
+      await syncOpenSiteTabs(state, msg.tabId)
       return { ok: true, state }
     }
 
@@ -161,6 +192,10 @@ async function handleTranslateMessage(msg: WorkerMessage, sender: chrome.runtime
       const nextBaseUrl = msg.settings.byok?.baseUrl ?? prev.byok.baseUrl
       const prevOrigin = extractOriginSafe(prev.byok.baseUrl)
       const nextOrigin = extractOriginSafe(nextBaseUrl)
+      if (msg.settings.provider === 'platform' && !await getPlatformAccount()) return { ok: false }
+      if (msg.settings.provider === 'native' && msg.settings.cloudEngine &&
+          (!isCloudEngine(msg.settings.cloudEngine) ||
+            (usesProjectTranslationKey(msg.settings.cloudEngine) && !await getPlatformAccount()))) return { ok: false }
       if ((msg.settings.provider && msg.settings.provider !== prev.provider) ||
           msg.settings.byok || msg.clearApiKey || msg.apiKey) {
         for (const task of inflight.values()) task.controller.abort()
@@ -183,227 +218,200 @@ async function handleTranslateMessage(msg: WorkerMessage, sender: chrome.runtime
     }
 
     case 'px:platform-login': {
-      if (!isFromPopup(sender)) return { ok: false, message: '仅允许在扩展弹窗内登录。' }
-      const result = await launchPlatformLogin()
-      if (result.ok) {
-        // 登录只解锁权限，不切换用户当前选择的翻译服务。
-        await saveSettings({ onboardingDone: true })
+      if (!isFromPopup(sender)) {
+        if (!await isAuthorizedContentSender(sender, msg.ocrId)) return { ok: false }
+        const [active] = await chrome.tabs.query({ active: true, currentWindow: true })
+        if (!active?.id || active.id !== sender.tab?.id || active.url !== sender.url) return { ok: false }
       }
-      return result
+      const account = await getPlatformAccount()
+      if (account) return { ok: true, account }
+      pendingLogin ??= launchPlatformLogin(resetLockedDefault).finally(() => { pendingLogin = undefined })
+      return pendingLogin
     }
 
     case 'px:platform-logout': {
       if (!isFromPopup(sender)) return { ok: false }
       abortPlatformRequests()
       // 如果正在用平台 AI，退出即回到能直接用的本机模式，不自动发起翻译。
-      if ((await getSettings()).provider === 'platform') await saveSettings({ provider: 'native' })
+      const settings = await getSettings()
+      if (settings.provider === 'platform' || usesProjectTranslationKey(settings.cloudEngine)) {
+        await saveSettings({ provider: 'native' })
+      }
       const revokeStatus = await revokePlatformLogin()
       return { ok: true, ...revokeStatus }
     }
 
     case 'px:abort-request': {
-      const task = inflight.get(msg.requestId)
-      if (task) {
-        task.controller.abort()
-        inflight.delete(msg.requestId)
-      }
+      // 请求在自己的 finally 中释放编号，避免旧任务结束前同号任务被重复登记。
+      inflight.get(msg.requestId)?.controller.abort()
       return { ok: true }
     }
 
     case 'px:screenshot-start':
-      return isFromPopup(sender) ? armScreenshot(msg.tabId) : { ok: false }
+      return isFromPopup(sender) ? armScreenshot(msg.tabId, msg.origin, msg.preferChinese === true) : { ok: false }
 
     case 'px:screenshot-cancel':
-      cancelScreenshot(msg.id, sender)
+      await cancelScreenshot(msg.id, sender)
       return { ok: true }
 
     case 'px:screenshot-capture':
-      if (isFromPopup(sender) || !await isAuthorizedContentSender(sender)) return { kind: 'capture-failed' }
+      // 截图不依赖整站权限；captureAndRecognize 单独校验弹窗签发的任务、标签、文档和视口。
+      if (isFromPopup(sender)) return { kind: 'capture-failed' }
       return captureAndRecognize(msg.id, msg.rect, msg.viewport, sender)
 
     case 'px:cloud-engines': {
-      if (isFromPopup(sender) || !(await isAuthorizedContentSender(sender))) return { ok: false }
-      return { ok: true, engines: await listCloudEngines() }
+      if (!await isAuthorizedContentSender(sender, msg.ocrId)) return { ok: false }
+      const engines = await listCloudEngines()
+      return engines === null ? { ok: false } : { ok: true, engines }
     }
 
-    case 'px:cloud-translate': {
-      const { payload } = msg
-      const failure = { ok: false, error: {
-        requestId: payload.requestId, code: 'upstream_error', message: CLOUD_TRANSLATE_UNAVAILABLE,
-      } }
-      const tabId = sender.tab?.id
-      if (isFromPopup(sender) || tabId === undefined || !isCloudEngine(payload.engine) ||
-          inflight.has(payload.requestId) || inflightTabTranslate.has(tabId)) return failure
-      const controller = new AbortController()
-      const usesPlatformAccount = usesProjectTranslationKey(payload.engine)
-      inflight.set(payload.requestId, { controller, usesPlatformAccount })
-      inflightTabTranslate.set(tabId, payload.requestId)
-      try {
-        const [authorized, settings] = await Promise.all([isAuthorizedContentSender(sender), getSettings()])
-        // 只有主动确认的本机选区能对比；对需要登录的服务绑定该次确认所见账号。
-        if (controller.signal.aborted || !authorized || settings.provider !== 'native' ||
-            payload.billingContext !== billingContext(settings, null)) return failure
-        if (!usesPlatformAccount) return await runCloudTranslation(payload, controller.signal)
-        const loginRequired = { ok: false, error: {
-          requestId: payload.requestId, code: 'auth_required', message: PLATFORM_RELOGIN_LABEL,
-        } }
-        if (!payload.cloudAuthScope ||
-            payload.cloudAuthScope !== cloudAuthScope(await getPlatformAccount())) return loginRequired
-        const token = await ensureValidPlatformToken()
-        const current = await getPlatformSessionSecrets()
-        if (!token || controller.signal.aborted || current.token !== token ||
-            cloudAuthScope(current.account) !== payload.cloudAuthScope) return loginRequired
-        const result = await runCloudTranslation(payload, controller.signal, token)
-        if (!result.ok && result.error.code === 'auth_required' &&
-            (await getPlatformSessionSecrets()).token === token) await clearPlatformSession()
-        return result
-      } finally {
-        if (inflight.get(payload.requestId)?.controller === controller) inflight.delete(payload.requestId)
-        if (inflightTabTranslate.get(tabId) === payload.requestId) inflightTabTranslate.delete(tabId)
-      }
-    }
-
+    case 'px:cloud-translate':
     case 'px:translate': {
-      if (!(await isAuthorizedContentSender(sender))) {
-        return {
-          ok: false,
-          error: {
-            requestId: msg.payload.requestId,
-            code: 'auth_required',
-            message: '当前网站未启用划词翻译。',
-          },
-        }
-      }
-      const { payload } = msg
-      if (isFromPopup(sender)) return { ok: false }
-      const trimmed = payload.text.trim()
-      if (!trimmed) {
-        return {
-          ok: false,
-          error: { requestId: payload.requestId, code: 'too_long', message: '未检测到可翻译的选中文字。' },
-        }
-      }
-      const [settings, account] = await Promise.all([getSettings(), getPlatformAccount()])
-      const tabKey = sender.tab?.id ?? -1
-      if (inflight.has(payload.requestId) || (tabKey !== -1 && inflightTabTranslate.has(tabKey))) {
-        return {
-          ok: false,
-          error: { requestId: payload.requestId, code: 'aborted', message: '已有翻译请求在进行中。' },
-        }
-      }
-      // 本机翻译只在网页隔离环境中执行，绝不从后台转发给任一收费服务。
-      if (payload.provider === 'native' || settings.provider !== payload.provider ||
-          payload.billingContext !== billingContext(settings, account)) {
-        return {
-          ok: false,
-          error: {
-            requestId: payload.requestId,
-            code: 'auth_required',
-            message: '翻译服务已切换，请重新确认后再翻译。',
-          },
-        }
-      }
+      const { requestId } = msg.payload
+      const tabId = sender.tab?.id
+      const failure = { ok: false, error: {
+        requestId, code: 'upstream_error', message: CLOUD_TRANSLATE_UNAVAILABLE,
+      } }
+      if (isFromPopup(sender) || tabId === undefined || sender.frameId !== 0 || inflight.has(requestId)) return failure
+      // 在首个 await 前登记，快速切换时后一个可信点击接管本标签；旧请求不能清掉新任务。
+      const old = inflightTabTranslate.get(tabId)
+      if (old) inflight.get(old)?.controller.abort()
       const controller = new AbortController()
-      inflight.set(payload.requestId, { controller, usesPlatformAccount: settings.provider === 'platform' })
-      if (tabKey !== -1) inflightTabTranslate.set(tabKey, payload.requestId)
+      const usesPlatformAccount = msg.type === 'px:cloud-translate'
+        ? usesProjectTranslationKey(msg.payload.engine) : msg.payload.provider === 'platform'
+      inflight.set(requestId, { controller, usesPlatformAccount })
+      inflightTabTranslate.set(tabId, requestId)
       try {
+        const [authorized, settings, account] = await Promise.all([
+          isAuthorizedContentSender(sender, msg.ocrId), getSettings(), getPlatformAccount(),
+        ])
+        if (controller.signal.aborted || !authorized || !msg.payload.text.trim()) return failure
+        const loginRequired = { ok: false, error: {
+          requestId, code: 'auth_required', message: PLATFORM_RELOGIN_LABEL,
+        } }
+        const scope = cloudAuthScope(account)
+        if (msg.type === 'px:cloud-translate') {
+          const { payload } = msg
+          if (!isCloudEngine(payload.engine) || payload.billingContext !== billingContext(settings, account)) return failure
+          if (!usesPlatformAccount) return await runCloudTranslation(payload, controller.signal)
+          if (!scope || payload.cloudAuthScope !== scope) return loginRequired
+          const token = await ensureValidPlatformToken()
+          const current = await getPlatformSessionSecrets()
+          if (!token || controller.signal.aborted || current.token !== token ||
+              cloudAuthScope(current.account) !== scope) return loginRequired
+          const result = await runCloudTranslation(payload, controller.signal, token)
+          if (!result.ok && result.error.code === 'auth_required' &&
+              (await getPlatformSessionSecrets()).token === token) await clearPlatformSession()
+          return result
+        }
+
+        // 卡片可临时使用 AI，不写入全局设置；始终核对实际选中的账户或 API 配置版本。
+        const { payload } = msg
+        if (payload.provider === 'native' ||
+            payload.billingContext !== billingContext(settings, account, payload.provider)) return failure
         if (payload.provider === 'byok') {
           const apiKey = await getByokApiKey(settings.byok.baseUrl)
+          if (controller.signal.aborted) return failure
           return await runByokTranslate(settings.byok, apiKey, payload, controller.signal)
         }
+        if (payload.provider !== 'platform' || !scope || scope !== payload.authScope) return loginRequired
         return await runPlatformTranslate(payload, controller.signal)
       } finally {
-        inflight.delete(payload.requestId)
-        if (inflightTabTranslate.get(tabKey) === payload.requestId) inflightTabTranslate.delete(tabKey)
+        inflight.delete(requestId)
+        if (inflightTabTranslate.get(tabId) === requestId) inflightTabTranslate.delete(tabId)
       }
     }
 
     case 'px:subtitle-batch': {
-      if (!(await isAuthorizedContentSender(sender))) {
-        return {
-          ok: false,
-          error: {
-            requestId: msg.payload.requestId,
-            code: 'auth_required',
-            message: '当前网站未启用字幕翻译。',
-          },
-        }
-      }
       const { payload } = msg
+      const { requestId, provider } = payload
       if (isFromPopup(sender)) return { ok: false }
-      const [settings, account] = await Promise.all([getSettings(), getPlatformAccount()])
-      if (inflight.has(payload.requestId)) {
+      if (inflight.has(requestId)) {
         return {
           ok: false,
-          error: { requestId: payload.requestId, code: 'aborted', message: '已有字幕批次在处理中。' },
+          error: { requestId, code: 'aborted', message: '已有字幕批次在处理中。' },
         }
       }
-      if (payload.provider === 'native' || settings.provider !== payload.provider ||
-          payload.billingContext !== billingContext(settings, account)) {
-        return {
-          ok: false,
-          error: {
-            requestId: payload.requestId,
-            code: 'auth_required',
-            message: '翻译服务已切换，已停止当前字幕批次。',
-          },
-        }
-      }
+
+      // 权限、登录与配置读取期间也可能收到停止消息，必须在第一个 await 前登记。
       const controller = new AbortController()
-      inflight.set(payload.requestId, { controller, usesPlatformAccount: settings.provider === 'platform' })
+      const { signal } = controller
+      const stopped = { ok: false, error: { requestId, code: 'aborted', message: '已停止等待。' } }
+      inflight.set(requestId, { controller, usesPlatformAccount: provider === 'platform' })
       try {
-        if (payload.provider === 'byok') {
-          const apiKey = await getByokApiKey(settings.byok.baseUrl)
-          return await runByokSubtitleBatch(settings.byok, apiKey, payload, controller.signal)
+        if (!await isAuthorizedContentSender(sender)) {
+          return {
+            ok: false,
+            error: { requestId, code: 'auth_required', message: '当前网站未启用字幕翻译。' },
+          }
         }
-        return await runPlatformSubtitleBatch(payload, controller.signal)
+        if (signal.aborted) return stopped
+        const [settings, account] = await Promise.all([getSettings(), getPlatformAccount()])
+        if (signal.aborted) return stopped
+        if (provider === 'native' || settings.provider !== provider ||
+            payload.billingContext !== billingContext(settings, account)) {
+          return {
+            ok: false,
+            error: { requestId, code: 'auth_required', message: '翻译服务已切换，已停止当前字幕批次。' },
+          }
+        }
+        if (provider === 'byok') {
+          const apiKey = await getByokApiKey(settings.byok.baseUrl)
+          if (signal.aborted) return stopped
+          return await runByokSubtitleBatch(settings.byok, apiKey, payload, signal)
+        }
+        return await runPlatformSubtitleBatch(payload, signal)
       } finally {
-        inflight.delete(payload.requestId)
+        inflight.delete(requestId)
       }
     }
 
     case 'px:vocab-list': {
       if (!isFromPopup(sender)) return { ok: false, items: [] }
-      const [settings, account] = await Promise.all([getSettings(), getPlatformAccount()])
-      const scope = resolveIdentityScope(settings.provider, account)
+      const scope = resolveIdentityScope(msg.provider, await getPlatformAccount())
       const items = await listVocab(scope)
       return { ok: true, items, identityScope: scope }
     }
 
     case 'px:vocab-check': {
-      if (!(await isAuthorizedContentSender(sender))) return { ok: false, item: null }
+      if (!(await isAuthorizedContentSender(sender, msg.ocrId))) return { ok: false, item: null }
       const [settings, account] = await Promise.all([getSettings(), getPlatformAccount()])
-      const scope = resolveIdentityScope(settings.provider, account)
-      if (msg.billingContext !== billingContext(settings, account)) return { ok: false }
+      const scope = resolveIdentityScope(msg.provider, account)
+      if (msg.billingContext !== billingContext(settings, account, msg.provider)) return { ok: false }
       const match = await findVocabMatch(scope, msg.word, msg.sourceLang, msg.targetLang)
+      if (scope && sender.tab?.id !== undefined && sender.documentId && !isFromPopup(sender)) {
+        vocabReaders.set(sender.tab.id, { documentId: sender.documentId, scope })
+      }
       return { ok: true, item: match }
     }
 
     case 'px:vocab-save': {
-      if (!(await isAuthorizedContentSender(sender))) return { ok: false }
+      if (!(await isAuthorizedContentSender(sender, msg.ocrId))) return { ok: false }
       const [settings, account] = await Promise.all([getSettings(), getPlatformAccount()])
-      const scope = resolveIdentityScope(settings.provider, account)
-      if (!scope || msg.billingContext !== billingContext(settings, account)) {
+      const scope = resolveIdentityScope(msg.provider, account)
+      if (!scope || msg.billingContext !== billingContext(settings, account, msg.provider)) {
         return { ok: false, message: '请先登录平行线，或在设置中使用自己的 API。' }
       }
       const saved = await saveVocabItem({ ...msg.item, identityScope: scope })
+      notifyVocabChange(scope, sender)
       return { ok: true, ...saved }
     }
 
     case 'px:vocab-remove': {
-      if (!(await isAuthorizedContentSender(sender))) return { ok: false }
+      if (!(await isAuthorizedContentSender(sender, msg.ocrId))) return { ok: false }
       const [settings, account] = await Promise.all([getSettings(), getPlatformAccount()])
-      const scope = resolveIdentityScope(settings.provider, account)
-      if (msg.billingContext !== billingContext(settings, account)) return { ok: false }
+      const scope = resolveIdentityScope(msg.provider, account)
+      if (msg.billingContext !== billingContext(settings, account, msg.provider)) return { ok: false }
       const removed = await removeVocabItem(scope, msg.id)
+      if (removed) notifyVocabChange(removed.identityScope, sender)
       return { ok: true, removed }
     }
 
     case 'px:vocab-restore': {
       if (!isFromPopup(sender)) return { ok: false }
-      const [settings, account] = await Promise.all([getSettings(), getPlatformAccount()])
-      const scope = resolveIdentityScope(settings.provider, account)
+      const scope = resolveIdentityScope(msg.provider, await getPlatformAccount())
       const restored = await restoreVocabItem(scope, msg.item)
+      if (restored && scope) notifyVocabChange(scope, sender)
       return { ok: restored }
     }
   }
@@ -411,6 +419,21 @@ async function handleTranslateMessage(msg: WorkerMessage, sender: chrome.runtime
 }
 
 let captureSequence = Promise.resolve()
+let vocabSequence = Promise.resolve()
+let settingsSequence = Promise.resolve()
+
+/** 仅在无会话时清除旧登录专属偏好。与手动修改排在同一队列，避免覆盖刚选的免费服务。 */
+function resetLockedDefault(): Promise<void> {
+  const result = settingsSequence.then(async () => {
+    const settings = await getSettings()
+    if (settings.provider !== 'platform' &&
+        !(settings.provider === 'native' && usesProjectTranslationKey(settings.cloudEngine))) return
+    if (!await getPlatformAccount()) await saveSettings({ provider: 'native' })
+  })
+  // 调用方仍收到本次失败，下一次偏好写入不继承队列的拒绝状态。
+  settingsSequence = result.then(() => undefined, () => undefined)
+  return result
+}
 watchScreenshotTab()
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -421,10 +444,11 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (cloudAuthScope(before) === cloudAuthScope(after)) return
   // 退出、续期失败、换号都同步给已打开的选区，续期本身不丢弃同一账号的译文。
   abortPlatformRequests()
+  for (const [tabId, reader] of vocabReaders) {
+    if (reader.scope.startsWith('platform:')) vocabReaders.delete(tabId)
+  }
   void (async () => {
-    if (!after && (await getSettings()).provider === 'platform' && !await getPlatformAccount()) {
-      await saveSettings({ provider: 'native' })
-    }
+    if (!after) await resetLockedDefault()
     await broadcastStateToTabs()
   })()
 })
@@ -446,9 +470,17 @@ chrome.runtime.onMessage.addListener((data, sender, reply) => {
     return true
   }
   if (typeof record.type === 'string' && record.type.startsWith('px:')) {
-    void handleTranslateMessage(record as WorkerMessage, sender).then(reply, () =>
-      reply({ ok: false }),
-    )
+    // 所有词本共用同一存储数组。按到达顺序执行完整读改写，排队后再核对发送方和当前账号。
+    const vocab = record.type.startsWith('px:vocab-')
+    // 偏好也在同一个存储对象内；连续修改需要按顺序读改写，不能阻塞翻译或词本操作。
+    const settings = record.type === 'px:save-settings'
+    const previous = vocab ? vocabSequence : settings ? settingsSequence : undefined
+    const run = () => handleTranslateMessage(record as WorkerMessage, sender)
+    const result = (previous ? previous.then(run) : run()).catch(() => ({ ok: false }))
+    // 失败仍返回原有失败状态；关闭标签页或一次写入失败不能阻塞下一条操作。
+    if (vocab) vocabSequence = result.then(() => undefined)
+    if (settings) settingsSequence = result.then(() => undefined)
+    void result.then(reply)
     return true
   }
 })

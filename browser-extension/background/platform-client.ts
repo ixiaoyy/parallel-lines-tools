@@ -5,6 +5,7 @@ import type {
   TranslateRequestPayload,
   TranslateSuccessPayload,
 } from '../shared/types.js'
+import { selectionTranslation } from '../shared/languages.js'
 import { clearPlatformSession, getPlatformAccount, getPlatformOrigin, getPlatformSessionSecrets } from '../shared/storage.js'
 import { ensureValidPlatformToken } from './platform-auth.js'
 import { parseDictionaryContent, parseSubtitleBatchContent } from './byok-client.js'
@@ -236,7 +237,8 @@ async function callPlatformTranslateEndpoint(
       error: { requestId, code: 'settlement_unknown', message: '回答中断，未自动重试。' },
     }
   }
-  return { ok: true, content: output.trim() }
+  const content = body.mode === 'translate' && body.text ? selectionTranslation(body.text, output) : output.trim()
+  return { ok: true, content }
 }
 
 export async function runPlatformTranslate(

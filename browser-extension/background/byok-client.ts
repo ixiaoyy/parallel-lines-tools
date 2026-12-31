@@ -7,7 +7,7 @@ import type {
   TranslateRequestPayload,
   TranslateSuccessPayload,
 } from '../shared/types.js'
-import { languageLabel } from '../shared/languages.js'
+import { languageLabel, selectionTranslation, TARGET_LANGUAGES } from '../shared/languages.js'
 import { extractByokHost, normalizeByokOriginPattern } from '../shared/messages.js'
 
 /** 规范化 OpenAI 兼容 Chat Completions 地址，不重复拼接 /v1 或 /chat/completions。 */
@@ -20,12 +20,15 @@ export function resolveCompletionsEndpoint(baseUrl: string): string {
 
 export function buildTranslateMessages(req: TranslateRequestPayload): Array<{ role: string; content: string }> {
   const target = languageLabel(req.targetLang)
+  // 仅将用户选定的内置语言名写进指令；自动检测仍由模型根据本次文本判断。
+  const source = req.explicitSource && TARGET_LANGUAGES.find(item => item.code === req.sourceLang)?.label
+  const direction = source ? `原文语言为${source}。` : ''
   if (req.kind === 'word') {
     return [
       {
         role: 'system',
         content: [
-          `你是一位精准的双语词典与语言助手。请针对用户提供的单个词或短语给出 ${target} 释义。`,
+          `你是一位精准的双语词典与语言助手。${direction}请针对用户提供的单个词或短语给出 ${target} 释义。`,
           '严格输出单个 JSON 对象，不要包含 Markdown 代码块或多余说明，结构如下：',
           '{"word":"原词","phonetic":"可靠国际音标，无可靠音标则为空字符串","senses":[{"pos":"词性缩写如 n. / v. / adj.","meaning":"简洁常用释义"}],"example":{"phrase":"自然简短的常见搭配或短句","translation":"对应的目标语言解释"},"fallbackTranslation":"直接译文"}',
           '只输出可靠内容；例句是 AI 生成的用法示例，不得假设上下文。',
@@ -38,7 +41,7 @@ export function buildTranslateMessages(req: TranslateRequestPayload): Array<{ ro
     {
       role: 'system',
       content: [
-        `你是专业翻译助手。请将用户提供的文本准确、自然地翻译为 ${target}。`,
+        `你是专业翻译助手。${direction}请将用户提供的文本准确、自然地翻译为 ${target}。`,
         '保留原有分段结构；仅输出译文正文，不要添加解释、引号、网址或前缀。',
       ].join('\n'),
     },
@@ -71,6 +74,7 @@ export function parseDictionaryContent(
   const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
   try {
     const parsed = JSON.parse(cleaned) as Record<string, unknown>
+    // 词卡、复制和收藏共用同一组有效义项。保留模型顺序，跳过空义项但不截短结果。
     const sensesRaw = Array.isArray(parsed.senses) ? parsed.senses : []
     const senses = sensesRaw
       .map((entry) => {
@@ -84,7 +88,6 @@ export function parseDictionaryContent(
         return meaning ? { pos, meaning } : null
       })
       .filter((x): x is { pos: string; meaning: string } => Boolean(x))
-      .slice(0, 4)
 
     const phonetic = typeof parsed.phonetic === 'string' ? parsed.phonetic.trim() : ''
     const exampleObj = parsed.example && typeof parsed.example === 'object'
@@ -338,7 +341,7 @@ export async function runByokTranslate(
       targetLang: req.targetLang,
       provider: 'byok',
       billingLabel,
-      translation: result.content.trim(),
+      translation: selectionTranslation(req.text, result.content),
     },
   }
 }

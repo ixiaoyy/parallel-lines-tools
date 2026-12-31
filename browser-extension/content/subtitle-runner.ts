@@ -1,13 +1,12 @@
 import type {
   ActiveSubtitleSession,
-  SubtitleCueInput,
   SubtitleDisplayMode,
   SubtitleSessionConfig,
 } from '../shared/types.js'
 import type { SubtitleBatchWorkerResponse } from '../shared/messages.js'
 import { PROVIDER_LABELS } from '../shared/providers.js'
-import { translateNativeSubtitleBatch } from './native-translator.js'
-import { findVideoById, listReadableTracks, readCuesInWindow } from './subtitle-detector.js'
+import { NativeTranslatorSlot, translateNativeSubtitleBatch } from './native-translator.js'
+import { findVideoById, listReadableTracks, SubtitleCueWindow } from './subtitle-detector.js'
 import { VideoSubtitleOverlay } from './subtitle-overlay.js'
 import type { SubtitleWordArea, SubtitleWordSelection } from './subtitle-words.js'
 
@@ -20,17 +19,18 @@ export class SubtitleSessionRunner {
   private previousTrackMode: TextTrackMode = 'showing'
   private overlay: VideoSubtitleOverlay | null = null
   private session: ActiveSubtitleSession | null = null
-  private cues: SubtitleCueInput[] = []
+  private cues?: SubtitleCueWindow
   private readonly translated = new Map<number, string>()
   private readonly requestedIndices = new Set<number>()
   private readonly failedIndices = new Set<number>()
   private inflightRequestId: string | null = null
   private nativeRequest: AbortController | null = null
+  private readonly nativeSlot = new NativeTranslatorSlot()
   private activeBatch: number[] = []
 
   constructor(private readonly onWord: (
     selection: SubtitleWordSelection, area: SubtitleWordArea, targetLang: string,
-  ) => void) {}
+  ) => void, private readonly onSessionEnd: () => void) {}
 
   containsEventTarget(target: EventTarget | null): boolean {
     return this.overlay?.containsEventTarget(target) ?? false
@@ -70,13 +70,20 @@ export class SubtitleSessionRunner {
     this.requestedIndices.clear()
     this.failedIndices.clear()
     this.activeBatch = []
-    this.cues = readCuesInWindow(matched.track, config.windowStart, config.windowEnd)
+    this.cues = new SubtitleCueWindow(matched.track, config.windowStart, config.windowEnd, config.provider === 'native')
 
     this.overlay = new VideoSubtitleOverlay(video, config.sourceOverride || config.sourceLang, {
       onDisplayModeChange: (mode) => this.setDisplayMode(mode),
       onRetryFailed: () => this.retryFailed(),
       onStop: () => this.stop(),
-      onWord: (selection, area) => this.onWord(selection, area, config.targetLang),
+      // 区分用户手动纠正的语种和轨道自带的提示；混排点词只对后者做自动识别。
+      onWord: (selection, area) => {
+        // 松开时播放器可能已跳到下一句，以真正被点击的字幕为准，云端结果不进本机原句缓存。
+        if (video.seeking) return
+        const localTranslation = config.provider === 'native' && selection.sentence && selection.word !== selection.sentence
+          ? this.overlay?.captionTranslation(selection.sentence) : undefined
+        this.onWord({ ...selection, sourceOverride: config.sourceOverride, localTranslation }, area, config.targetLang)
+      },
     })
     this.overlay.setMeta(
       PROVIDER_LABELS[config.provider],
@@ -85,6 +92,8 @@ export class SubtitleSessionRunner {
 
     video.addEventListener('timeupdate', this.handleTimeUpdate)
     video.addEventListener('seeking', this.handleSeeking)
+    video.addEventListener('seeked', this.refreshDisplay)
+    matched.track.addEventListener('cuechange', this.refreshDisplay)
     video.addEventListener('emptied', this.handleVideoChanged)
     video.addEventListener('ended', this.handleVideoChanged)
     video.textTracks.addEventListener('change', this.handleTrackChange)
@@ -105,7 +114,7 @@ export class SubtitleSessionRunner {
     if (mode === 'original') {
       this.abortInflight()
     }
-    this.renderForTime(this.video?.currentTime ?? 0)
+    this.refreshDisplay()
   }
 
   stop(): void {
@@ -113,21 +122,27 @@ export class SubtitleSessionRunner {
     if (this.video) {
       this.video.removeEventListener('timeupdate', this.handleTimeUpdate)
       this.video.removeEventListener('seeking', this.handleSeeking)
+      this.video.removeEventListener('seeked', this.refreshDisplay)
       this.video.removeEventListener('emptied', this.handleVideoChanged)
       this.video.removeEventListener('ended', this.handleVideoChanged)
       this.video.textTracks.removeEventListener('change', this.handleTrackChange)
       this.video.textTracks.removeEventListener('removetrack', this.handleTrackChange)
     }
     if (this.track) {
+      this.track.removeEventListener('cuechange', this.refreshDisplay)
       // 准确恢复原播放器字幕模式，包括原本为 disabled 的情况
       this.track.mode = this.previousTrackMode
     }
-    this.overlay?.destroy()
-    this.overlay = null
+    if (this.overlay) {
+      this.overlay.destroy()
+      this.overlay = null
+      // 不把旧视频的查词卡和在途查词留给下一个播放器。
+      this.onSessionEnd()
+    }
     this.video = null
     this.track = null
     this.session = null
-    this.cues = []
+    this.cues = undefined
     this.translated.clear()
     this.requestedIndices.clear()
     this.failedIndices.clear()
@@ -143,6 +158,8 @@ export class SubtitleSessionRunner {
   }
 
   private abortInflight(): void {
+    // 切回原字幕或结束会话时，即使没有在途批次也要释放空闲实例。
+    this.nativeSlot.clear()
     if (!this.inflightRequestId) return
     const id = this.inflightRequestId
     this.inflightRequestId = null
@@ -166,6 +183,7 @@ export class SubtitleSessionRunner {
     if (!this.video || !this.track) return
     const tracks = Array.from(this.video.textTracks)
     if (!tracks.includes(this.track) || this.track.mode !== 'hidden') {
+      this.track.removeEventListener('cuechange', this.refreshDisplay)
       this.track = null
       this.stop()
     }
@@ -173,29 +191,27 @@ export class SubtitleSessionRunner {
 
   private handleSeeking = (): void => {
     // 快进/拖动立即丢弃旧显示，防止上一句译文贴给下一句
-    this.overlay?.renderCue(null, null)
+    this.overlay?.clearCues()
+  }
+
+  /** 按字幕边界和拖动落点更新显示，包括暂停下的跳转；不在这些事件中请求翻译。 */
+  private refreshDisplay = (): void => {
+    if (!this.video || this.video.seeking || !this.session) return
+    const now = this.video.currentTime
+    if (now >= this.session.windowEnd) return this.stop()
+    if (this.cues) this.overlay?.renderCues(this.cues.visible(now, this.translated))
   }
 
   private handleTimeUpdate = (): void => {
     if (!this.video || !this.session || !this.track) return
     const now = this.video.currentTime
 
-    // 若字幕轨后来才加载出 cues，重新读取授权时段内的字幕
-    if (this.cues.length === 0) {
-      this.cues = readCuesInWindow(this.track, this.session.windowStart, this.session.windowEnd)
-    }
+    // 轨道可能在开启后才加载；首批就绪后不再重复扫描。
+    this.cues?.loadInitial()
 
-    // 超出确认边界后回到原字幕，绝不自动滚动延长授权窗口
-    if (now >= this.session.windowEnd) {
-      this.stop()
-      return
-    }
-    if (now < this.session.windowStart) {
-      this.overlay?.renderCue(this.readActiveNativeCueText(), null)
-      return
-    }
-
-    this.renderForTime(now)
+    // 授权时段外只显示原字幕，结束时由 refreshDisplay 恢复播放器原轨。
+    this.refreshDisplay()
+    if (!this.session || now < this.session.windowStart) return
 
     // 暂停、仅原字幕模式或已有在途批次时不派发新请求
     if (this.video.paused || this.video.seeking || this.session.displayMode === 'original' ||
@@ -206,44 +222,22 @@ export class SubtitleSessionRunner {
     void this.dispatchNextBatch(now)
   }
 
-  private readActiveNativeCueText(): string | null {
-    const active = this.track?.activeCues
-    if (!active || active.length === 0) return null
-    const parts: string[] = []
-    for (let i = 0; i < active.length; i++) {
-      const cue = active[i] as VTTCue
-      if (typeof cue.text === 'string' && cue.text.trim()) {
-        parts.push(cue.text.replace(/<[^>]+>/g, '').trim())
-      }
-    }
-    return parts.length > 0 ? parts.join(' ') : null
-  }
-
-  private renderForTime(now: number): void {
-    if (!this.overlay) return
-    const current = this.cues.find((c) => now >= c.start && now < c.end)
-    if (!current) {
-      this.overlay.renderCue(null, null)
-      return
-    }
-    const trans = this.translated.get(current.index) ?? null
-    this.overlay.renderCue(current.text, trans)
-  }
-
   private async dispatchNextBatch(currentTime: number, retry = false): Promise<void> {
     if (!this.session || currentTime < this.session.windowStart || currentTime >= this.session.windowEnd) return
     const horizon = Math.min(this.session.windowEnd, currentTime + LOOKAHEAD_SECONDS)
-    const pending = this.cues
-      .filter(
-        (c) => retry ? this.failedIndices.has(c.index) :
-          c.end >= currentTime - 1 &&
-          c.start <= horizon &&
-          !this.translated.has(c.index) &&
-          !this.requestedIndices.has(c.index),
-      )
-      .slice(0, BATCH_SIZE)
-
-    if (pending.length === 0) return
+    if (!this.cues) return
+    if (!this.video?.isConnected || this.video.ownerDocument !== document) return this.stop()
+    const pending = this.cues.pending(currentTime, horizon, BATCH_SIZE, this.requestedIndices,
+      retry ? this.failedIndices : undefined)
+    if (retry) {
+      // 一次只会有一批失败。用户手动重试时移除已经被播放器撤回的条目，不发旧原文。
+      const present = new Set(pending.map(cue => cue.index))
+      for (const index of this.failedIndices) {
+        if (!present.has(index)) this.failedIndices.delete(index)
+      }
+      if (!pending.length) this.overlay?.setFailedCount(0)
+    }
+    if (!pending.length) return
 
     const sessionId = this.session.sessionId
     const requestId = crypto.randomUUID()
@@ -262,7 +256,7 @@ export class SubtitleSessionRunner {
     const response = nativeRequest
       ? await translateNativeSubtitleBatch(payload, nativeRequest.signal, (message) => {
         if (this.inflightRequestId === requestId && message !== '正在翻译…') this.overlay?.setProgress(message)
-      })
+      }, this.nativeSlot)
       : (await chrome.runtime.sendMessage({ type: 'px:subtitle-batch', payload })
         .catch(() => null)) as SubtitleBatchWorkerResponse | null
 
@@ -270,6 +264,8 @@ export class SubtitleSessionRunner {
     this.inflightRequestId = null
     this.nativeRequest = null
     this.activeBatch = []
+    // 批内异常会携带部分成功结果返回。保留这些译文，但补译时重新创建翻译器。
+    if (nativeRequest && (!response?.ok || response.data.missingIndices.length)) this.nativeSlot.clear()
     if (response?.ok && response.data.requestId === requestId && response.data.sessionId === sessionId) {
       for (const item of response.data.items) {
         this.translated.set(item.index, item.translation)
@@ -282,10 +278,7 @@ export class SubtitleSessionRunner {
         }
       }
       this.overlay?.setFailedCount(this.failedIndices.size, nativeRequest ? '本机翻译未完成，请重试或更换翻译服务。' : '')
-      if (this.video && !this.video.seeking && this.video.currentTime >= this.session.windowStart &&
-          this.video.currentTime < this.session.windowEnd) {
-        this.renderForTime(this.video.currentTime)
-      }
+      this.refreshDisplay()
     } else if (response && !response.ok && response.error?.code === 'auth_required') {
       this.stop()
     } else {

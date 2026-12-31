@@ -5,7 +5,7 @@ interface OcrWorker {
   terminate(): Promise<unknown>
 }
 
-async function recognize(crop: string): Promise<OcrResult> {
+async function recognize(crop: string, preferChinese: boolean): Promise<OcrResult> {
   let worker: OcrWorker | undefined
   try {
     const { default: engine } = await import(chrome.runtime.getURL('ocr/tesseract.esm.min.js')) as {
@@ -13,7 +13,9 @@ async function recognize(crop: string): Promise<OcrResult> {
         createWorker(languages: string[], mode: number, options: Record<string, unknown>): Promise<OcrWorker>
       }
     }
-    worker = await engine.createWorker(['eng', 'chi_sim'], 1, {
+    // 简中优先减少汉字间误插空格，仍只识别一次。自动检测与其他语言保持原有优先级。
+    const languages = preferChinese ? ['chi_sim', 'eng'] : ['eng', 'chi_sim']
+    worker = await engine.createWorker(languages, 1, {
       workerPath: chrome.runtime.getURL('ocr/worker.min.js'),
       corePath: chrome.runtime.getURL('ocr'),
       langPath: chrome.runtime.getURL('ocr/models'),
@@ -36,6 +38,6 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id !== chrome.runtime.id || sender.tab || message?.type !== 'ocr:recognize' ||
       typeof message.crop !== 'string') return
   // 图像不离开 OCR 进程，只把纯文本或失败状态交回扩展。
-  void recognize(message.crop).then(reply, () => reply({ kind: 'recognition-failed' }))
+  void recognize(message.crop, message.preferChinese === true).then(reply, () => reply({ kind: 'recognition-failed' }))
   return true
 })

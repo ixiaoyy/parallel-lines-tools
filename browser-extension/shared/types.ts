@@ -3,7 +3,7 @@ export const CLOUD_ENGINES = [
   'indextranslate', 'libretranslate', 'google', 'microsoft', 'rapidapi', 'baidu', 'aliyun', 'youdao',
 ] as const
 export type CloudEngine = typeof CLOUD_ENGINES[number]
-export type ComparisonEngine = 'native' | CloudEngine
+export type ComparisonEngine = ProviderMode | CloudEngine
 export type ThemePreference = 'auto' | 'light' | 'dark'
 export type LookupKind = 'translate' | 'word'
 export type SubtitleDisplayMode = 'bilingual' | 'translated' | 'original'
@@ -34,12 +34,14 @@ export interface PlatformAccount {
 }
 
 export interface TranslateSettings {
+  /** 常规云引擎只作为单次文本的默认值，不改变字幕批处理协议。 */
+  cloudEngine?: CloudEngine
+  sourceLang: string
   byokRevision?: string
   provider: ProviderMode
   targetLang: string
   theme: ThemePreference
   byok: ByokSettings
-  onboardingDone: boolean
 }
 
 export interface EnabledSitesMap {
@@ -57,6 +59,9 @@ export interface TranslateRequestPayload {
   sourceLang: string
   targetLang: string
   provider: ProviderMode
+  /** 自有 API 仅在手动指定或混合语种词卡有明确标记时使用来源语种，不把短词猜测加进指令。 */
+  explicitSource?: boolean
+  authScope?: string
   billingContext: string
 }
 
@@ -88,7 +93,7 @@ export interface TranslateSuccessPayload {
   dictionary?: DictionaryResult
 }
 
-/** 云引擎只比较当前选区，不会改变字幕和长期翻译设置。 */
+/** 浮窗切换仅影响当前选区，不改变默认服务和字幕设置。 */
 export type CloudTranslatePayload =
   Pick<TranslateRequestPayload, 'requestId' | 'text' | 'sourceLang' | 'targetLang' | 'billingContext'> & {
     engine: CloudEngine
@@ -123,6 +128,8 @@ export interface VocabItem {
   senses: DictionarySense[]
   example?: DictionaryExample
   sourceSentence?: string
+  /** 本机原句中所选词的 UTF-16 位置；旧词条可缺失，0 表示句首。 */
+  wordOffset?: number
   sourceLang: string
   targetLang: string
   savedAt: number
@@ -137,12 +144,19 @@ export interface SubtitleTrackInfo {
   cueCount: number
 }
 
-export interface VideoSubtitleProbe {
-  hasVideo: boolean
+/** 只传播放位置和可用轨道等选源信息，不采集视频地址、标题或字幕正文。 */
+export interface SubtitleVideoSource {
   videoId: string
   currentTime: number
   duration: number
   tracks: SubtitleTrackInfo[]
+  position: string
+  playing: boolean
+}
+
+export interface VideoSubtitleProbe extends Omit<SubtitleVideoSource, 'position' | 'playing'> {
+  hasVideo: boolean
+  sources?: SubtitleVideoSource[]
   activeSession?: ActiveSubtitleSession
 }
 
@@ -192,6 +206,9 @@ export interface SubtitleBatchResult {
 }
 
 export interface SiteRuntimeState {
+  selectionEngine: ComparisonEngine
+  sourceLang: string
+  contexts: Record<ProviderMode, string>
   billingContext: string
   origin: string
   host: string

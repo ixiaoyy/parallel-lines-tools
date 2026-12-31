@@ -2,9 +2,13 @@ import type {
   ContentProbeResponse,
   ContentSessionResponse,
 } from '../shared/messages.js'
-import { getSettings } from '../shared/storage.js'
+import { protectPress } from '../shared/interaction.js'
+import { cloudAuthScope, vocabProvider } from '../shared/providers.js'
+import { SESSION_PLATFORM_ACCOUNT, resolveIdentityScope } from '../shared/storage.js'
+import { notices } from '../material.js'
 import { SCREENSHOT_FAILED } from '../shared/screenshot.js'
 import type {
+  PlatformAccount,
   ProviderMode,
   SiteRuntimeState,
   SubtitleDisplayMode,
@@ -15,24 +19,32 @@ import type {
 } from '../shared/types.js'
 import { renderCaptureView } from './view-capture.js'
 import { renderHomeView } from './view-home.js'
-import { renderOnboardingView } from './view-onboarding.js'
 import { renderSettingsView } from './view-settings.js'
-import { renderSubtitleView } from './view-subtitle.js'
+import { renderSubtitleView, type SubtitleDraft } from './view-subtitle.js'
 import { renderVocabView } from './view-vocab.js'
 
-type Route = 'home' | 'onboarding' | 'settings' | 'vocab' | 'subtitle' | 'capture'
+type Route = 'home' | 'settings' | 'vocab' | 'subtitle' | 'capture'
 
 const app = document.getElementById('app')!
+const afterPress = protectPress(app)
 let activeTabId: number | undefined
 let activeOrigin = ''
 let activeHost = ''
 let canUseSite = false
 let runtimeState: SiteRuntimeState | null = null
-let vocabItems: VocabItem[] = []
+let book: ProviderMode = 'native'
+let vocabItems: VocabItem[] | null = null
+let vocabScope: string | null = null
+let vocabRevision = 0
+let subtitleDraft: SubtitleDraft | undefined
 let videoProbe: VideoSubtitleProbe | null = null
 let currentRoute: Route = 'home'
+let settingsRevision = 0
+let homeSave: Promise<boolean> | undefined
+let homeIntent = 0
 let settingsInitialTab: ProviderMode | undefined
-let screenshotError = ''
+let actionError = ''
+let authorizing = false
 
 async function loadActiveTab(): Promise<void> {
   const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true })
@@ -51,21 +63,19 @@ async function loadActiveTab(): Promise<void> {
   }
 }
 
-async function refreshData(): Promise<void> {
-  const [stateRes, vocabRes] = await Promise.all([
-    chrome.runtime.sendMessage({
-      type: 'px:get-site-state',
-      origin: activeOrigin,
-      host: activeHost,
-    }) as Promise<{ ok?: boolean; state?: SiteRuntimeState }>,
-    chrome.runtime.sendMessage({ type: 'px:vocab-list' }) as Promise<{
-      ok?: boolean
-      items?: VocabItem[]
-    }>,
-  ])
+/** 读取当前站点和账号快照；换号时由调用方核对版本后再采用。 */
+async function readSiteState(): Promise<SiteRuntimeState | undefined> {
+  const res = await chrome.runtime.sendMessage({
+    type: 'px:get-site-state', origin: activeOrigin, host: activeHost,
+  }) as { ok?: boolean; state?: SiteRuntimeState }
+  return res?.ok ? res.state : undefined
+}
 
-  if (stateRes?.ok && stateRes.state) runtimeState = stateRes.state
-  if (vocabRes?.ok && Array.isArray(vocabRes.items)) vocabItems = vocabRes.items
+async function refreshData(): Promise<void> {
+  const revision = settingsRevision
+  const state = await readSiteState()
+  if (revision !== settingsRevision) return
+  if (state) runtimeState = state
 
   if (canUseSite && activeTabId && runtimeState?.siteEnabled) {
     const probeRes = (await chrome.tabs
@@ -97,35 +107,63 @@ async function toggleSite(enabled: boolean): Promise<boolean> {
 }
 
 async function startScreenshot(): Promise<void> {
-  if (activeTabId === undefined) return
-  screenshotError = ''
+  if (!canUseSite || activeTabId === undefined) {
+    actionError = notices.blocked
+    render()
+    return
+  }
+  actionError = ''
   try {
-    if (runtimeState?.siteEnabled || await toggleSite(true)) {
-      const result = await chrome.runtime.sendMessage({ type: 'px:screenshot-start', tabId: activeTabId })
-      if (result?.ok) {
-        window.close()
-        return
-      }
+    const result = await chrome.runtime.sendMessage({
+      type: 'px:screenshot-start', tabId: activeTabId, origin: activeOrigin,
+      // 只以用户明确指定的原文语言决定本次识别顺序，不按目标语言猜测。
+      preferChinese: runtimeState?.sourceLang === 'zh-CN',
+    })
+    if (result?.ok) {
+      window.close()
+      return
     }
   } catch {
     // 当前页或权限已变化：不尝试截取其它标签页。
   }
-  screenshotError = SCREENSHOT_FAILED
+  actionError = SCREENSHOT_FAILED
   render()
 }
 
+/** 回读已保存的偏好；只有本次仍为最新并已确认写入时才可接着启动依赖它的操作。 */
 async function saveSettings(
   patch: Partial<TranslateSettings>,
   apiKey?: string,
   clearApiKey?: boolean,
-): Promise<void> {
-  await chrome.runtime.sendMessage({
+): Promise<boolean> {
+  const revision = ++settingsRevision
+  const reply = await chrome.runtime.sendMessage({
     type: 'px:save-settings',
     settings: patch,
     apiKey,
     clearApiKey,
   })
+  // 后台已按顺序保存；旧回包不重画刚输入的偏好，更不能重置正在搜索的生词本。
+  if (revision !== settingsRevision) return false
   await refreshData()
+  if (revision === settingsRevision && currentRoute === 'home') render()
+  return revision === settingsRevision && reply?.ok === true
+}
+
+/** 不阻塞连续选择；记录最后一次写入，供紧接着的截图、字幕和设置入口等待。 */
+async function applyHome(patch: Partial<TranslateSettings>): Promise<void> {
+  ++homeIntent
+  const pending = homeSave = saveSettings(patch)
+  try { await pending } finally {
+    if (homeSave === pending) homeSave = undefined
+  }
+}
+
+/** 只继续最近一次操作。用户又改了偏好或已离开主面板时，不在其他页面启动截图。 */
+async function afterHomeSave(run: () => void | Promise<void>): Promise<void> {
+  const intent = ++homeIntent
+  if (homeSave && !await homeSave) return
+  if (intent === homeIntent && currentRoute === 'home') await run()
 }
 
 async function loginPlatform(): Promise<{ ok: boolean; cancelled?: boolean; message?: string }> {
@@ -145,6 +183,22 @@ async function loginPlatform(): Promise<{ ok: boolean; cancelled?: boolean; mess
     ok: false,
     cancelled: Boolean(res?.cancelled),
     message: res?.message || '登录已失效，请重新登录。',
+  }
+}
+
+/** 主面板点锁定项直接授权，不保存该引擎为默认项。 */
+async function loginFromHome(): Promise<void> {
+  if (authorizing) return
+  authorizing = true
+  actionError = ''
+  try {
+    const result = await loginPlatform()
+    if (!result.ok && !result.cancelled) {
+      actionError = result.message || '登录已失效，请重新登录。'
+      render()
+    }
+  } finally {
+    authorizing = false
   }
 }
 
@@ -183,46 +237,31 @@ async function stopSubtitle(): Promise<void> {
   render()
 }
 
+/** 切换词本时立即卸下旧正文和操作，只有最后一次选择才有权重绘列表。 */
+async function openBook(provider: ProviderMode): Promise<void> {
+  const revision = ++vocabRevision
+  currentRoute = 'vocab'
+  book = provider
+  vocabItems = null
+  vocabScope = null
+  render()
+  const res = await chrome.runtime.sendMessage({ type: 'px:vocab-list', provider })
+  if (vocabRevision !== revision || book !== provider || currentRoute !== 'vocab') return
+  const expected = resolveIdentityScope(provider, runtimeState?.account ?? null)
+  vocabScope = res?.ok && expected === res.identityScope ? expected : null
+  vocabItems = vocabScope ? res.items : []
+  render()
+}
+
 function render(): void {
+  afterPress(draw)
+}
+
+function draw(): void {
   if (!runtimeState) return
   const close = () => window.close()
 
   switch (currentRoute) {
-    case 'onboarding':
-      renderOnboardingView(app, {
-        state: runtimeState,
-        onScreenshot: canUseSite && chrome.offscreen ? startScreenshot : undefined,
-        screenshotError,
-        onApprovePlatform: async () => {
-          if (!await toggleSite(true)) return
-          if (runtimeState?.provider === 'native') {
-            await saveSettings({ onboardingDone: true })
-            currentRoute = 'home'
-            render()
-            return
-          }
-          const res = await loginPlatform()
-          if (res.ok) {
-            currentRoute = 'home'
-            render()
-            return
-          }
-          settingsInitialTab = 'platform'
-          currentRoute = 'settings'
-          render()
-        },
-        onOpenSettings: () => {
-          settingsInitialTab = undefined
-          currentRoute = 'settings'
-          render()
-        },
-        onCancel: () => {
-          currentRoute = 'home'
-          render()
-        },
-      })
-      return
-
     case 'settings':
       renderSettingsView(app, {
         state: runtimeState,
@@ -234,8 +273,14 @@ function render(): void {
           render()
         },
         onClose: close,
-        onToggleSite: async enabled => { await toggleSite(enabled) },
-        onSaveSettings: saveSettings,
+        onToggleSite: async (enabled, tab) => {
+          settingsInitialTab = tab
+          await toggleSite(enabled)
+        },
+        onSaveSettings: async (patch, key, clear) => {
+          await saveSettings(patch, key, clear)
+          return runtimeState!
+        },
         onPlatformLogin: async () => {
           settingsInitialTab = 'platform'
           return loginPlatform()
@@ -244,42 +289,52 @@ function render(): void {
       })
       return
 
-    case 'vocab':
+    case 'vocab': {
+      const provider = book
+      const billingContext = runtimeState.contexts[provider]
       renderVocabView(app, {
         items: vocabItems,
-        identityScope: runtimeState.identityScope,
+        identityScope: vocabScope,
+        provider, signedIn: Boolean(runtimeState.account),
+        onBook: openBook,
         onBack: () => {
           currentRoute = 'home'
           render()
         },
         onClose: close,
         onRemove: async (id) => {
-          const res = (await chrome.runtime.sendMessage({ type: 'px:vocab-remove', id, billingContext: runtimeState?.billingContext })) as {
+          const res = (await chrome.runtime.sendMessage({ type: 'px:vocab-remove', id, provider, billingContext })) as {
             ok?: boolean
             removed?: VocabItem | null
           }
-          await refreshData()
           return res?.removed ?? null
         },
         onRestore: async (item) => {
-          const res = (await chrome.runtime.sendMessage({ type: 'px:vocab-restore', item })) as {
+          const res = (await chrome.runtime.sendMessage({ type: 'px:vocab-restore', item, provider })) as {
             ok?: boolean
           }
-          await refreshData()
           return Boolean(res?.ok)
         },
       })
       return
+    }
 
     case 'subtitle':
-      if (!videoProbe) {
-        currentRoute = 'home'
-        render()
-        return
-      }
       renderSubtitleView(app, {
         state: runtimeState,
+        canUseSite,
         probe: videoProbe,
+        draft: subtitleDraft,
+        onRefresh: async draft => {
+          subtitleDraft = draft
+          if (!runtimeState?.siteEnabled && canUseSite) {
+            await toggleSite(true)
+          } else {
+            await refreshData()
+            // 离开字幕面板后，迟到的检测结果不能重置其他页面的输入。
+            if (currentRoute === 'subtitle' && subtitleDraft === draft) render()
+          }
+        },
         onBack: () => {
           currentRoute = 'home'
           render()
@@ -304,32 +359,38 @@ function render(): void {
     case 'home':
     default:
       renderHomeView(app, {
+        afterPress,
         state: runtimeState,
-        onScreenshot: canUseSite && chrome.offscreen ? startScreenshot : undefined,
-        screenshotError,
+        onScreenshot: () => afterHomeSave(startScreenshot),
+        // 登录和站点授权需直接沿用点击手势，不能排在设置回包之后。
+        onLogin: () => { ++homeIntent; return loginFromHome() },
+        actionError,
         canUseSite,
-        vocabCount: vocabItems.length,
+        onApply: applyHome,
+        onOpenByok: () => afterHomeSave(() => { settingsInitialTab = 'byok'; currentRoute = 'settings'; render() }),
         videoProbe,
-        onToggleSite: async enabled => { await toggleSite(enabled) },
-        onOpenSettings: () => {
+        onToggleSite: async enabled => { ++homeIntent; await toggleSite(enabled) },
+        onOpenSettings: () => afterHomeSave(() => {
           settingsInitialTab = undefined
           currentRoute = 'settings'
           render()
-        },
-        onOpenAccount: () => {
+        }),
+        onOpenAccount: () => afterHomeSave(() => {
           settingsInitialTab = 'platform'
           currentRoute = 'settings'
           render()
-        },
-        onOpenVocab: () => {
-          currentRoute = 'vocab'
-          render()
-        },
-        onOpenSubtitle: () => {
+        }),
+        // 词本只依赖刚选中的引擎；实际账号归属仍由后台核对，无需等待设置写入。
+        onOpenVocab: engine => { ++homeIntent; void openBook(vocabProvider(engine)) },
+        onOpenSubtitle: () => afterHomeSave(async () => {
+          subtitleDraft = undefined
           currentRoute = 'subtitle'
+          actionError = ''
+          await refreshData()
           render()
-        },
+        }),
         onOpenCapture: () => {
+          ++homeIntent
           currentRoute = 'capture'
           render()
         },
@@ -338,15 +399,28 @@ function render(): void {
   }
 }
 
+// 词本停留期间换号，先移除旧账号的内容和撤销条，不能让迟到的读取结果覆盖新身份。
+chrome.storage.onChanged.addListener((changes, area) => {
+  const change = changes[SESSION_PLATFORM_ACCOUNT]
+  if (area !== 'session' || !change || currentRoute !== 'vocab') return
+  const before = (change.oldValue ?? null) as PlatformAccount | null
+  const after = (change.newValue ?? null) as PlatformAccount | null
+  if (cloudAuthScope(before) === cloudAuthScope(after)) return
+  const revision = ++vocabRevision
+  vocabItems = null
+  vocabScope = null
+  afterPress.cancel()
+  app.replaceChildren()
+  void readSiteState().then(state => {
+    if (revision !== vocabRevision || currentRoute !== 'vocab') return
+    if (state) runtimeState = state
+    return openBook(!state?.account && book === 'platform' ? 'native' : book)
+  })
+})
+
 async function init(): Promise<void> {
   await loadActiveTab()
   await refreshData()
-  const settings = await getSettings()
-  if (canUseSite && !settings.onboardingDone && !runtimeState?.siteEnabled) {
-    currentRoute = 'onboarding'
-  } else {
-    currentRoute = 'home'
-  }
   render()
 }
 

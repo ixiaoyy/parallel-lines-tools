@@ -33,11 +33,11 @@ button:focus-visible,
 select:focus-visible,
 input:focus-visible,
 a:focus-visible {
-  outline: 2px solid #245FD2;
+  outline: 2px solid #409EFF;
   outline-offset: 2px;
 }
 a {
-  color: #245FD2;
+  color: #409EFF;
   text-decoration: none;
   font-weight: 550;
 }
@@ -117,74 +117,77 @@ a {
   transition: transform 150ms ease;
 }
 .px-switch[aria-checked="true"] {
-  background: #245FD2;
+  background: #409EFF;
 }
 .px-switch[aria-checked="true"]::after {
   transform: translateX(18px);
 }
 
-/* 06A/B 首页站点行与来源卡片 */
+/* 3.0 主面板：四个层级与论坛蓝主题；长域名不会挤掉开关。 */
+.home {
+  --accent:#409eff; --muted:#475569; --divider:#e2e8f0; --soft:#edf6ff; --bg:#fff;
+  --shadow:0 6px 24px #12283f21;
+  padding:0 20px; color:#1e293b;
+}
+.home header,.home footer,.home-site,.home-pair,.home nav,.home button,.home-glyph,.home-avatar {
+  display:flex;align-items:center;
+}
+.home button {padding:0;justify-content:center;border-radius:8px;transition:background .14s,color .14s}
+.home button:hover:enabled:not(.px-switch) {background:var(--soft);color:#167bd8}
+.home header {height:64px;gap:9px;border-bottom:1px solid var(--divider)}
+.home h1 {font-size:18px;font-weight:650;letter-spacing:.2px;margin-right:auto}
+.home header img {width:34px;height:34px}
+.home header button,.home-pair button {color:#64748b;width:30px;height:30px}
+.home header button svg {width:22px;height:22px}
+.home-site {gap:12px;margin:21px 0}
+.home-site strong {font-size:16px;font-weight:600}
+.home-site > div {min-width:0;flex:1}
+.home-site small {display:block;color:#64748b;line-height:1.45;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.home .px-switch {border-radius:99px}
+.home-glyph {justify-content:center;color:var(--accent);background:var(--soft);width:44px;height:44px;border-radius:13px;flex:none}
+.home-glyph svg {width:24px;height:24px}
+.home-pair {display:grid;grid-template-columns:1fr 30px 1fr;gap:9px}
+.home-pair > div { position:relative; min-width:0 }
+.home-pair > div svg { position:absolute;right:12px;top:12px;pointer-events:none;color:#475569 }
+.home-pair select {
+  cursor:pointer;min-width:0;width:100%;height:40px;padding:0 14px;font-weight:550;border:none;border-radius:10px;
+  color:#1e293b;background:#f1f5f9;
+  appearance:none;
+}
+.home-pair select:hover {background-color:var(--soft)}
+.home-engines {margin-top:18px}
+.home-engines > div:first-child {font-size:12px;font-weight:550;color:#64748b;margin-bottom:3px}
+.home .px-engines {justify-content:space-between;gap:3px}
+.home .px-engine {padding:0 4px;font-size:15px;}
+.home .px-engine-option {padding:0 10px;justify-content:space-between}
+.home .px-engine-options {max-height:165px;bottom:100%;top:auto}
+.home nav {justify-content:space-between;padding:17px 0}
+.home nav button {width:31.5%;padding:7px 0;flex-direction:column;gap:8px;color:#475569;font-size:14px;font-weight:550}
+.home nav button:disabled {opacity:.75}
+.home nav .home-glyph {width:50px;height:48px}
+.home nav svg {width:27px;height:27px}
+.home nav button:nth-child(2) span {background:#f5f3ff;color:#8054ec}
+.home nav button:nth-child(3) span {background:#ecfdf5;color:#10b981}
+.home footer {min-height:63px;gap:12px;justify-content:space-between;border-top:1px solid var(--divider)}
+.home footer button {min-width:0;gap:7px;height:38px;color:#475569;font-weight:550;font-size:13px}
+.home footer button:first-child {font-size:14px;color:inherit}
+.home footer button:last-child {white-space:nowrap;flex:none}
+.home footer button span:nth-child(2) {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.home-avatar {width:31px;height:31px;flex:none;justify-content:center;color:#167bd8;background:#e0f2fe;border-radius:50%}
 .px-site-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
 }
-.px-site-host {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 16px;
-  font-weight: 650;
-  color: #16263F;
-  min-width: 0;
-}
-.px-site-host span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.px-site-sub {
-  margin-top: -10px;
-  font-size: 13px;
-  color: #566980;
-}
-
-.px-source-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 13px;
-  background: #EEF4FF;
-}
 .px-source-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #245FD2;
+  color: #409EFF;
   font-size: 15px;
   font-weight: 650;
 }
-.px-source-meta {
-  margin-top: 3px;
-  font-size: 13px;
-  color: #566980;
-}
-.px-source-gear {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #245FD2;
-}
-.px-source-gear:hover {
-  background: rgba(36, 95, 210, 0.1);
-}
-
 .px-helper-copy {
   font-size: 13.5px;
   color: #566980;
@@ -197,7 +200,7 @@ a {
   height: 44px;
   padding: 0 16px;
   border-radius: 11px;
-  background: #245FD2;
+  background: #409EFF;
   color: #FFFFFF;
   font-size: 15px;
   font-weight: 600;
@@ -207,7 +210,7 @@ a {
   gap: 7px;
 }
 .px-btn-primary:hover:enabled {
-  background: #1B4DB5;
+  background: #3a8ee6;
 }
 .px-btn-secondary {
   height: 42px;
@@ -232,7 +235,7 @@ a {
   border-radius: 11px;
   border: 1px solid #D4E0F3;
   background: #FFFFFF;
-  color: #245FD2;
+  color: #409EFF;
   font-size: 14.5px;
   font-weight: 600;
 }
@@ -240,7 +243,7 @@ a {
   background: #EEF4FF;
 }
 .px-text-link {
-  color: #245FD2;
+  color: #409EFF;
   font-size: 13.5px;
   font-weight: 600;
   padding: 4px 6px;
@@ -248,80 +251,6 @@ a {
 }
 .px-text-link:hover {
   background: #EEF4FF;
-}
-
-/* 菜单列表 */
-.px-menu-list {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid #E9EFF7;
-}
-.px-menu-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 13px 2px;
-  border-bottom: 1px solid #E9EFF7;
-  font-size: 15px;
-  font-weight: 550;
-  color: #16263F;
-  text-align: left;
-}
-.px-menu-row:hover {
-  color: #245FD2;
-}
-.px-menu-row-right {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-  font-weight: 500;
-  color: #566980;
-}
-
-.px-foot-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12.5px;
-  color: #566980;
-}
-
-/* 04A 首次启用 */
-.px-onboard-title {
-  font-size: 18px;
-  font-weight: 700;
-  color: #16263F;
-}
-.px-kv-box {
-  border: 1px solid #DFE6F1;
-  border-radius: 12px;
-  padding: 4px 14px;
-}
-.px-kv-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 0;
-  border-bottom: 1px solid #EEF2F8;
-  font-size: 14px;
-}
-.px-kv-row:last-child {
-  border-bottom: 0;
-}
-.px-kv-label {
-  color: #566980;
-}
-.px-kv-val {
-  font-weight: 600;
-  color: #16263F;
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-.px-kv-val.accent {
-  color: #245FD2;
 }
 
 .px-notice-box {
@@ -336,32 +265,31 @@ a {
   line-height: 1.55;
 }
 .px-notice-box svg {
-  color: #245FD2;
+  color: #409EFF;
   flex-shrink: 0;
   margin-top: 2px;
 }
-.px-btn-row {
-  display: flex;
-  gap: 10px;
-}
-.px-btn-row .px-btn-secondary {
-  flex: 0 0 92px;
-}
-.px-btn-row .px-btn-primary {
-  flex: 1;
-}
-.px-center-link {
-  text-align: center;
-}
-
 /* 04B/C 设置页分段控制与表单 */
 .px-settings {
   gap: 10px;
   padding-block: 14px;
 }
-.px-settings .px-account-card {
-  padding-block: 6px 10px;
+.px-settings .home-site {
+  --accent:#409eff; --soft:#edf6ff;
+  margin:4px 0 0; padding:3px 0 11px; border-bottom:1px solid #e9eff7;
 }
+.px-settings .home-site strong {font-size:14.5px;font-weight:550}
+.px-settings .home-glyph {width:36px;height:36px;border-radius:10px}
+.px-settings .home-glyph svg {width:20px;height:20px}
+.px-settings .px-hint-inline {margin:4px 0;gap:7px;font-size:12px}
+.px-settings .px-hint-inline svg {flex:none;color:#438bd1}
+.px-settings .px-helper-copy,.px-settings .px-setting-val {overflow-wrap:anywhere}
+.px-settings .px-setting-val {min-width:0;text-align:right}
+.px-settings .px-setting-label {flex:none}
+.px-settings .px-account-card {padding:10px 12px;background:#f4f9ff;border:0;border-radius:12px}
+.px-settings .px-avatar {background:#e3f0ff}
+.px-settings .px-account-card > div:nth-child(2) {min-width:0}
+.px-settings .px-account-name {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .px-segment {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -383,7 +311,7 @@ a {
 }
 .px-segment button[aria-selected="true"] {
   background: #FFFFFF;
-  color: #245FD2;
+  color: #409EFF;
   box-shadow: 0 1px 4px rgba(22, 38, 63, 0.12);
 }
 
@@ -399,7 +327,7 @@ a {
   height: 38px;
   border-radius: 50%;
   background: #EEF4FF;
-  color: #245FD2;
+  color: #409EFF;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -520,6 +448,7 @@ a {
 }
 
 /* 02B 生词本 */
+.px-book-progress {width:100%;height:4px;accent-color:#409eff}
 .px-search-box {
   position: relative;
   display: flex;
@@ -557,51 +486,79 @@ a {
   color: #566980;
   margin-bottom: 6px;
 }
-.px-vocab-local {
-  font-weight: 500;
-  color: #7B8EA6;
-}
 .px-vocab-card {
-  border-radius: 12px;
-  padding: 12px 14px;
-  border-bottom: 1px solid #EEF2F8;
+  color:#1e293b; border-bottom:1px solid #edf2f7; padding:11px 12px;
+  overflow-wrap:anywhere; white-space:pre-wrap;
 }
-.px-vocab-card.expanded {
-  background: #EEF4FF;
-  border-bottom-color: transparent;
-  margin-bottom: 6px;
+.px-vocab-card.expanded {border:1px solid #dbeafe;background:#f5faff;border-radius:12px;margin:4px 0}
+.px-vocab-toggle {
+  display:flex; flex-wrap:wrap; align-items:baseline; text-align:left; width:100%; gap:3px 8px;
+  border-radius:6px; padding:2px; white-space:inherit;
 }
-.px-vocab-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+.px-vocab-direction {margin-left:auto;color:#566980;font-size:12px;align-self:center}
+.px-vocab-direction + .px-vocab-chevron {margin-left:0}
+.px-vocab-chevron {color:#64748b; margin-left:auto; align-self:center;display:flex}
+.px-vocab-toggle[aria-expanded=true] .px-vocab-chevron {transform:rotate(90deg)}
+.px-vocab-toggle:hover .px-vocab-word {color:#1876ce}
+.px-vocab-word {font-size:16px; font-weight:650;line-height:1.45}
+/* 已收藏的整段原文只在展开后显示全文，折叠时为箭头保留空间。 */
+.px-vocab-toggle[aria-expanded=false] .px-vocab-word {
+  max-width:calc(100% - 26px);white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
 }
-.px-vocab-word {
-  font-size: 16px;
-  font-weight: 700;
-  color: #16263F;
+.px-vocab-phonetic,.px-vocab-tag,.px-vocab-footer {color:#64748b;font-size:12px}
+.px-vocab-preview,.px-vocab-example-trans {font-size:13px;color:#475569;display:block}
+.px-vocab-preview {flex-basis:100%; white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.px-vocab-tabs {
+  display:inline-block;white-space:pre;tab-size:18px;vertical-align:middle;line-height:1em;
+  background:repeating-linear-gradient(to right,transparent 0 8px,#91afd0 8px 9px,transparent 9px 18px)
 }
-.px-vocab-meaning {
-  font-size: 13.5px;
-  color: #465B75;
-  margin-top: 2px;
+.px-vocab-card mark {background:#cfe7ff;color:inherit;border-radius:3px}
+.px-vocab-details {margin:5px 2px 0}
+.px-vocab-meaning {display:flex;gap:8px;line-height:1.7;color:#334155}
+.px-vocab-pair .px-vocab-toggle,.px-vocab-pair .px-vocab-details {font-size:12px;font-weight:500;color:#566980}
+.px-vocab-pair .px-vocab-details {margin-top:9px;padding-top:7px;border-top:1px solid #dbeafe}
+.px-vocab-pair [role=region] {
+  display:block;min-width:0;width:100%;max-height:6.4em;overflow:auto;scrollbar-width:thin;
+  font-size:14px;font-weight:400;line-height:1.6;color:#1e293b;user-select:text;white-space:pre-wrap;tab-size:4;
 }
-.px-vocab-example {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(36, 95, 210, 0.12);
-  font-size: 13.5px;
+.px-vocab-pair .px-vocab-word {padding:0 2px;color:#425571}
+.px-vocab-pair .px-vocab-definition {margin-top:3px}
+.px-vocab-pair [role=region]:focus-visible {outline:2px solid #409eff;outline-offset:1px;border-radius:3px}
+.px-vocab-pos {color:#1876ce;min-width:23px;font:italic 600 15px/1.6 Georgia,serif}
+.px-vocab-example {margin-top:9px;padding-top:8px;border-top:1px solid #dbeafe}
+.px-vocab-example-phrase {display:block;font:16px/1.5 Georgia,"Microsoft YaHei",serif;margin:3px 0}
+.px-vocab-example-phrase strong {color:#1373cb;font-weight:700}
+.px-vocab-tag {font-weight:500}
+.px-vocab-footer {margin:10px 2px 0;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.px-vocab-copy {margin-left:auto;display:flex;align-items:center}
+.px-vocab-copy button,.px-vocab-parts button {
+  color:#1876ce;display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  font-size:12px;min-height:28px;border-radius:6px;padding:3px 5px;white-space:nowrap
 }
-.px-vocab-example-phrase {
-  font-weight: 600;
-  color: #16263F;
+.px-vocab-copy .px-copy {min-width:77px}
+.px-vocab-copy [aria-expanded=true] svg {transform:rotate(180deg)}
+.px-vocab-copy button:hover,.px-vocab-copy [aria-expanded=true],.px-vocab-parts button:hover {background:#e2efff}
+.px-vocab-parts {display:flex;flex-wrap:wrap;gap:4px;padding-top:6px;margin-top:6px;border-top:1px solid #dbeafe}
+.px-vocab-parts button {flex:1;color:#375679}
+.px-vocab-parts button:not(.px-copied) svg {display:none}
+.px-vocab-card button.px-copied {color:#067647}
+.px-vocab-parts,.px-vocab-manual {scroll-margin-bottom:14px}
+.px-vocab-manual textarea:focus {outline:2px solid #409eff;outline-offset:-1px}
+.px-vocab-manual:not(:empty) {display:flex;align-items:center;gap:8px;color:#475569;font-size:12px;margin-top:8px}
+.px-vocab-manual textarea {flex:1;min-width:0;resize:none;border:1px solid #bddafa;border-radius:5px;font:inherit;padding:4px}
+.px-vocab-footer .px-speaker {display:inline-grid;place-items:center;margin:0;width:28px;height:28px;color:#1876ce;border-radius:7px}
+.px-vocab-footer .px-speaker:disabled {display:none}
+.px-vocab-footer .px-speaker:hover {background:#e2efff}
+.px-vocab-footer .px-speaker svg {width:17px;height:17px}
+.px-vocab-remove {display:flex;gap:4px;margin-left:6px;align-items:center;color:#1876ce;font-size:13px;padding:3px 0}
+@media(max-width:370px) {
+  .px-vocab-remove span {display:none}
+  .px-vocab-footer .px-vocab-remove {margin-left:0;justify-content:center;width:24px;height:28px}
+  .px-vocab-footer {gap:2px}
+  .px-vocab-copy .px-copy {min-width:70px;padding-inline:2px}
 }
-.px-vocab-example-trans {
-  color: #566980;
-  font-size: 13px;
-}
-.px-vocab-context { overflow-wrap: anywhere; margin-top: 3px; font-weight: 500; }
+.px-undo-bar span {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.px-undo-bar button {flex:none}
 .px-undo-bar {
   display: flex;
   align-items: center;
@@ -618,6 +575,13 @@ a {
 }
 
 /* 03B / 06C 字幕设置与控制 */
+.px-subtitle-settings {gap:10px;padding-block:14px}
+.px-subtitle-settings .px-setting-label {flex:none}
+.px-subtitle-settings .px-select {min-width:0;max-width:100%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.px-subtitle-settings .px-window-head .px-select {color:#1876ce}
+.px-subtitle-settings .px-window-head > span {flex:none}
+.px-subtitle-settings .px-window-note,.px-subtitle-settings .px-setting-val,.px-subtitle-settings .px-helper-copy {overflow-wrap:anywhere}
+.px-subtitle-settings .px-source-title {flex:none}
 .px-window-card {
   padding: 14px 16px;
   border-radius: 12px;
@@ -674,7 +638,7 @@ a {
 }
 .px-radio-item.active {
   background: #EEF4FF;
-  color: #245FD2;
+  color: #409EFF;
   font-weight: 650;
 }
 
@@ -695,7 +659,7 @@ a {
 }
 .cap-nav button[aria-pressed="true"] {
   background: #FFFFFF;
-  color: #245FD2;
+  color: #409EFF;
   font-weight: 650;
   box-shadow: 0 1px 4px rgba(36, 64, 97, 0.12);
 }

@@ -1,5 +1,5 @@
 import { CLOUD_ENGINES } from './types.js'
-import type { CloudEngine, PlatformAccount, ProviderMode } from './types.js'
+import type { CloudEngine, ComparisonEngine, PlatformAccount, ProviderMode } from './types.js'
 
 export const PROVIDER_LABELS: Readonly<Record<ProviderMode | CloudEngine, string>> = {
   native: '本机翻译',
@@ -32,4 +32,10 @@ export function usesProjectTranslationKey(engine: unknown): boolean {
 /** 仅用非凭据标识隔离卡片与缓存；旧版本保存的账号仍可沿用。 */
 export function cloudAuthScope(account: PlatformAccount | null): string | null {
   return account?.authScope ?? account?.sub ?? null
+}
+
+/** 项目引擎的收藏随登录账号隔离；免费选区仍写入原有本机生词本。 */
+export function vocabProvider(engine: ComparisonEngine): ProviderMode {
+  if (engine === 'byok') return 'byok'
+  return engine === 'platform' || usesProjectTranslationKey(engine) ? 'platform' : 'native'
 }

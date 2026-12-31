@@ -81,9 +81,9 @@ function bumpGenerationAndCancelRenew(): number {
 
 /**
  * 使用 chrome.identity.launchWebAuthFlow + PKCE S256 完成平行线主站扩展授权。
- * 不复制主站长效刷新令牌，不要求重复注册，已登录用户只需确认授权。
+ * 新授权通过校验后先同步未登录时的默认服务，不把上次账号的收费项带入新会话。
  */
-export async function launchPlatformLogin(): Promise<PlatformLoginResult> {
+export async function launchPlatformLogin(prepareDefaults: () => Promise<void>): Promise<PlatformLoginResult> {
   const myGen = bumpGenerationAndCancelRenew()
   const origin = await getPlatformOrigin()
   const redirectUri = chrome.identity.getRedirectURL('translate-auth')
@@ -180,6 +180,9 @@ export async function launchPlatformLogin(): Promise<PlatformLoginResult> {
       defaultModel: payload.default_model || '平台默认模型',
       expiresAt: payload.expires_at * 1000,
     }
+    await prepareDefaults()
+    // 等待偏好保存期间用户仍可退出；旧授权不得重新写回。
+    if (myGen !== authGeneration) return { ok: false, cancelled: true, message: '已取消授权。' }
     await savePlatformSession(account, payload.access_token, payload.grant_id)
     return { ok: true, account }
   } catch {

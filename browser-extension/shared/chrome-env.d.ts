@@ -73,6 +73,7 @@ declare namespace chrome {
     }
     function query(queryInfo: {
       active?: boolean
+      discarded?: boolean
       currentWindow?: boolean
       windowId?: number
       url?: string | string[]
@@ -110,4 +111,10 @@ declare namespace chrome {
       files?: string[]
     }): Promise<Array<{ result?: Result; documentId?: string }>>
   }
+}
+
+/** 影子浮窗将共享样式作为文本嵌入，弹窗由打包脚本写到样式表。 */
+declare module '*.css' {
+  const css: string
+  export default css
 }

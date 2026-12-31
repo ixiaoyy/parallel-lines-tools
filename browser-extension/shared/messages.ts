@@ -1,5 +1,6 @@
 import type {
   ActiveSubtitleSession,
+  ProviderMode,
   CloudTranslatePayload,
   SiteRuntimeState,
   SubtitleBatchRequest,
@@ -19,24 +20,25 @@ export type WorkerMessage =
   | { type: 'px:get-site-state'; origin: string; host: string }
   | { type: 'px:toggle-site'; origin: string; host: string; enabled: boolean; tabId?: number }
   | { type: 'px:save-settings'; settings: Partial<TranslateSettings>; apiKey?: string; clearApiKey?: boolean }
-  | { type: 'px:platform-login' }
+  | { type: 'px:platform-login'; ocrId?: string }
   | { type: 'px:platform-logout' }
-  | { type: 'px:translate'; payload: TranslateRequestPayload }
-  | { type: 'px:cloud-engines' }
-  | { type: 'px:cloud-translate'; payload: CloudTranslatePayload }
+  | { type: 'px:translate'; ocrId?: string; payload: TranslateRequestPayload }
+  | { type: 'px:cloud-engines'; ocrId?: string }
+  | { type: 'px:cloud-translate'; ocrId?: string; payload: CloudTranslatePayload }
   | { type: 'px:abort-request'; requestId: string }
-  | { type: 'px:screenshot-start'; tabId: number }
+  | { type: 'px:screenshot-start'; tabId: number; origin: string; preferChinese?: boolean }
   | { type: 'px:screenshot-capture'; id: string; rect: ScreenshotRect; viewport: ScreenshotViewport }
   | { type: 'px:screenshot-cancel'; id: string }
   | { type: 'px:subtitle-batch'; payload: SubtitleBatchRequest }
-  | { type: 'px:vocab-list' }
-  | { type: 'px:vocab-check'; billingContext: string; word: string; sourceLang: string; targetLang: string }
-  | { type: 'px:vocab-save'; billingContext: string; item: Omit<VocabItem, 'id' | 'normalizedWord' | 'savedAt' | 'identityScope'> }
-  | { type: 'px:vocab-remove'; billingContext: string; id: string }
-  | { type: 'px:vocab-restore'; item: VocabItem }
+  | { type: 'px:vocab-list'; provider: ProviderMode }
+  | { type: 'px:vocab-check'; ocrId?: string; provider: ProviderMode; billingContext: string; word: string; sourceLang: string; targetLang: string }
+  | { type: 'px:vocab-save'; ocrId?: string; provider: ProviderMode; billingContext: string; item: Omit<VocabItem, 'id' | 'normalizedWord' | 'savedAt' | 'identityScope'> }
+  | { type: 'px:vocab-remove'; ocrId?: string; provider: ProviderMode; billingContext: string; id: string }
+  | { type: 'px:vocab-restore'; provider: ProviderMode; item: VocabItem }
 
 export type ContentMessage =
   | { type: 'px:state-updated'; state: SiteRuntimeState }
+  | { type: 'px:vocab-changed' }
   | { type: 'px:probe-video' }
   | { type: 'px:start-subtitle'; config: SubtitleSessionConfig }
   | { type: 'px:set-subtitle-display'; mode: SubtitleDisplayMode }
